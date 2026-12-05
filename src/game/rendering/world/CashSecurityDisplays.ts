@@ -17,7 +17,7 @@ const world = (point: Vec2, height = 0) =>
 export class CashSecurityDisplays {
   private readonly stacks = new Map<
     CashPointId,
-    { root: Group; pile: CashPile; status: WorldLabel; spot: Mesh }
+    { root: Group; pile: CashPile; status: WorldLabel; spot: Mesh; shownAmount: number }
   >();
   private readonly capture: Mesh;
   private readonly net = new Group();
@@ -82,9 +82,10 @@ export class CashSecurityDisplays {
       foreground: '#154e37',
       background: '#fff6db',
     });
-    status.object.position.set(0.68, 0.34, -0.05);
+    status.object.position.set(-0.63, 0.34, -0.05);
     status.object.rotation.x = -0.55;
-    this.stacks.set(id, { root, pile, status, spot });
+    status.object.visible = false;
+    this.stacks.set(id, { root, pile, status, spot, shownAmount: 0 });
   }
 
   update(state: GameState, time: number, rewards: RewardEffects): void {
@@ -97,8 +98,11 @@ export class CashSecurityDisplays {
       const { amount, lift } = rewards.pile(id, cash.amount, time);
       visual.pile.update(amount, lift);
       visual.spot.visible = cash.amount > 0;
-      visual.status.object.visible = amount > 0;
-      if (amount > 0) visual.status.setText(cashLabelAmount(amount), '#154e37', '#fff6db');
+      if (amount !== visual.shownAmount) {
+        visual.shownAmount = amount;
+        visual.status.object.visible = amount > 0;
+        if (amount > 0) visual.status.setText(cashLabelAmount(amount), '#154e37', '#fff6db');
+      }
     }
     const encounter = state.security.thief;
     const chasing = Boolean(

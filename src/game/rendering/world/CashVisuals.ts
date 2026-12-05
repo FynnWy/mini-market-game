@@ -19,7 +19,7 @@ export function cashModelCount(
 }
 
 export function noteHeight(tier: MoneyTier): number {
-  return tier.id === 'base' ? 0.025 : 0.064 + Math.log10(tier.value) * 0.002;
+  return tier.id === 'base' ? 0.031 : 0.064 + Math.log10(tier.value) * 0.002;
 }
 
 /** Reuses the market's rounded block geometry with two draw calls per batch. */

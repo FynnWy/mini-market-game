@@ -204,7 +204,11 @@ export class RewardEffects {
         if (progress >= 1) {
           if (deposit) {
             deposit.landed++;
-            this.lastDepositLanding.set(deposit.id, time);
+            const landedAt = flight.started + delay + duration;
+            this.lastDepositLanding.set(
+              deposit.id,
+              Math.max(this.lastDepositLanding.get(deposit.id) ?? -Infinity, landedAt),
+            );
           }
           continue;
         }
@@ -222,7 +226,14 @@ export class RewardEffects {
       }
       if (deposit ? deposit.landed === flight.count : age >= CASH_FLIGHT_MS) {
         this.flights.splice(index, 1);
-        if (!deposit) this.celebrate('money', target.clone(), time, flight.count < 3);
+        if (!deposit) {
+          this.celebrate(
+            'money',
+            target.clone(),
+            flight.started + CASH_FLIGHT_MS,
+            flight.count < 3,
+          );
+        }
       }
     }
     if (count || this.hadCash) this.cash.present(count);

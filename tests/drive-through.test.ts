@@ -211,6 +211,9 @@ describe('drive-through service', () => {
     expect(engine.state.xp).toBe(5 + units * 2);
     advance(engine, GAME_CONFIG.driveThroughCheckoutTime * 2);
     expect(engine.state.xp).toBe(5 + units * 2);
+    expect(engine.drainEvents().filter(({ type }) => type === 'checkout')).toMatchObject([
+      { sale: { amount: driveThroughValue(order), cashPoint: 'drive', stackBefore: 0 } },
+    ]);
   });
 
   it('keeps runner loading and cashier payment as independent jobs', () => {
@@ -237,6 +240,9 @@ describe('drive-through service', () => {
     expect(order.state).toBe('LEAVING');
     expect(engine.state.money).toBe(afterHire);
     expect(engine.state.cashStacks.drive.amount).toBe(driveThroughValue(order));
+    expect(engine.drainEvents().filter(({ type }) => type === 'checkout')).toMatchObject([
+      { sale: { amount: driveThroughValue(order), cashPoint: 'drive', stackBefore: 0 } },
+    ]);
   });
 
   it('restores open orders and discards malformed or locked drive-through data', () => {
