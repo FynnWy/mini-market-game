@@ -29,7 +29,9 @@ export class GameRuntime {
   private readonly guideLabel = this.guide.querySelector('small')!;
   private readonly guideViewport = new Vector2();
   private readonly keys = new Set<string>();
-  private touchSprint = false;
+  private readonly sprintButton = document.querySelector<HTMLButtonElement>('#sprint-button')!;
+  private sprintPointer: number | null = null;
+  private sprintKey = false;
   private readonly events = new AbortController();
   private readonly resizeObserver: ResizeObserver;
   private frame = 0;
@@ -49,21 +51,25 @@ export class GameRuntime {
     private readonly services: RuntimeServices,
   ) {
     this.world = new WorldRenderer(host);
-    this.controls = new MobileControls(document.querySelector('#joystick')!, host);
+    this.controls = new MobileControls(
+      document.querySelector('#joystick')!,
+      host,
+      () => !this.inputBlocked,
+    );
     this.floating = new FloatingText(host, (x, y, elevation) =>
       this.world.screenPosition(x, y, elevation),
     );
     this.resizeObserver = new ResizeObserver(() => this.world.resize());
     this.resizeObserver.observe(host);
     const options = { signal: this.events.signal };
-    const sprintButton = document.querySelector<HTMLButtonElement>('#sprint-button')!;
+    const { sprintButton } = this;
     sprintButton.addEventListener(
       'pointerdown',
       (event) => {
-        if (this.inputBlocked) return;
+        if (this.inputBlocked || event.button !== 0 || this.sprintPointer !== null) return;
         event.preventDefault();
         sprintButton.setPointerCapture(event.pointerId);
-        this.touchSprint = true;
+        this.sprintPointer = event.pointerId;
         host.focus({ preventScroll: true });
       },
       options,
@@ -71,8 +77,8 @@ export class GameRuntime {
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
       sprintButton.addEventListener(
         name,
-        () => {
-          this.touchSprint = false;
+        (event) => {
+          if (event.pointerId === this.sprintPointer) this.resetSprintPointer();
         },
         options,
       );
@@ -81,18 +87,26 @@ export class GameRuntime {
       (event) => {
         if (event.key === ' ' || event.key === 'Enter') {
           event.preventDefault();
-          this.touchSprint = !this.inputBlocked;
+          this.sprintKey = !this.inputBlocked;
         }
       },
       options,
     );
     sprintButton.addEventListener(
       'keyup',
-      () => {
-        this.touchSprint = false;
+      (event) => {
+        if (event.key === ' ' || event.key === 'Enter') this.sprintKey = false;
       },
       options,
     );
+    sprintButton.addEventListener(
+      'blur',
+      () => {
+        this.sprintKey = false;
+      },
+      options,
+    );
+    host.addEventListener('blur', () => this.clearInput(), options);
     window.addEventListener(
       'keydown',
       (event) => {
@@ -114,7 +128,8 @@ export class GameRuntime {
       options,
     );
     window.addEventListener('keyup', (event) => this.keys.delete(event.code), options);
-    window.addEventListener('blur', () => this.clearInput(), options);
+    for (const name of ['blur', 'pagehide', 'resize', 'orientationchange'])
+      window.addEventListener(name, () => this.clearInput(), options);
     document.addEventListener(
       'visibilitychange',
       () => {
@@ -170,8 +185,15 @@ export class GameRuntime {
   private get inputBlocked(): boolean {
     return this.controlsBlocked || this.suspended;
   }
+  private resetSprintPointer(): void {
+    const pointer = this.sprintPointer;
+    this.sprintPointer = null;
+    if (pointer !== null && this.sprintButton.hasPointerCapture(pointer))
+      this.sprintButton.releasePointerCapture(pointer);
+  }
   private clearInput(): void {
-    this.touchSprint = false;
+    this.resetSprintPointer();
+    this.sprintKey = false;
     this.keys.clear();
     this.controls.reset();
   }
@@ -192,7 +214,7 @@ export class GameRuntime {
           ? { x: 0, y: 0 }
           : {
               ...this.world.screenToWorldInput(x || y ? { x, y } : this.controls.vector),
-              sprint: held('sprint') || this.touchSprint,
+              sprint: held('sprint') || this.sprintKey || this.sprintPointer !== null,
             },
       );
       this.animationTime += delta;
@@ -269,6 +291,7 @@ export class GameRuntime {
   dispose(): void {
     cancelAnimationFrame(this.frame);
     this.resizeObserver.disconnect();
+    this.clearInput();
     this.events.abort();
     this.controls.dispose();
     this.services.audio.dispose();

@@ -12,14 +12,15 @@ export class MobileControls {
 
   constructor(
     private readonly element: HTMLElement,
-    surface?: HTMLElement,
+    surface: HTMLElement,
+    canMove: () => boolean,
   ) {
     this.knob = element.querySelector('.joystick-knob')!;
     const options = { signal: this.events.signal };
     const start = (event: PointerEvent, floating: boolean) => {
-      if (this.pointer !== null || event.button !== 0) return;
+      if (this.pointer !== null || event.button !== 0 || !canMove()) return;
       event.preventDefault();
-      surface?.focus({ preventScroll: true });
+      surface.focus({ preventScroll: true });
       this.pointer = event.pointerId;
       this.floating = floating;
       this.captureTarget = event.currentTarget as HTMLElement;
@@ -38,7 +39,7 @@ export class MobileControls {
       this.move(event);
     };
     element.addEventListener('pointerdown', (event) => start(event, false), options);
-    surface?.addEventListener('pointerdown', (event) => start(event, true), options);
+    surface.addEventListener('pointerdown', (event) => start(event, true), options);
     window.addEventListener('pointermove', (event) => this.move(event), options);
     const release = (event: PointerEvent) => {
       if (event.pointerId === this.pointer) this.reset();
@@ -46,10 +47,7 @@ export class MobileControls {
     window.addEventListener('pointerup', release, options);
     window.addEventListener('pointercancel', release, options);
     element.addEventListener('lostpointercapture', release, options);
-    surface?.addEventListener('lostpointercapture', release, options);
-    window.addEventListener('blur', () => this.reset(), options);
-    window.addEventListener('resize', () => this.reset(), options);
-    window.addEventListener('orientationchange', () => this.reset(), options);
+    surface.addEventListener('lostpointercapture', release, options);
   }
 
   reset(): void {

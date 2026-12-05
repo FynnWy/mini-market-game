@@ -3,13 +3,13 @@ import { CAMERA_ZOOM, clampCameraZoom } from '../src/game/data/cameraConfig';
 import { createInitialState, SaveSystem, validateSave } from '../src/game/systems/SaveSystem';
 
 describe('saved camera zoom', () => {
-  it('keeps the existing view for new players and older saves', () => {
+  it('uses the closer view for new players and legacy saves without a preference', () => {
     expect(createInitialState().cameraZoom).toBe(CAMERA_ZOOM.default);
     const legacy = { ...createInitialState(), money: 1234, xp: 321 } as Record<string, unknown>;
     delete legacy.cameraZoom;
     for (const version of [1, 2]) {
       const restored = validateSave({ ...legacy, version })!;
-      expect(restored.cameraZoom).toBe(1);
+      expect(restored.cameraZoom).toBe(CAMERA_ZOOM.default);
       expect(restored.money).toBe(1234);
       expect(restored.xp).toBe(321);
     }
@@ -18,8 +18,10 @@ describe('saved camera zoom', () => {
   it.each([undefined, null, '150', {}, NaN, Infinity, -Infinity])(
     'safely defaults an invalid zoom: %s',
     (value) => {
-      expect(clampCameraZoom(value)).toBe(1);
-      expect(validateSave({ ...createInitialState(), cameraZoom: value })!.cameraZoom).toBe(1);
+      expect(clampCameraZoom(value)).toBe(CAMERA_ZOOM.default);
+      expect(validateSave({ ...createInitialState(), cameraZoom: value })!.cameraZoom).toBe(
+        CAMERA_ZOOM.default,
+      );
     },
   );
 

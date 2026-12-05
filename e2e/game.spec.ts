@@ -441,6 +441,35 @@ test('drive-through vehicle shows its item list and accepts one item at a time',
     tomatoQuantity: '0/2',
     eggQuantity: '0/1',
   });
+  // A visible scene object can still be clipped by the camera on a narrow phone.
+  await page.setViewportSize({ width: 360, height: 800 });
+  for (const zoom of [1.6, 1.75]) {
+    await page.evaluate((value) => (window.__MARKET__.engine.state.cameraZoom = value), zoom);
+    await expect
+      .poll(
+        () =>
+          page.evaluate((value) => {
+            const { engine, world } = window.__MARKET__;
+            const board = world.scene.getObjectByName('drive:0:order')!;
+            const { x, y } = board.children[0].scale;
+            const player = engine.state.player;
+            const points = [-x / 2, x / 2].flatMap((edge) =>
+              [-y / 2, y / 2].map((height) =>
+                board
+                  .localToWorld(board.position.clone().set(edge, height, 0))
+                  .project(world.camera),
+              ),
+            );
+            return (
+              world.camera.zoom === value &&
+              points.every((point) => Math.abs(point.x) < 0.96 && Math.abs(point.y) < 0.9) &&
+              world.screenPosition(player.x, player.y, 0.45).visible
+            );
+          }, zoom),
+        { message: `Full order card and player at ${zoom * 100}% on a 360px screen` },
+      )
+      .toBe(true);
+  }
   await advance(page, GAME_CONFIG.driveThroughHandoffTime);
   await expect.poll(display).toMatchObject({ tomatoQuantity: '1/2', eggQuantity: '0/1' });
   expect((await state(page)).inventory.tomato).toBe(1);
@@ -448,6 +477,10 @@ test('drive-through vehicle shows its item list and accepts one item at a time',
   const ready = await state(page);
   expect(ready.driveThroughOrders[0].state).toBe('READY_TO_PAY');
   expect(Object.values(ready.inventory).reduce((sum, count) => sum + count, 0)).toBe(0);
+  await advance(page, GAME_CONFIG.driveThroughCheckoutTime);
+  const paid = await state(page);
+  expect(paid.driveThroughServed).toBe(1);
+  expect(paid.cashStacks.drive.amount).toBeGreaterThan(0);
 });
 
 test('management upgrades, corn production, hired cashier, tutorial and settings persistence', async ({
