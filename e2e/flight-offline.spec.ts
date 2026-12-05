@@ -1,5 +1,44 @@
-import { devices, expect, test } from '@playwright/test';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { devices, expect, test as base } from '@playwright/test';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
+
+const test = base.extend<{ offlineHost: { url: URL; disconnect: () => Promise<void> } }>({
+  offlineHost: async ({ baseURL }, use) => {
+    const upstream = new URL(baseURL!);
+    // Turn off the HTTP origin itself. WebKit's Playwright offline switch also blocks
+    // service-worker navigations, which does not model a disconnected device here.
+    const server = createServer(async (request, response) => {
+      try {
+        const asset = await fetch(upstream.origin + request.url);
+        response.writeHead(asset.status, {
+          'Content-Type': asset.headers.get('Content-Type') ?? 'application/octet-stream',
+          'Cache-Control': 'no-store',
+        });
+        response.end(Buffer.from(await asset.arrayBuffer()));
+      } catch {
+        response.writeHead(502).end();
+      }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (typeof address !== 'object' || !address) throw new Error('Offline host failed to start');
+    const url = new URL(upstream.pathname, `http://127.0.0.1:${address.port}`);
+    const disconnect = async () => {
+      if (!server.listening) return;
+      const closed = once(server, 'close');
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    };
+    try {
+      await use({ url, disconnect });
+    } finally {
+      await disconnect();
+    }
+  },
+});
 
 test.use({
   viewport: devices['iPhone 15'].viewport,
@@ -12,21 +51,17 @@ test.use({
 test('the installed build reopens offline with models, settings and an autosaved market', async ({
   context,
   page,
-  baseURL,
+  offlineHost,
 }) => {
   test.setTimeout(80_000);
-  const origin = new URL(baseURL!).origin;
+  const { origin } = offlineHost.url;
   const external: string[] = [];
-  await context.route('**/*', (route) => {
-    if (new URL(route.request().url()).origin === origin) return route.continue();
-    external.push(route.request().url());
-    return route.abort();
-  });
   context.on('request', (request) => {
     if (!request.url().startsWith(origin + '/')) external.push(request.url());
   });
   const offlineFailures: string[] = [];
-  await page.goto('./?debug=true');
+  const gameUrl = new URL('?debug=true', offlineHost.url).href;
+  await page.goto(gameUrl);
   await expect(page.locator('#offline-status')).toHaveAttribute('data-offline', 'ready', {
     timeout: 25_000,
   });
@@ -36,7 +71,7 @@ test('the installed build reopens offline with models, settings and an autosaved
     return { ...data, absoluteStart: new URL(data.start_url, link.href).href };
   });
   expect(manifest.display).toBe('standalone');
-  expect(manifest.absoluteStart).toBe(new URL('./', baseURL).href);
+  expect(manifest.absoluteStart).toBe(offlineHost.url.href);
   expect(manifest.icons.map((icon: { sizes: string }) => icon.sizes)).toEqual([
     '192x192',
     '512x512',
@@ -60,10 +95,10 @@ test('the installed build reopens offline with models, settings and an autosaved
     .toMatchObject(savedMarket);
   await page.close();
 
-  await context.setOffline(true);
+  await offlineHost.disconnect();
   const reopened = await context.newPage();
   reopened.on('requestfailed', (request) => offlineFailures.push(request.url()));
-  const response = await reopened.goto('./?debug=true');
+  const response = await reopened.goto(gameUrl);
   expect(response?.fromServiceWorker()).toBe(true);
   await expect(reopened.locator('#offline-status')).toHaveAttribute('data-offline', 'ready', {
     timeout: 25_000,
