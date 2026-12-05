@@ -36,6 +36,8 @@ import { CartWalk, loadCartWalk, PUSH_CART } from './CartWalk';
 import { addMarketProp } from './MarketArt';
 import { StoreDisplays } from './world/StoreDisplays';
 import { CashSecurityDisplays } from './world/CashSecurityDisplays';
+import { VAULT_CASH_STACK } from './world/CashVisuals';
+import { RewardEffects } from './world/RewardEffects';
 import { CASH_POINTS } from '../data/cashPoints';
 import type { CharacterModel } from './Models';
 import { block, disc, label, material, PALETTE as C, ring, sphere } from './world/WorldKit';
@@ -61,8 +63,7 @@ interface Transfer {
   group: Group;
   from: Vector3;
   to: Vector3;
-  elapsed: number;
-  duration: number;
+  started: number;
 }
 interface DriveVehicleVisual {
   group: Group;
@@ -153,6 +154,7 @@ export class WorldRenderer {
   private readonly workers: { model: CharacterModel; previous: Vec2 }[] = [];
   private readonly officeDisplays: OfficeDisplays;
   private readonly transfers: Transfer[] = [];
+  private readonly rewards: RewardEffects;
   private readonly cameraTarget = new Vector3();
   private readonly followTarget = new Vector3();
   private readonly cameraRight = new Vector3(Math.cos(YAW), 0, -Math.sin(YAW));
@@ -205,6 +207,7 @@ export class WorldRenderer {
     this.drawMarket();
     this.trashProgress = this.drawTrashBin();
     this.batchStaticWorld();
+    this.rewards = new RewardEffects(this.scene);
     const storeEntrance = this.drawStoreEntrance();
     this.storeDoorLeft = storeEntrance.left;
     this.storeDoorRight = storeEntrance.right;
@@ -615,47 +618,48 @@ export class WorldRenderer {
     this.checkoutLabel.setText('CHECKOUT', '#ffffff', '#168a65');
     this.trashProgress.visible = trashProgress > 0;
     this.trashProgress.geometry.setDrawRange(0, Math.floor(Math.min(1, trashProgress) * 64) * 6);
-    this.updateTransfers(deltaMs);
+    this.updateTransfers(timeMs);
+    this.rewards.update(timeMs, this.player.group.position);
     this.updateObjective(state, timeMs);
     this.updateCamera(deltaMs);
     this.renderer.render(this.scene, this.camera);
   }
 
-  showEvent(event: GameEvent): void {
-    if (!this.lastState) return;
+  showEvent(event: GameEvent, time: number, lowPower: boolean, reducedMotion: boolean): boolean {
+    if (!this.lastState || reducedMotion) return false;
+    if (event.cashPickup) {
+      const vault = event.cashPickup.source === 'vault';
+      return this.rewards.fly(
+        event.cashPickup.amount,
+        toWorld(vault ? VAULT_CASH_STACK : event, vault ? 0.3 : 0.22),
+        time,
+        lowPower,
+      );
+    }
     if (event.handoff) {
       const { actor, product, action } = event.handoff;
       const index = this.lastState.workers.findIndex((w) => w.id === actor);
       const person = actor === 'player' ? this.player : this.workers[index]?.model;
       const position = actor === 'player' ? this.lastState.player : this.lastState.workers[index];
-      if (!position || !person) return;
+      if (!position || !person) return false;
       const spot = event.handoff.station ?? event;
       person.setFacing(spot.x - position.x, spot.y - position.y);
       person.reach(action);
+      if (this.transfers.length >= (lowPower ? 4 : 8)) return false;
       const group = createProduce(product);
-      group.scale.setScalar(1.3);
-      const station = toWorld(spot, event.type === 'harvest' ? 0.45 : 0.72),
-        hand = toWorld(position, 0.42);
-      const from = action === 'take' ? station : hand,
-        to = action === 'take' ? hand : station;
+      group.name = 'reward-handoff';
+      group.scale.setScalar(1.1);
+      const station = toWorld(spot, event.type === 'harvest' ? 0.45 : 0.72);
+      const hand = toWorld(position, 0.42);
+      const from = action === 'take' ? station : hand;
+      const to = action === 'take' ? hand : station;
       group.position.copy(from);
       this.scene.add(group);
-      this.transfers.push({ group, from, to, elapsed: 0, duration: 350 });
-    } else if (event.type === 'money' || event.type === 'upgrade') {
-      for (let index = 0; index < 8; index += 1) {
-        const group = new Group();
-        const coin = disc(group, 0, 0, 0, 0.055, 0.035, event.type === 'money' ? C.gold : C.peach);
-        coin.rotation.x = Math.PI / 2;
-        const from = toWorld(event, 0.5);
-        const angle = (index * Math.PI * 2) / 8;
-        const to = from
-          .clone()
-          .add(new Vector3(Math.cos(angle) * 0.65, -0.4, Math.sin(angle) * 0.65));
-        group.position.copy(from);
-        this.scene.add(group);
-        this.transfers.push({ group, from, to, elapsed: 0, duration: 600 });
-      }
+      this.transfers.push({ group, from, to, started: time });
+    } else if (event.type === 'money' || event.type === 'checkout' || event.type === 'upgrade') {
+      this.rewards.celebrate(event.type, toWorld(event, 0.5), time, lowPower);
     }
+    return false;
   }
 
   dispose(): void {
@@ -720,18 +724,21 @@ export class WorldRenderer {
     this.camera.updateMatrixWorld();
   }
 
-  private updateTransfers(deltaMs: number): void {
-    for (let index = this.transfers.length - 1; index >= 0; index -= 1) {
-      const transfer = this.transfers[index];
-      transfer.elapsed += deltaMs;
-      const progress = Math.min(1, transfer.elapsed / transfer.duration);
-      transfer.group.position.lerpVectors(transfer.from, transfer.to, progress);
-      transfer.group.position.y += Math.sin(progress * Math.PI) * 0.7;
-      transfer.group.rotation.y += deltaMs / 150;
-      if (progress === 1) {
-        this.scene.remove(transfer.group);
+  private updateTransfers(time: number): void {
+    for (let index = this.transfers.length - 1; index >= 0; index--) {
+      const { group, from, to, started } = this.transfers[index];
+      const progress = Math.max(0, (time - started) / 350);
+      if (progress >= 1) {
+        this.scene.remove(group);
         this.transfers.splice(index, 1);
+        continue;
       }
+      const ease = progress * progress * (3 - 2 * progress);
+      const arc = Math.sin(progress * Math.PI);
+      group.position.lerpVectors(from, to, ease);
+      group.position.y += arc * 0.36;
+      group.rotation.y = ease * 1.65;
+      group.scale.setScalar(1.1 + arc * 0.25 - progress ** 4 * 0.42);
     }
   }
 

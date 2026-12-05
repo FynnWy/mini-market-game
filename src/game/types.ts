@@ -308,6 +308,7 @@ export interface GameState {
   driveThroughServed: number;
 }
 export interface GameEvent {
+  cashPickup?: { amount: number; source: 'register' | 'vault' };
   handoff?: {
     actor: 'player' | number;
     product: ProductId;
