@@ -5,3 +5,5 @@ Vite copies this directory into the production build. `favicon.svg` is an origin
 The initial game generates its gameplay art and sound in code. Future sprite sheets, icons, and audio files can live here, grouped by purpose. Resolve their URLs using Vite's base path so they work when hosted at `/mini-market-game/`.
 
 Record the source and license of any added third-party asset in `docs/credits.md`.
+
+`licenses/three.js.txt` is the upstream MIT license of Three.js, which the production bundle includes. Keep it in sync with the installed `three` version.

@@ -8,5 +8,7 @@ export default defineConfig({
     rollupOptions: { output: { manualChunks: { three: ['three'] } } },
     chunkSizeWarningLimit: 1600,
   },
+  // Keep license headers such as three.js's MIT notice in the minified bundle.
+  esbuild: { legalComments: 'inline' },
   test: { include: ['tests/**/*.test.ts'], environment: 'node' },
 });

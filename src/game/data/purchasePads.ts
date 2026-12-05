@@ -1,5 +1,6 @@
 import { formatMoney } from './currency';
-import { plotPosition } from './products';
+import { MACHINES } from './machines';
+import { plotCount, plotPosition } from './products';
 import {
   playerLevel,
   requiredOrders,
@@ -9,13 +10,39 @@ import {
   upgradePrerequisitesMet,
 } from './upgrades';
 import type { Rect } from './worldLayout';
-import type { GameState, UpgradeId, Vec2 } from '../types';
+import type { GameState, ProductId, UpgradeId, Vec2 } from '../types';
 
 /**
  * Physical purchase pads sell the early upgrades on the shop floor. They only start the
  * existing upgrade purchase: prices, level gates and saves stay in the upgrade system.
  */
-export type PurchasePadId = 'tomatoPlant' | 'chickenCoop' | 'cashier' | 'helper' | 'expansion';
+export type PurchasePadId =
+  | 'tomatoPlant'
+  | 'chickenCoop'
+  | 'cashier'
+  | 'helper'
+  | 'expansion'
+  // Phase 3B: later farms, machines, checkouts and staff.
+  | 'cornFarm'
+  | 'cornPlot'
+  | 'coffeePlant'
+  | 'strawberryBed'
+  | 'carrotBed'
+  | 'wheatField'
+  | 'dairyCow'
+  | 'pasteMachine'
+  | 'coffeeMachine'
+  | 'grillMachine'
+  | 'jamKettle'
+  | 'breadOven'
+  | 'juicePress'
+  | 'dairyMachine'
+  | 'secondCheckout'
+  | 'driveThrough'
+  | 'driveRunner'
+  | 'driveCashier'
+  | 'marketing'
+  | 'accountant';
 
 export const PURCHASE_PAD = {
   /** Standing within this distance of the pad centre starts a purchase. */
@@ -34,14 +61,44 @@ export const PRODUCTION_GATE: Vec2 = { x: 1550, y: 1205 };
 export const CASHIER_PAD: Vec2 = { x: 1700, y: 960 };
 /** Where helpers wait, off the walk between the entrance and the farms. */
 export const HELPER_PAD: Vec2 = { x: 1100, y: 1300 };
+/** The coffee corner opens at the grinder lot, on the promenade like the production gate. */
+export const COFFEE_GATE: Vec2 = { x: 1950, y: 1190 };
+/** Where the second checkout will stand, south of its counter. */
+export const SECOND_CHECKOUT_PAD: Vec2 = { x: 1830, y: 990 };
+/** Beside the drive-through lane, off the central path to the service window. */
+export const DRIVE_PAD: Vec2 = { x: 1230, y: 2250 };
+export const DRIVE_CASHIER_PAD: Vec2 = { x: 1230, y: 2120 };
+/** In front of the marketing and accountant desks in the back office. */
+export const MARKETING_PAD: Vec2 = { x: -695, y: 505 };
+export const ACCOUNTANT_PAD: Vec2 = { x: -55, y: 485 };
+/** Expansion areas by the level they open, with the spot where each is bought. */
+export const EXPANSION_AREAS = [
+  { title: 'Production department', position: PRODUCTION_GATE },
+  { title: 'Coffee corner', position: COFFEE_GATE },
+  { title: 'Carrot garden', position: plotPosition('carrot', 0) },
+  { title: 'Dairy meadow', position: plotPosition('milk', 0) },
+] as const;
 
 export interface PurchasePadDefinition {
   id: PurchasePadId;
   upgrade: UpgradeId;
   /** The pad sells levels below this one and disappears once it is owned. */
   untilLevel: number;
+  /** Extra condition for showing the pad; unmet prerequisites always hide it. */
+  when?: (state: GameState) => boolean;
   title: (state: GameState) => string;
   position: (state: GameState) => Vec2;
+}
+
+/** A farm pad on the next free plot: the new plant, bed or animal appears on its spot. */
+function plotPad(id: PurchasePadId, product: ProductId, upgrade: UpgradeId): PurchasePadDefinition {
+  return {
+    id,
+    upgrade,
+    untilLevel: upgradeById(upgrade).maxLevel,
+    title: () => upgradeById(upgrade).name,
+    position: (state) => plotPosition(product, plotCount(state, product)),
+  };
 }
 
 export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
@@ -64,23 +121,94 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
   {
     id: 'cashier',
     upgrade: 'cashier',
-    untilLevel: 1,
+    // Hire, then the seven original service levels.
+    untilLevel: 8,
     title: () => 'Cashier',
     position: () => CASHIER_PAD,
   },
   {
     id: 'helper',
     upgrade: 'helpers',
-    untilLevel: 1,
+    // The first three helpers; the advanced team grows in Manage.
+    untilLevel: 3,
     title: () => 'Harvest helper',
     position: () => HELPER_PAD,
   },
   {
     id: 'expansion',
     upgrade: 'expansion',
+    untilLevel: EXPANSION_AREAS.length,
+    title: (state) => EXPANSION_AREAS[Math.min(3, state.upgrades.expansion)].title,
+    position: (state) => EXPANSION_AREAS[Math.min(3, state.upgrades.expansion)].position,
+  },
+  // Phase 3B. Titles reuse the upgrade names, which every language already has.
+  {
+    id: 'cornFarm',
+    upgrade: 'corn',
     untilLevel: 1,
-    title: () => 'Production department',
-    position: () => PRODUCTION_GATE,
+    title: () => upgradeById('corn').name,
+    position: () => plotPosition('corn', 0),
+    // The corn lot lies past the egg yard, so it shows once the coop is open.
+    when: (state) => state.upgrades.eggPlots > 0,
+  },
+  plotPad('cornPlot', 'corn', 'cornPlots'),
+  plotPad('coffeePlant', 'coffee', 'coffeePlots'),
+  plotPad('strawberryBed', 'strawberry', 'strawberryBeds'),
+  plotPad('carrotBed', 'carrot', 'carrotPlots'),
+  plotPad('wheatField', 'wheat', 'wheatPlots'),
+  plotPad('dairyCow', 'milk', 'cowPlots'),
+  ...MACHINES.map((machine): PurchasePadDefinition => ({
+    id: machine.upgrade as PurchasePadId,
+    upgrade: machine.upgrade,
+    // Only the build: later levels stay in Manage, so loading a machine never buys.
+    untilLevel: 1,
+    title: () => upgradeById(machine.upgrade).name,
+    // South of the machine's ground plate, clear of its stand spot once it is built.
+    position: () => ({ x: machine.position.x, y: machine.position.y + 105 }),
+  })),
+  {
+    id: 'secondCheckout',
+    upgrade: 'secondCashier',
+    untilLevel: 1,
+    title: () => upgradeById('secondCashier').name,
+    position: () => SECOND_CHECKOUT_PAD,
+  },
+  {
+    id: 'driveThrough',
+    upgrade: 'driveThrough',
+    untilLevel: 1,
+    title: () => upgradeById('driveThrough').name,
+    position: () => DRIVE_PAD,
+    when: (state) => state.upgrades.expansion > 0,
+  },
+  {
+    id: 'driveRunner',
+    upgrade: 'driveRunner',
+    untilLevel: 1,
+    title: () => upgradeById('driveRunner').name,
+    // The service pad's spot: a player still standing there starts disarmed.
+    position: () => DRIVE_PAD,
+  },
+  {
+    id: 'driveCashier',
+    upgrade: 'driveCashier',
+    untilLevel: 1,
+    title: () => upgradeById('driveCashier').name,
+    position: () => DRIVE_CASHIER_PAD,
+  },
+  {
+    id: 'marketing',
+    upgrade: 'customers',
+    untilLevel: 13,
+    title: () => upgradeById('customers').name,
+    position: () => MARKETING_PAD,
+  },
+  {
+    id: 'accountant',
+    upgrade: 'accountant',
+    untilLevel: 5,
+    title: () => upgradeById('accountant').name,
+    position: () => ACCOUNTANT_PAD,
   },
 ];
 
@@ -112,7 +240,9 @@ export const LOCKED_AREAS: readonly LockedArea[] = [
 ];
 
 export const purchasePadActive = (state: GameState, pad: PurchasePadDefinition): boolean =>
-  state.upgrades[pad.upgrade] < Math.min(pad.untilLevel, upgradeById(pad.upgrade).maxLevel);
+  state.upgrades[pad.upgrade] < Math.min(pad.untilLevel, upgradeById(pad.upgrade).maxLevel) &&
+  upgradePrerequisitesMet(state, pad.upgrade) &&
+  (pad.when?.(state) ?? true);
 
 /** Why the next level cannot be bought yet, as short sign copy, or null when it is open. */
 export function purchasePadRequirement(state: GameState, id: UpgradeId): string | null {
