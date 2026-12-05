@@ -49,20 +49,26 @@ export class GameRuntime {
     private readonly services: RuntimeServices,
   ) {
     this.world = new WorldRenderer(host);
-    this.controls = new MobileControls(document.querySelector('#joystick')!, host);
+    this.controls = new MobileControls(
+      document.querySelector('#joystick')!,
+      host,
+      () => !this.inputBlocked,
+    );
     this.floating = new FloatingText(host, (x, y, elevation) =>
       this.world.screenPosition(x, y, elevation),
     );
     this.resizeObserver = new ResizeObserver(() => this.world.resize());
     this.resizeObserver.observe(host);
     const options = { signal: this.events.signal };
+    let sprintPointer: number | null = null;
     const sprintButton = document.querySelector<HTMLButtonElement>('#sprint-button')!;
     sprintButton.addEventListener(
       'pointerdown',
       (event) => {
-        if (this.inputBlocked) return;
+        if (this.inputBlocked || event.button !== 0 || sprintPointer !== null) return;
         event.preventDefault();
         sprintButton.setPointerCapture(event.pointerId);
+        sprintPointer = event.pointerId;
         this.touchSprint = true;
         host.focus({ preventScroll: true });
       },
@@ -71,7 +77,9 @@ export class GameRuntime {
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
       sprintButton.addEventListener(
         name,
-        () => {
+        (event) => {
+          if (event.pointerId !== sprintPointer) return;
+          sprintPointer = null;
           this.touchSprint = false;
         },
         options,

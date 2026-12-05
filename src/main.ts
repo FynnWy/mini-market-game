@@ -37,6 +37,7 @@ import { recommendedUpgrades } from './game/systems/BusinessInsights';
 import { RUSH_TIERS, rushRequirement, type RushTier } from './game/systems/RushHourSystem';
 import { workerPriority } from './game/systems/validateCareer';
 import { mountSettingsExtras } from './game/ui/SettingsExtras';
+import { registerOfflineGame } from './pwa';
 import type {
   BusinessContract,
   MachineId,
@@ -94,6 +95,7 @@ try {
   ready = true;
   document.querySelector('#loading')!.remove();
   hud.setSaved(save.lastError === null);
+  registerOfflineGame(document.querySelector('#offline-status')!);
 } catch (error) {
   console.error('The 3D market could not start.', error);
   document.querySelector('#loading')!.innerHTML = html(

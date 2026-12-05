@@ -29,23 +29,26 @@ for (const viewport of [
     await page.goto('./?debug=true');
     await page.waitForFunction(() => window.__MARKET__?.ready);
     const normal = await view(page);
-    expect(normal.zoom).toBe(1);
+    expect(normal.zoom).toBe(1.6);
     if (await page.locator('#toolbar-toggle').isVisible())
       await page.locator('#toolbar-toggle').click();
     await page.getByRole('button', { name: 'Open settings' }).click();
     const slider = page.getByRole('slider', { name: 'Camera zoom' });
-    await expect(slider).toHaveValue('100');
+    await expect(slider).toHaveValue('160');
     await expect(page.getByRole('button', { name: 'Reset zoom' })).toBeDisabled();
     await slider.focus();
     await page.keyboard.press('ArrowRight');
-    await expect(slider).toHaveValue('105');
-    await expect(slider).toHaveAttribute('aria-valuetext', '105% zoom');
+    await expect(slider).toHaveValue('165');
+    await expect(slider).toHaveAttribute('aria-valuetext', '165% zoom');
+    await slider.fill('100');
+    const original = await view(page);
+    expect(normal.size / original.size).toBeCloseTo(1.6, 3);
     await slider.fill('175');
     await expect(page.locator('#camera-zoom-value')).toHaveText('175%');
     const close = await view(page);
     expect(close.zoom).toBe(1.75);
     expect(close.saved).toBe(1.75);
-    expect(close.size / normal.size).toBeCloseTo(1.75, 3);
+    expect(close.size / original.size).toBeCloseTo(1.75, 3);
     expect(close.bufferWidth).toBe(normal.bufferWidth);
     expect(close.bufferHeight).toBe(normal.bufferHeight);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
@@ -67,14 +70,14 @@ for (const viewport of [
     await page.getByRole('button', { name: 'Open settings' }).click();
     await expect(slider).toHaveValue('175');
     await slider.fill('75');
-    expect((await view(page)).size / normal.size).toBeCloseTo(0.75, 3);
+    expect((await view(page)).size / original.size).toBeCloseTo(0.75, 3);
     await page.getByRole('button', { name: 'Reset zoom' }).click();
-    await expect(slider).toHaveValue('100');
+    await expect(slider).toHaveValue('160');
     await expect(slider).toBeFocused();
-    expect((await view(page)).zoom).toBe(1);
+    expect((await view(page)).zoom).toBe(1.6);
     await page.reload();
     await page.waitForFunction(() => window.__MARKET__?.ready);
-    expect((await view(page)).zoom).toBe(1);
+    expect((await view(page)).zoom).toBe(1.6);
   });
 }
 

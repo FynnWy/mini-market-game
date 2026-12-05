@@ -136,6 +136,10 @@ export const sorani: Record<string, string> = {
   'Opening the market…': 'مارکێت دەکرێتەوە…',
   'to move': 'بۆ جووڵان',
   'Walk close to harvest, stock & serve': 'نزیک ببەوە بۆ کۆکردنەوە، پڕکردنەوەی ڕەف و خزمەتکردن',
+  'Preparing offline play…': 'ئامادەکردنی یاری بێ ئینتەرنێت…',
+  'Ready for offline play': 'ئامادەیە بۆ یاری بێ ئینتەرنێت',
+  'Offline setup incomplete. Reopen online.':
+    'ئامادەکردن تەواو نەبوو. بە ئینتەرنێت یارییەکە دووبارە بکەرەوە.',
   '● Saved on this device': '● لەسەر ئەم ئامێرە پاشەکەوت کراوە',
   '○ Saving unavailable — keep this tab open':
     '○ پاشەکەوتکردن بەردەست نییە — ئەم تابە کراوە ڕابگرە',
