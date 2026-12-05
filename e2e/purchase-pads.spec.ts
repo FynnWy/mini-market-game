@@ -64,7 +64,10 @@ test('walk-on pads buy once per entry, explain short wallets and survive a reloa
   await expect
     .poll(() => padLabel(page, 'pad:helper:price'))
     .toEqual({ text: '$160', visible: true });
-  expect((await padLabel(page, 'pad:helper:status')).text).toBe('NEED $150 MORE');
+  // The status sign follows the wallet on the next rendered frame.
+  await expect
+    .poll(async () => (await padLabel(page, 'pad:helper:status')).text)
+    .toBe('NEED $150 MORE');
 
   // Short wallet: one explanation on entry, no charge.
   await page.keyboard.down('ArrowDown');
@@ -88,7 +91,9 @@ test('walk-on pads buy once per entry, explain short wallets and survive a reloa
     .poll(async () => (await padView(page, 'helper'))?.hold ?? 0, { intervals: [25] })
     .toBeGreaterThan(0);
   await page.keyboard.up('ArrowDown');
-  expect((await padLabel(page, 'pad:helper:status')).text).toBe('BUYING');
+  await expect
+    .poll(async () => (await padLabel(page, 'pad:helper:status')).text, { intervals: [25] })
+    .toBe('BUYING');
   expect(await page.evaluate(() => window.__MARKET__.engine.state.upgrades.helpers)).toBe(0);
   await expect
     .poll(() => page.evaluate(() => window.__MARKET__.engine.state.upgrades.helpers))
@@ -134,7 +139,9 @@ test('the coop gate lowers its barrier and opens the egg yard', async ({ page })
       () => window.__MARKET__.world.scene.getObjectByName('locked-area-eggYard')?.visible,
     );
   expect(await fence()).toBe(true);
-  expect((await padLabel(page, 'locked:eggYard:title')).text).toBe('CHICKEN COOP · $80');
+  await expect
+    .poll(async () => (await padLabel(page, 'locked:eggYard:title')).text)
+    .toBe('CHICKEN COOP · $80');
   await page.evaluate(() => (window.__MARKET__.engine.state.money = 80));
   // Coming out of the store along the promenade.
   await standBefore(page, 'chickenCoop', 'ArrowLeft');
@@ -148,7 +155,9 @@ test('the coop gate lowers its barrier and opens the egg yard', async ({ page })
     .toContain('egg');
   await expect.poll(fence).toBe(false);
   // The pad moves into the yard and sells the next nest.
-  expect((await padLabel(page, 'pad:chickenCoop:title')).text).toBe('CHICKEN NEST');
+  await expect
+    .poll(async () => (await padLabel(page, 'pad:chickenCoop:title')).text)
+    .toBe('CHICKEN NEST');
   await page.screenshot({ path: test.info().outputPath('coop-open.png') });
 });
 
