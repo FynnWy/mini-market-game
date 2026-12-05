@@ -164,13 +164,16 @@ test('the coop gate lowers its barrier and opens the egg yard', async ({ page })
 test('touch joystick walks onto a pad and buys a tomato plant', async ({
   browser,
   browserName,
+  viewport,
 }) => {
   test.skip(
     browserName !== 'chromium',
     'CDP sends actual touch gestures in Chromium; pad layout is covered in every engine.',
   );
+  // Phone projects keep their own viewport; elsewhere use the iPhone Pro portrait size.
   const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
+    viewport: viewport && viewport.width < 600 ? viewport : { width: 402, height: 874 },
+    deviceScaleFactor: 3,
     isMobile: true,
     hasTouch: true,
   });

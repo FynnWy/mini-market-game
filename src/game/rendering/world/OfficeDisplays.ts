@@ -2,18 +2,10 @@ import { Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, Scene } from
 import { OFFICE, OFFICE_ROOMS, OFFICE_WALLS, accountantCapacity } from '../../data/office';
 import type { GameState, Vec2 } from '../../types';
 import { createCharacter, type CharacterModel } from '../Models';
-import {
-  block,
-  disc,
-  label,
-  material,
-  PALETTE as C,
-  ring,
-  sphere,
-  type WorldLabel,
-} from './WorldKit';
+import { block, disc, label, PALETTE as C, ring, sphere, type WorldLabel } from './WorldKit';
 import { VaultDoorDisplay } from './VaultDoorDisplay';
 import { cashLabelAmount } from '../../data/cashPoints';
+import { CashPile, VAULT_CASH_STACK } from './CashVisuals';
 
 const point = (p: Vec2, h = 0) => ({ x: (p.x - 640) / 100, y: h, z: (p.y - 390) / 100 });
 /** Roofless office wing. Stationary decoration is batched per room, not rebuilt each frame. */
@@ -23,8 +15,7 @@ export class OfficeDisplays {
   private readonly marketing: CharacterModel;
   private readonly bag = new Group();
   private readonly vaultDoor: VaultDoorDisplay;
-  private readonly piles: InstancedMesh;
-  private readonly bands: InstancedMesh;
+  private readonly pile: CashPile;
   private readonly vaultLabel: WorldLabel;
   private readonly staffStatus: WorldLabel;
   private readonly collectRing: Mesh;
@@ -187,23 +178,16 @@ export class OfficeDisplays {
     this.vaultDoor = new VaultDoorDisplay(this.root);
     const cash = new Group();
     cash.name = 'vault-cash-stacks';
-    Object.assign(cash.position, point({ x: -160, y: 1015 }));
+    Object.assign(cash.position, point(VAULT_CASH_STACK));
     this.root.add(cash);
-    const template = block(new Group(), 0, 0, 0, 0.29, 0.09, 0.17, 0x348863);
-    this.piles = new InstancedMesh(template.geometry, material(0x348863), 48);
-    this.piles.name = 'vault-banknotes';
-    cash.add(this.piles);
-    this.bands = new InstancedMesh(template.geometry, material(0xf7e8ba), 48);
-    cash.add(this.bands);
-    for (let i = 0; i < 48; i++) {
-      const x = ((i % 8) - 3.5) * 0.29,
-        z = ((Math.floor(i / 8) % 2) - 0.5) * 0.28,
-        y = 0.24 + Math.floor(i / 16) * 0.095;
-      this.piles.setMatrixAt(i, new Matrix4().makeScale(0.26, 0.085, 0.19).setPosition(x, y, z));
-      this.bands.setMatrixAt(i, new Matrix4().makeScale(0.055, 0.088, 0.195).setPosition(x, y, z));
-    }
-    this.piles.instanceMatrix.needsUpdate = true;
-    this.bands.instanceMatrix.needsUpdate = true;
+    this.pile = new CashPile(cash, 'vault-banknotes', {
+      capacity: 48,
+      columns: 8,
+      rows: 2,
+      dollarsPerNote: 50,
+      base: 0.235,
+      scale: 1.18,
+    });
     const collect = new Group();
     collect.name = 'vault-collection';
     Object.assign(collect.position, point(OFFICE.vaultCollect));
@@ -286,11 +270,7 @@ export class OfficeDisplays {
     );
     this.staffStatus.object.userData.capacity = accountantCapacity(state);
     this.vaultLabel.setText(`VAULT ${cashLabelAmount(state.office.vault)}`);
-    const bundles = state.office.vault
-      ? Math.min(48, Math.max(1, Math.ceil(state.office.vault / 50)))
-      : 0;
-    this.piles.count = bundles;
-    this.bands.count = bundles;
+    this.pile.update(state.office.vault);
     this.collectRing.visible = state.office.vault > 0;
     this.screens.forEach((screen, i) => {
       screen.scale.x = 0.27 + Math.sin(time * 0.002 + i) * 0.006;

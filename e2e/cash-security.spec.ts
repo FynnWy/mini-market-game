@@ -1,3 +1,4 @@
+import type { InstancedMesh } from 'three';
 import { expect, test, type Page } from '@playwright/test';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 
@@ -136,22 +137,24 @@ test('large cash balances stay compact, readable and open on desktop and phone',
   const piles = await page.evaluate(() => {
     const { engine, world } = window.__MARKET__;
     const geometry = () =>
-      ['store', 'second', 'drive'].map((id) =>
-        world.scene
+      ['store', 'second', 'drive'].map((id) => {
+        const mesh = world.scene
           .getObjectByName(`cash-stack-${id}`)!
-          .children.filter((child) => child.name === 'cash-bundle')
-          .map((child) => ({ id: child.uuid, y: child.position.y, visible: child.visible })),
-      );
+          .getObjectByName('checkout-banknotes') as InstancedMesh;
+        const matrix = mesh.matrix.clone();
+        mesh.getMatrixAt(mesh.count - 1, matrix);
+        return { id: mesh.uuid, y: matrix.elements[13], count: mesh.count };
+      });
     const before = geometry();
     for (const id of ['store', 'second', 'drive'] as const)
       engine.economy.deposit(id, 1_000_000_000);
     world.update(engine.state, engine.state.elapsed, 0);
     return { before, after: geometry() };
   });
-  expect(piles.after).toEqual(piles.before);
-  for (const bundles of piles.after) {
-    expect(bundles).toHaveLength(6);
-    expect(Math.max(...bundles.map(({ y }) => y))).toBeLessThan(0.21);
+  expect(piles.after.map(({ id }) => id)).toEqual(piles.before.map(({ id }) => id));
+  for (const bundle of piles.after) {
+    expect(bundle.count).toBe(6);
+    expect(bundle.y).toBeLessThan(0.25);
   }
   expect(errors).toEqual([]);
 });

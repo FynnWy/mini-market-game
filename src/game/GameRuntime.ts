@@ -4,6 +4,7 @@ import { Vector2 } from 'three';
 import { GAME_CONFIG } from './data/gameConfig';
 import type { AudioManager } from './managers/AudioManager';
 import { WorldRenderer } from './rendering/WorldRenderer';
+import { CASH_FLIGHT_MS } from './rendering/world/RewardEffects';
 import type { GameEngine } from './systems/GameEngine';
 import type { SaveSystem } from './systems/SaveSystem';
 import { FloatingText } from './ui/FloatingText';
@@ -33,6 +34,7 @@ export class GameRuntime {
   private sprintPointer: number | null = null;
   private sprintKey = false;
   private readonly events = new AbortController();
+  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   private readonly resizeObserver: ResizeObserver;
   private frame = 0;
   private previousTime = 0;
@@ -164,6 +166,7 @@ export class GameRuntime {
     this.world.update(services.engine.state, 0, 0);
     this.updateGuide();
     services.hud.update(services.engine.state);
+    services.hud.updateCash(services.engine.state.money, 0);
     this.frame = requestAnimationFrame((time) => this.tick(time));
   }
 
@@ -223,11 +226,18 @@ export class GameRuntime {
       let purchased = false;
       for (const event of events) {
         this.floating.show(event, this.animationTime);
-        this.world.showEvent(event);
-        if (event.type !== 'notice') {
+        const inFlight = this.world.showEvent(
+          event,
+          this.animationTime,
+          engine.state.lowPower,
+          this.reducedMotion.matches,
+        );
+        if (inFlight && event.cashPickup) {
+          hud.deferCash(event.cashPickup.amount, this.animationTime + CASH_FLIGHT_MS);
+        } else if (event.type !== 'notice') {
           audio.play(event.type);
-          important = true;
         }
+        important ||= event.type !== 'notice';
         if (event.type === 'upgrade' || event.type === 'money' || event.type === 'notice')
           hud.announce(event.text);
         if (event.type === 'upgrade') purchased = true;
@@ -263,6 +273,7 @@ export class GameRuntime {
       this.renderTimer = 0;
     }
     this.floating.update(this.animationTime);
+    if (hud.updateCash(engine.state.money, this.animationTime)) audio.play('money');
     this.hudTimer += delta;
     if (this.hudTimer >= 100) {
       this.hudTimer = 0;

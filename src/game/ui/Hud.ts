@@ -9,6 +9,7 @@ import { formatLedger } from '../data/currency';
 import { nextBusinessGoal, pinnedGoalView } from '../data/career';
 import type { GameState } from '../types';
 import { icon, productIcon } from './icons';
+import { CashBalance } from './CashBalance';
 
 export interface HudActions {
   account(): void;
@@ -21,6 +22,10 @@ export interface HudActions {
 
 export class Hud {
   private money: HTMLElement;
+  private readonly cashBalance = new CashBalance();
+  private readonly coin: HTMLElement;
+  private shownCash = -1;
+  private cashPulse?: Animation;
   private inventory: HTMLElement;
   private hint: HTMLElement;
   private basketCount: HTMLElement;
@@ -79,6 +84,7 @@ export class Hud {
       <div class="sr-only" id="announcements" aria-live="polite" role="status"></div>
     `);
     this.money = root.querySelector('#money-value')!;
+    this.coin = root.querySelector('.money-card .coin')!;
     this.inventory = root.querySelector('#inventory-items')!;
     this.hint = root.querySelector('#objective-text')!;
     this.basketCount = root.querySelector('#basket-count')!;
@@ -111,6 +117,27 @@ export class Hud {
       );
       root.querySelector<HTMLElement>('#game-canvas')!.focus({ preventScroll: true });
     });
+  }
+
+  deferCash(amount: number, landsAt: number): void {
+    this.cashBalance.defer(amount, landsAt);
+  }
+
+  updateCash(amount: number, time: number): boolean {
+    const { shown, arrived } = this.cashBalance.update(amount, time);
+    if (shown !== this.shownCash) {
+      this.shownCash = shown;
+      const label = t(formatLedger(shown));
+      if (this.money.textContent !== label) this.money.textContent = label;
+    }
+    if (arrived) {
+      this.cashPulse?.cancel();
+      this.cashPulse = this.coin.animate(
+        [{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }],
+        { duration: 280, easing: 'ease-out' },
+      );
+    }
+    return arrived;
   }
 
   update(state: GameState): void {
@@ -196,7 +223,6 @@ export class Hud {
       state.career.cashierStockLesson,
       pin?.title,
       pin?.detail,
-      state.money,
       ...Object.values(state.inventory),
       state.inventoryCapacity,
       state.tutorialStep,
@@ -221,7 +247,6 @@ export class Hud {
     ].join(',');
     if (key === this.cached) return;
     this.cached = key;
-    this.money.textContent = t(formatLedger(state.money));
     const level = playerLevel(state.xp);
     const levelXp = state.xp - xpForLevel(level);
     const nextXp = xpForLevel(level + 1) - xpForLevel(level);
