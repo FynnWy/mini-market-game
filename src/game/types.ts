@@ -307,7 +307,15 @@ export interface GameState {
   driveThroughCheckoutProgress: number;
   driveThroughServed: number;
 }
+export interface WalkHarvestEvent {
+  product: ProductId;
+  plotIndex: number;
+  amount: number;
+  remaining: number;
+}
+
 export interface GameEvent {
+  walkHarvest?: WalkHarvestEvent;
   cashPickup?: { amount: number; source: 'register' | 'vault' };
   handoff?: {
     actor: 'player' | number;

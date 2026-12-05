@@ -23,7 +23,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { REGULARS, SHOP_STYLES } from '../data/career';
 import { CAMERA_ZOOM, clampCameraZoom } from '../data/cameraConfig';
-import { PRODUCTS } from '../data/products';
+import { PRODUCTS, emptyItems } from '../data/products';
 import { cartCapacity, checkoutDuration } from '../data/upgrades';
 import { STORE_WALLS } from '../data/worldLayout';
 import { queuePosition } from '../systems/CustomerSystem';
@@ -66,6 +66,7 @@ interface Transfer {
   from: Vector3;
   to: Vector3;
   started: number;
+  harvest?: { product: ProductId; amount: number };
 }
 interface DriveVehicleVisual {
   group: Group;
@@ -82,6 +83,7 @@ const YAW = (20 * Math.PI) / 180;
 const DRIVE_ORDER_WIDTH = 1.34;
 const PLAYER_RENDER_SCALE = 1.55;
 const PLAYER_HAND_HEIGHT = 0.55;
+const TRANSFER_MS = 350;
 
 function createShoppingCart(name: string): ShoppingCartVisual {
   const group = new Group();
@@ -142,6 +144,7 @@ export class WorldRenderer {
   readonly scene = new Scene();
   readonly camera = new OrthographicCamera();
   private readonly player: CharacterModel;
+  private readonly playerTray: ReturnType<Group['getObjectByName']>;
   private readonly cashier: CharacterModel;
   private readonly customers: CustomerVisual[] = [];
   private readonly regularGreetings = new Map<number, number>();
@@ -161,6 +164,8 @@ export class WorldRenderer {
   private readonly transfers: Transfer[] = [];
   private readonly rewards: RewardEffects;
   private readonly cashTarget = new Vector3();
+  private readonly harvestTarget = new Vector3();
+  private readonly carriedItems = emptyItems();
   private readonly cameraTarget = new Vector3();
   private readonly followTarget = new Vector3();
   private readonly focusPoint = new Vector3();
@@ -244,6 +249,7 @@ export class WorldRenderer {
     block(this.objective, 0, 0.16, 0, 0.075, 0.2, 0.075, C.gold);
     this.scene.add(this.objective);
     this.player = createCharacter('player', C.green);
+    this.playerTray = this.player.group.getObjectByName('carried-produce');
     this.player.group.scale.setScalar(PLAYER_RENDER_SCALE);
     this.player.group.position.copy(toWorld(GAME_CONFIG.playerStart));
     this.scene.add(this.player.group);
@@ -387,7 +393,7 @@ export class WorldRenderer {
     const moving = Math.hypot(dx, dy) > 0.03;
     this.player.group.position.copy(toWorld(state.player));
     if (moving) this.player.setFacing(dx, dy);
-    this.player.setInventory(state.inventory);
+    this.player.setInventory(this.visibleInventory(state.inventory, timeMs));
     this.player.animate(timeMs, moving);
     this.previousPlayer = { ...state.player };
     const marker = this.scene.getObjectByName('player-marker')!;
@@ -633,6 +639,15 @@ export class WorldRenderer {
     this.checkoutLabel.setText('CHECKOUT', '#ffffff', '#168a65');
     this.trashProgress.visible = trashProgress > 0;
     this.trashProgress.geometry.setDrawRange(0, Math.floor(Math.min(1, trashProgress) * 64) * 6);
+    if (this.transfers.some(({ harvest }) => harvest)) {
+      if (this.playerTray) {
+        this.playerTray.getWorldPosition(this.harvestTarget);
+        this.harvestTarget.y += 0.18;
+      } else {
+        this.harvestTarget.copy(this.player.group.position);
+        this.harvestTarget.y += PLAYER_HAND_HEIGHT;
+      }
+    }
     this.updateTransfers(timeMs);
     this.cashTarget.copy(this.player.group.position);
     this.cashTarget.y += PLAYER_HAND_HEIGHT;
@@ -643,7 +658,33 @@ export class WorldRenderer {
   }
 
   showEvent(event: GameEvent, time: number, lowPower: boolean, reducedMotion: boolean): boolean {
-    if (!this.lastState || reducedMotion) return false;
+    if (!this.lastState) return false;
+    if (event.walkHarvest) {
+      const harvest = event.walkHarvest;
+      const room = (lowPower ? 4 : 8) - this.transfers.length;
+      const budget = reducedMotion ? 0 : Math.max(0, Math.min(room, lowPower ? 2 : 3));
+      const origins = this.displays.takeWalkHarvest(
+        harvest,
+        time,
+        reducedMotion ? time : time + TRANSFER_MS,
+        budget,
+      );
+      origins.forEach((from, index) => {
+        const group = createProduce(harvest.product);
+        group.name = 'walk-harvest-flight';
+        group.position.copy(from);
+        this.scene.add(group);
+        this.transfers.push({
+          group,
+          from,
+          to: this.harvestTarget,
+          started: time,
+          harvest: { product: harvest.product, amount: index === 0 ? harvest.amount : 0 },
+        });
+      });
+      return false;
+    }
+    if (reducedMotion) return false;
     if (event.cashPickup) {
       const vault = event.cashPickup.source === 'vault';
       return this.rewards.fly(
@@ -757,10 +798,20 @@ export class WorldRenderer {
     target.addScaledVector(this.cameraRight, correction * weight);
   }
 
+  private visibleInventory(inventory: ItemCounts, time: number): ItemCounts {
+    let shown = inventory;
+    for (const { harvest, started } of this.transfers) {
+      if (!harvest?.amount || time - started >= TRANSFER_MS) continue;
+      if (shown === inventory) shown = Object.assign(this.carriedItems, inventory);
+      shown[harvest.product] = Math.max(0, shown[harvest.product] - harvest.amount);
+    }
+    return shown;
+  }
+
   private updateTransfers(time: number): void {
     for (let index = this.transfers.length - 1; index >= 0; index--) {
-      const { group, from, to, started } = this.transfers[index];
-      const progress = Math.max(0, (time - started) / 350);
+      const { group, from, to, started, harvest } = this.transfers[index];
+      const progress = Math.max(0, (time - started) / TRANSFER_MS);
       if (progress >= 1) {
         this.scene.remove(group);
         this.transfers.splice(index, 1);
@@ -769,7 +820,7 @@ export class WorldRenderer {
       const ease = progress * progress * (3 - 2 * progress);
       const arc = Math.sin(progress * Math.PI);
       group.position.lerpVectors(from, to, ease);
-      group.position.y += arc * 0.36;
+      group.position.y += arc * (harvest ? 0.48 : 0.36);
       group.rotation.y = ease * 1.65;
       group.scale.setScalar(1.3 + arc * 0.27 - progress ** 4 * 0.45);
     }

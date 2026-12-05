@@ -20,6 +20,7 @@ import {
   displayKind,
 } from '../../data/products';
 import { MACHINES, machineDuration } from '../../data/machines';
+import { walkThroughCrop } from '../../data/walkThroughCrops';
 import { SHELF_COLUMNS, shelfRows, upgradeById } from '../../data/upgrades';
 import {
   farmStandSpot,
@@ -34,6 +35,7 @@ import type {
   ProductDefinition,
   ProductId,
   Vec2,
+  WalkHarvestEvent,
 } from '../../types';
 import { createChicken, createCow, createProduce } from '../Models';
 import { addMarketProp, marketInstances } from '../MarketArt';
@@ -55,6 +57,7 @@ interface PlotVisual {
   live: Group;
   marker: Group;
   products: Group[];
+  picked?: { visible: number; until: number };
   ready: WorldLabel;
   progress: Mesh;
   chicken?: Group;
@@ -105,6 +108,28 @@ export class StoreDisplays {
 
   setCompactLabels(compact: boolean): void {
     this.compactLabels = compact;
+  }
+
+  takeWalkHarvest(
+    { product, plotIndex, amount, remaining }: WalkHarvestEvent,
+    time: number,
+    until: number,
+    budget: number,
+  ): Vector3[] {
+    const plot = this.products.get(product)?.plots[plotIndex];
+    if (!plot) return [];
+    const before = Math.min(
+      plot.products.length,
+      remaining + amount,
+      plot.picked && time < plot.picked.until ? plot.picked.visible : Infinity,
+    );
+    const visible = Math.max(0, before - amount);
+    plot.picked = { visible, until };
+    // Hide the exact models that launch, even when a full buffer exceeds the visible slots.
+    for (let index = visible; index < before; index++) plot.products[index].visible = false;
+    return plot.products
+      .slice(Math.max(visible, before - budget), before)
+      .map((item) => item.getWorldPosition(new Vector3()));
   }
 
   update(state: GameState, time: number): void {
@@ -160,8 +185,10 @@ export class StoreDisplays {
           plotPosition(product.id, index),
           55,
         );
+        if (plot.picked && time >= plot.picked.until) plot.picked = undefined;
+        const visible = Math.min(ready, plot.picked?.visible ?? Infinity);
         plot.products.forEach((item, itemIndex) => {
-          item.visible = itemIndex < ready;
+          item.visible = itemIndex < visible;
         });
         plot.ready.object.visible = active && ready > 0;
         if (ready) plot.ready.setText(String(ready), '#18754f', '#fffbe9');
@@ -533,8 +560,12 @@ export class StoreDisplays {
     const live = new Group();
     group.add(live);
     const size = product.id === 'carrot' ? 0.49 : product.id === 'milk' ? 0.88 : 0.74;
-    block(live, 0, 0.075, 0, size, 0.15, 0.71, C.wood);
-    block(live, 0, 0.155, 0, size - 0.09, 0.035, 0.61, product.id === 'egg' ? 0xe4bd6c : C.soil);
+    if (walkThroughCrop(product.id)) {
+      block(live, 0, 0.027, 0, size, 0.024, 0.71, C.soil);
+    } else {
+      block(live, 0, 0.075, 0, size, 0.15, 0.71, C.wood);
+      block(live, 0, 0.155, 0, size - 0.09, 0.035, 0.61, product.id === 'egg' ? 0xe4bd6c : C.soil);
+    }
     const products: Group[] = [];
     let chicken: Group | undefined;
     if (product.id === 'egg') {
