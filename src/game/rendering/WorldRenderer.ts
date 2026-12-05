@@ -76,6 +76,7 @@ interface DriveVehicleVisual {
 const toWorld = (point: Vec2, elevation = 0, target = new Vector3()): Vector3 =>
   target.set((point.x - 640) / 100, elevation, (point.y - 390) / 100);
 const YAW = (20 * Math.PI) / 180;
+const DRIVE_ORDER_WIDTH = 1.34;
 
 function createShoppingCart(name: string): ShoppingCartVisual {
   const group = new Group();
@@ -154,6 +155,7 @@ export class WorldRenderer {
   private readonly transfers: Transfer[] = [];
   private readonly cameraTarget = new Vector3();
   private readonly followTarget = new Vector3();
+  private readonly cameraRight = new Vector3(Math.cos(YAW), 0, -Math.sin(YAW));
   private readonly cameraOffset = new Vector3(Math.sin(YAW) * 18, 25.7, Math.cos(YAW) * 18);
   private readonly checkoutRing: Mesh;
   private readonly checkoutProgress: Mesh;
@@ -681,7 +683,27 @@ export class WorldRenderer {
 
   private updateCamera(deltaMs: number): void {
     if (!this.lastState) return;
-    const target = toWorld(this.lastState.player, 0.45, this.followTarget);
+    const player = this.lastState.player;
+    const target = toWorld(player, 0.45, this.followTarget);
+    const board = this.driveVehicles.find(({ board }) => board.visible)?.board;
+    if (board) {
+      const spot = GAME_CONFIG.driveThroughPlayerSpot;
+      const range = GAME_CONFIG.interactionRadius;
+      const weight = Math.min(
+        1,
+        Math.max(0, 2 - Math.hypot(player.x - spot.x, player.y - spot.y) / range),
+      );
+      const halfWidth = this.camera.right / this.camera.zoom;
+      const available = Math.max(0, halfWidth - DRIVE_ORDER_WIDTH / 2 - 0.1);
+      const offset =
+        (board.position.x - target.x) * this.cameraRight.x +
+        (board.position.z - target.z) * this.cameraRight.z;
+      // Nudge the camera sideways only as much as the active order card needs.
+      const overflow = offset - Math.max(-available, Math.min(available, offset));
+      const maxCorrection = halfWidth * 0.75;
+      const correction = Math.max(-maxCorrection, Math.min(maxCorrection, overflow));
+      target.addScaledVector(this.cameraRight, correction * weight);
+    }
     if (!this.initialized) {
       this.cameraTarget.copy(target);
       this.initialized = true;
@@ -1111,7 +1133,7 @@ export class WorldRenderer {
     }
     const board = new Group();
     board.name = `drive:${index}:order`;
-    block(board, 0, 0, 0, 1.34, 0.67, 0.055, C.white);
+    block(board, 0, 0, 0, DRIVE_ORDER_WIDTH, 0.67, 0.055, C.white);
     const status = label(board, 'ORDER', 0.48, 0.17, {
       id: `drive:${index}:status`,
       kind: 'status',

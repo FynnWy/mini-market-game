@@ -40,9 +40,6 @@ export class MobileControls {
     };
     element.addEventListener('pointerdown', (event) => start(event, false), options);
     surface.addEventListener('pointerdown', (event) => start(event, true), options);
-    surface.addEventListener('gesturestart', (event) => event.preventDefault(), options);
-    surface.addEventListener('contextmenu', (event) => event.preventDefault(), options);
-    element.addEventListener('contextmenu', (event) => event.preventDefault(), options);
     window.addEventListener('pointermove', (event) => this.move(event), options);
     const release = (event: PointerEvent) => {
       if (event.pointerId === this.pointer) this.reset();
@@ -51,9 +48,6 @@ export class MobileControls {
     window.addEventListener('pointercancel', release, options);
     element.addEventListener('lostpointercapture', release, options);
     surface.addEventListener('lostpointercapture', release, options);
-    window.addEventListener('blur', () => this.reset(), options);
-    window.addEventListener('resize', () => this.reset(), options);
-    window.addEventListener('orientationchange', () => this.reset(), options);
   }
 
   reset(): void {
