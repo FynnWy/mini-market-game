@@ -1,4 +1,18 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;650;700&family=Outfit:wght@400;500;600;650;700;800&display=swap');
+@font-face {
+  font-family: 'DM Sans';
+  src: url('/fonts/DMSans.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Outfit';
+  src: url('/fonts/Outfit.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+}
 
 @font-face {
   font-family: 'Noto Sans Arabic';
@@ -687,9 +701,38 @@ body,
   height: 100%;
   margin: 0;
 }
+html,
 body {
   overflow: hidden;
   overscroll-behavior: none;
+}
+:is(#app, .game-dialog) {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: pan-x pan-y;
+}
+:where(#app, .game-dialog) :is(a, img, svg, [draggable]) {
+  -webkit-user-drag: none;
+}
+:where(#app, .game-dialog)
+  :is(
+    textarea,
+    input:not([type]),
+    input:is(
+      [type='text'],
+      [type='search'],
+      [type='email'],
+      [type='password'],
+      [type='tel'],
+      [type='url'],
+      [type='number']
+    ),
+    [contenteditable]:not([contenteditable='false'])
+  ) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 button,
 a,
@@ -955,8 +998,12 @@ kbd {
     600 10px/20px 'DM Sans',
     sans-serif;
 }
-.save-label {
+.game-status {
   position: absolute;
+  z-index: 4;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
   right: max(27px, env(safe-area-inset-right));
   bottom: max(29px, env(safe-area-inset-bottom));
   font-size: 9px;
@@ -964,6 +1011,18 @@ kbd {
   pointer-events: none;
   max-width: 190px;
   text-align: right;
+}
+.offline-status {
+  padding: 4px 7px;
+  border-radius: 8px;
+  background: #fff6dc;
+  color: #624a24;
+  font-weight: 700;
+  font-size: 11px;
+}
+.offline-status[data-offline='ready'] {
+  background: #234e42;
+  color: #fff;
 }
 .save-error {
   color: #9b552b;
@@ -1013,6 +1072,8 @@ kbd {
   bottom: auto;
   right: auto;
   pointer-events: none;
+  opacity: 0.6;
+  z-index: 4;
 }
 .floating-labels {
   position: absolute;
@@ -1572,6 +1633,9 @@ kbd {
   font-size: 12px;
 }
 @media (pointer: coarse) {
+  .auth-form input {
+    font-size: 16px;
+  }
   button,
   .icon-button {
     min-width: 44px;
@@ -1645,8 +1709,8 @@ kbd {
     align-items: flex-end;
     gap: 9px;
   }
-  .save-label {
-    bottom: 7px;
+  .game-status {
+    bottom: calc(7px + env(safe-area-inset-bottom));
     font-size: 8px;
   }
   .objective {
@@ -1846,7 +1910,7 @@ kbd {
     width: 42px;
     height: 42px;
   }
-  .save-label {
+  .game-status {
     bottom: 9px;
     font-size: 8px;
   }
@@ -2231,6 +2295,7 @@ button.basket-heading > span:first-child {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
   padding: 0 25px 24px;
   scrollbar-color: #c4d2ae transparent;
   scrollbar-width: thin;
@@ -2620,5 +2685,30 @@ button.basket-heading > span:first-child {
     min-width: 62px;
     max-width: 100px;
     font-size: 13px;
+  }
+}
+
+@media (pointer: coarse) {
+  #sprint-button {
+    inset: auto calc(16px + env(safe-area-inset-right)) calc(48px + env(safe-area-inset-bottom))
+      auto;
+    display: block;
+  }
+  .game-status {
+    right: calc(12px + env(safe-area-inset-right));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) and (max-width: 700px) and (orientation: portrait) {
+  .game-frame .objective,
+  html[dir='rtl'] .game-frame .objective {
+    bottom: calc(135px + env(safe-area-inset-bottom));
+    left: calc(16px + env(safe-area-inset-left));
+    right: calc(16px + env(safe-area-inset-right));
+  }
+}
+@media (pointer: coarse) and (max-height: 600px) and (orientation: landscape) {
+  .game-frame .objective {
+    bottom: calc(16px + env(safe-area-inset-bottom));
   }
 }

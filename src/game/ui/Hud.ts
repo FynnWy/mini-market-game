@@ -68,7 +68,10 @@ export class Hud {
           <div id="loading" class="loading"><span class="loading-leaf">${icon('leaf', 36)}</span><strong>Opening the market…</strong></div>
           <pre id="debug-panel" class="debug-panel" hidden></pre>
           <div class="desktop-controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to move</span><small>Walk close to harvest, stock & serve</small></div>
-          <span id="save-label" class="save-label">● Saved on this device</span>
+          <div class="game-status">
+            <span id="offline-status" class="offline-status" role="status" hidden></span>
+            <span id="save-label" class="save-label">● Saved on this device</span>
+          </div>
       </main>
       <dialog id="settings-dialog" class="game-dialog"></dialog>
       <dialog id="account-dialog" class="game-dialog account-dialog" aria-label="Player account"></dialog>

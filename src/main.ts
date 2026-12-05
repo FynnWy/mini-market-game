@@ -40,6 +40,8 @@ import { recommendedUpgrades } from './game/systems/BusinessInsights';
 import { RUSH_TIERS, rushRequirement, type RushTier } from './game/systems/RushHourSystem';
 import { workerPriority } from './game/systems/validateCareer';
 import { mountSettingsExtras } from './game/ui/SettingsExtras';
+import { registerOfflineGame } from './pwa';
+import { protectGameGestures } from './game/ui/BrowserGestures';
 import type {
   BusinessContract,
   MachineId,
@@ -48,6 +50,9 @@ import type {
   UpgradeDefinition,
   UpgradeId,
 } from './game/types';
+
+const browserGestures = new AbortController();
+protectGameGestures(browserGestures.signal);
 
 await initializeLanguage();
 document.querySelector('#app')!.textContent = t('Opening the market…');
@@ -97,6 +102,7 @@ try {
   ready = true;
   document.querySelector('#loading')!.remove();
   hud.setSaved(save.lastError === null);
+  registerOfflineGame(document.querySelector('#offline-status')!);
 } catch (error) {
   console.error('The 3D market could not start.', error);
   document.querySelector('#loading')!.innerHTML = html(
@@ -867,7 +873,11 @@ window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !document.querySelector('dialog[open]')) setPaused(!paused);
 });
 
-if (import.meta.hot) import.meta.hot.dispose(() => runtime?.dispose());
+if (import.meta.hot)
+  import.meta.hot.dispose(() => {
+    browserGestures.abort();
+    runtime?.dispose();
+  });
 
 // Explicitly opt-in inspection surface for reproducible development and browser tests.
 if (new URLSearchParams(location.search).get('debug') === 'true') {

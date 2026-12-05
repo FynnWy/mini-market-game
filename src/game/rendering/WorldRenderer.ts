@@ -73,9 +73,10 @@ interface DriveVehicleVisual {
   id: number;
   slots: Array<{ item: Record<ProductId, Group>; quantity: WorldLabel }>;
 }
-const toWorld = (point: Vec2, elevation = 0): Vector3 =>
-  new Vector3((point.x - 640) / 100, elevation, (point.y - 390) / 100);
+const toWorld = (point: Vec2, elevation = 0, target = new Vector3()): Vector3 =>
+  target.set((point.x - 640) / 100, elevation, (point.y - 390) / 100);
 const YAW = (20 * Math.PI) / 180;
+const DRIVE_ORDER_WIDTH = 1.34;
 
 function createShoppingCart(name: string): ShoppingCartVisual {
   const group = new Group();
@@ -152,7 +153,9 @@ export class WorldRenderer {
   private readonly workers: { model: CharacterModel; previous: Vec2 }[] = [];
   private readonly officeDisplays: OfficeDisplays;
   private readonly transfers: Transfer[] = [];
-  private readonly cameraTarget = new Vector3(-0.85, 0, 0.2);
+  private readonly cameraTarget = new Vector3();
+  private readonly followTarget = new Vector3();
+  private readonly cameraRight = new Vector3(Math.cos(YAW), 0, -Math.sin(YAW));
   private readonly cameraOffset = new Vector3(Math.sin(YAW) * 18, 25.7, Math.cos(YAW) * 18);
   private readonly checkoutRing: Mesh;
   private readonly checkoutProgress: Mesh;
@@ -333,7 +336,7 @@ export class WorldRenderer {
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.displays.setCompactLabels(this.width < 620 || this.height < 460);
-    this.updateCamera(1000);
+    this.updateCamera(0);
   }
 
   screenPosition(x: number, y: number, elevation = 0): { x: number; y: number; visible: boolean } {
@@ -680,30 +683,38 @@ export class WorldRenderer {
   }
 
   private updateCamera(deltaMs: number): void {
-    const player = this.lastState
-      ? toWorld(this.lastState.player)
-      : toWorld(GAME_CONFIG.playerStart);
-    const portrait = this.width / this.height < 1.15;
-    const target = new Vector3(player.x, 0, player.z - (portrait ? 0.35 : 0.65));
-    if (
-      this.lastState?.upgrades.driveThrough &&
-      Math.hypot(
-        this.lastState.player.x - GAME_CONFIG.driveThroughPlayerSpot.x,
-        this.lastState.player.y - GAME_CONFIG.driveThroughPlayerSpot.y,
-      ) < 120
-    ) {
-      // Keep the pickup window and its order above the HUD on small screens.
-      target.copy(
-        toWorld(
-          { x: GAME_CONFIG.driveThroughWindow.x + 50, y: GAME_CONFIG.driveThroughWindow.y },
-          0.25,
-        ),
+    if (!this.lastState) return;
+    const player = this.lastState.player;
+    const target = toWorld(player, 0.45, this.followTarget);
+    const board = this.driveVehicles.find(({ board }) => board.visible)?.board;
+    if (board) {
+      const spot = GAME_CONFIG.driveThroughPlayerSpot;
+      const range = GAME_CONFIG.interactionRadius;
+      const weight = Math.min(
+        1,
+        Math.max(0, 2 - Math.hypot(player.x - spot.x, player.y - spot.y) / range),
       );
+      const halfWidth = this.camera.right / this.camera.zoom;
+      const available = Math.max(0, halfWidth - DRIVE_ORDER_WIDTH / 2 - 0.1);
+      const offset =
+        (board.position.x - target.x) * this.cameraRight.x +
+        (board.position.z - target.z) * this.cameraRight.z;
+      // Nudge the camera sideways only as much as the active order card needs.
+      const overflow = offset - Math.max(-available, Math.min(available, offset));
+      const maxCorrection = halfWidth * 0.75;
+      const correction = Math.max(-maxCorrection, Math.min(maxCorrection, overflow));
+      target.addScaledVector(this.cameraRight, correction * weight);
     }
     if (!this.initialized) {
       this.cameraTarget.copy(target);
       this.initialized = true;
-    } else this.cameraTarget.lerp(target, 1 - Math.exp(-Math.min(100, deltaMs) / 260));
+    } else {
+      this.cameraTarget.lerp(target, 1 - Math.exp(-Math.min(100, deltaMs) / 150));
+      // Keep the player inside the central view during sprints, restores and narrow viewports.
+      const maxLag = (Math.min(this.camera.right, this.camera.top) * 0.45) / this.camera.zoom;
+      const lag = this.cameraTarget.distanceTo(target);
+      if (lag > maxLag) this.cameraTarget.lerp(target, 1 - maxLag / lag);
+    }
     this.camera.position.copy(this.cameraTarget).add(this.cameraOffset);
     this.camera.lookAt(this.cameraTarget);
     this.camera.updateMatrixWorld();
@@ -1123,7 +1134,7 @@ export class WorldRenderer {
     }
     const board = new Group();
     board.name = `drive:${index}:order`;
-    block(board, 0, 0, 0, 1.34, 0.67, 0.055, C.white);
+    block(board, 0, 0, 0, DRIVE_ORDER_WIDTH, 0.67, 0.055, C.white);
     const status = label(board, 'ORDER', 0.48, 0.17, {
       id: `drive:${index}:status`,
       kind: 'status',

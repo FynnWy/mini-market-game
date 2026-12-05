@@ -1,6 +1,6 @@
 # Flight edition – Phase 1A: gameplay and progression
 
-Phase 1A makes the first minutes of a new market compact and quick, and prepares the economy for very large numbers. Offline support, camera, rendering, PWA and installability are handled in a parallel branch.
+Phase 1A makes the first minutes of a new market compact and quick, and prepares the economy for very large numbers. Offline support, camera, mobile touch controls, PWA and installability come from the parallel Flight Edition branch (PR #1), which is merged into this branch.
 
 ## Compact starter area (R1)
 
@@ -58,11 +58,11 @@ Price changes: tomato plant $60 → $40, bigger basket $60 → $45, shopping car
 
 ## Integration notes (shared touch points)
 
-These changes touch presentation or shared entry points and may meet the parallel branch:
+These changes touch presentation or shared entry points. They merged with PR #1 without textual conflicts; each file keeps both sides:
 
-- `src/game/rendering/WorldRenderer.ts`: one line, player model scale 1.2 → 1.35. No camera code changed.
-- `src/game/ui/Hud.ts`: wallet and uncollected text use `formatLedger` (identical output below $1M).
-- `src/main.ts`: Manage cost labels use `formatLedger`; new `brand` card; accountant trip text uses the scaled capacity.
+- `src/game/rendering/WorldRenderer.ts`: one line, player model scale 1.2 → 1.35. The camera follow, 160% default zoom and drive-through framing from PR #1 are unchanged.
+- `src/game/ui/Hud.ts`: wallet and uncollected text use `formatLedger` (identical output below $1M), next to the offline status from PR #1.
+- `src/main.ts`: Manage cost labels use `formatLedger`; new `brand` card; accountant trip text uses the scaled capacity. The offline registration and browser-gesture protection from PR #1 are unchanged.
 - `src/i18n/office.ts`: new Arabic/Sorani rows for the new strings. They should be reviewed by a native speaker.
 - No changes to the service worker, deployment, money animations or camera configuration.
 

@@ -552,6 +552,10 @@ export const arabic: Record<string, string> = {
   'Opening the market…': 'جارٍ فتح المتجر…',
   'to move': 'للحركة',
   'Walk close to harvest, stock & serve': 'اقترب للحصاد وتعبئة الرفوف وخدمة الزبائن',
+  'Preparing offline play…': 'جارٍ التجهيز للعب دون اتصال…',
+  'Ready for offline play': 'جاهز للعب دون اتصال',
+  'Offline setup incomplete. Reopen online.':
+    'لم يكتمل التجهيز. أعد فتح اللعبة مع اتصال بالإنترنت.',
   '● Saved on this device': '● تم الحفظ على هذا الجهاز',
   '○ Saving unavailable — keep this tab open': '○ الحفظ غير متاح — أبقِ علامة التبويب مفتوحة',
   'Your market is paused.': 'المتجر متوقف مؤقتًا.',
