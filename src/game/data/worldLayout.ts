@@ -4,7 +4,7 @@ import { MACHINES } from './machines';
 import { PRODUCTS, shelfBuilt } from './products';
 import type { GameState, Vec2 } from '../types';
 
-export const LAYOUT_VERSION = 5 as const;
+export const LAYOUT_VERSION = 6 as const;
 export interface Rect {
   left: number;
   right: number;

@@ -3,7 +3,7 @@ import { PRODUCTS, emptyItems } from '../data/products';
 import type { CustomerData, GameEvent, GameState } from '../types';
 import { distance, orderedQueue } from './CustomerSystem';
 import { EconomySystem } from './EconomySystem';
-import { checkoutDuration } from '../data/upgrades';
+import { checkoutDuration, personalServiceTip, salePrice } from '../data/upgrades';
 import { awardSaleXp } from './ProgressionSystem';
 import { itemCount } from './InventorySystem';
 import { exitRoute, walkRoute } from './Navigation';
@@ -54,10 +54,16 @@ export class CheckoutSystem {
       if (customer?.state === payingState) customer.state = queueState;
       return;
     }
-    const amount = PRODUCTS.reduce(
-      (sum, product) => sum + customer.basket[product.id] * product.sellingPrice,
+    const basketValue = PRODUCTS.reduce(
+      (sum, product) => sum + customer.basket[product.id] * salePrice(this.state, product),
       0,
     );
+    // Active play pays best: serving checkout 1 in person adds a tip to the basket value.
+    const servedInPerson =
+      !second &&
+      distance(this.state.player, GAME_CONFIG.cashierSpot) <= GAME_CONFIG.interactionRadius;
+    const tip = servedInPerson ? personalServiceTip(basketValue) : 0;
+    const amount = basketValue + tip;
     if (!this.economy.canDeposit(id, amount)) {
       this.state[progress] = 0;
       customer.state = queueState;
@@ -98,6 +104,7 @@ export class CheckoutSystem {
     customer.basket = emptyItems();
     customer.path = exitRoute(this.state, customer);
     this.emit({ type: 'checkout', text: `$${amount} stacked · +${earnedXp} XP`, ...counter });
+    if (tip) this.emit({ type: 'checkout', text: `Tip +$${tip}`, x: counter.x, y: counter.y - 40 });
     this.emit({ type: 'checkout', text: 'Thank you!', x: customer.x, y: customer.y });
   }
 }

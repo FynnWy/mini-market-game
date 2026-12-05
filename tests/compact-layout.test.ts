@@ -186,11 +186,12 @@ describe('compact store layout', () => {
     const legacy: Partial<typeof state> = structuredClone(state);
     delete legacy.layoutVersion;
     const restored = validateSave(legacy)!;
+    // Legacy markets owned a free nest; the flight edition counts it as the first purchase.
+    expect(restored.upgrades).toEqual({ ...state.upgrades, eggPlots: state.upgrades.eggPlots + 1 });
     for (const field of [
       'money',
       'xp',
       'inventory',
-      'upgrades',
       'shelves',
       'machines',
       'cashStacks',
@@ -203,7 +204,7 @@ describe('compact store layout', () => {
     expect(restored.driveThroughHandoffProgress).toBe(200);
     expect(restored.security.thief?.stolen).toBe(80);
     expect(restored.player).toEqual(GAME_CONFIG.playerStart);
-    expect(restored.layoutVersion).toBe(5);
+    expect(restored.layoutVersion).toBe(6);
     restored.player = { x: 600, y: 1100 };
     expect(validateSave(restored)!.player).toEqual(restored.player);
   });

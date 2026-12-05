@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import { MACHINES, machineDuration } from '../src/game/data/machines';
 import { emptyItems, productById } from '../src/game/data/products';
-import { xpForLevel } from '../src/game/data/upgrades';
+import { personalServiceTip, xpForLevel } from '../src/game/data/upgrades';
 import { GameEngine } from '../src/game/systems/GameEngine';
 import { createInitialState, validateSave } from '../src/game/systems/SaveSystem';
 import { CUSTOMER_PATIENCE_MS, patienceRemaining } from '../src/game/systems/PatienceSystem';
@@ -196,7 +196,8 @@ describe('grilled corn and equipment upgrades', () => {
     ];
     const wallet = engine.state.money;
     for (let i = 0; i < 80; i++) engine.checkout.update(50);
-    expect(engine.state.cashStacks.store.amount).toBe(2 * productById('grilledCorn')!.sellingPrice);
+    const basket = 2 * productById('grilledCorn')!.sellingPrice;
+    expect(engine.state.cashStacks.store.amount).toBe(basket + personalServiceTip(basket));
     expect(engine.state.money).toBe(wallet);
     expect(engine.state.totalServed).toBe(1);
   });

@@ -1,5 +1,6 @@
 import type { GameState, OfficeState, Vec2 } from '../types';
 import type { Rect } from './worldLayout';
+import { priceMultiplier } from './upgrades';
 
 export const OFFICE = {
   bounds: { left: -780, right: 20, top: 220, bottom: 1080 },
@@ -85,7 +86,15 @@ export const OFFICE_FURNITURE: Rect[] = [
   { left: -755, right: -705, top: 790, bottom: 960 },
   { left: -285, right: -35, top: 980, bottom: 1050 },
 ];
-export const accountantCapacity = (state: GameState): number => state.upgrades.accountant * 100;
+/**
+ * Trips scale with Premium brand so automation keeps pace with higher sale prices.
+ * The multiplier is fractional (1.5 per level): money must stay a safe whole number,
+ * otherwise the vault deposit and save validation would reject the carried bag.
+ */
+export const accountantTripCapacity = (level: number, brand: number): number =>
+  Math.min(Number.MAX_SAFE_INTEGER, Math.floor(level * 100 * priceMultiplier(brand)));
+export const accountantCapacity = (state: GameState): number =>
+  accountantTripCapacity(state.upgrades.accountant, state.upgrades.brand);
 export const accountantSpeed = (state: GameState): number =>
   140 * (1 + Math.max(0, state.upgrades.accountant - 1) * 0.025);
 export function createOfficeState(): OfficeState {

@@ -6,7 +6,7 @@ A small farm, a friendly market, and room to grow. Mini Market Manager is an ori
 
 ## Gameplay
 
-Start with **$0**, a basket that holds **8 items**, a tomato patch, and a chicken area. Walk near ripe produce to collect it, carry it to the matching shelf, and wait at checkout to serve customers. Payments stack beside the register: approach the gold cash circle to bank them, then step away before collecting the next batch.
+Start with **$0**, a basket that holds **8 items**, one tomato plant, one tomato stand and one checkout, all a few steps from the entrance. Eggs are your first purchase (Manage → Farms). Serving checkout in person adds a **50% tip**; later, **Premium brand** multiplies every sale price by 1.5 per level, so income grows from single dollars to thousands, millions and billions ([flight edition notes](docs/flight-edition.md)). Walk near ripe produce to collect it, carry it to the matching shelf, and wait at checkout to serve customers. Payments stack beside the register: approach the gold cash circle to bank them, then step away before collecting the next batch.
 
 Grow → harvest → process → carry → stock → serve → earn → upgrade.
 
@@ -15,7 +15,7 @@ The market occupies the top of the map; the farms and processing areas sit below
 | Product        | Production                              | Sale price | Availability                            |
 | -------------- | --------------------------------------- | ---------- | --------------------------------------- |
 | Tomatoes       | 3 per plant / 3 seconds                 | $5         | Available at the start                  |
-| Eggs           | 1 per nest / 4 seconds                  | $7         | Available at the start                  |
+| Eggs           | 1 per nest / 4 seconds                  | $7         | First nest $80                          |
 | Corn           | 2 per plot / 5 seconds                  | $10        | Unlock for $150                         |
 | Tomato paste   | 1 tomato → 1 can; 6-second batch        | $15        | Production department and cannery       |
 | Coffee beans   | 2 per plant / 4 seconds                 | $12        | Coffee corner                           |

@@ -17,6 +17,8 @@ for (const viewport of [
       engine.state.safePause = true;
       engine.state.money = 10000;
       engine.state.xp = 19000;
+      // New markets start with tomatoes only; the first nest opens eggs as a focus choice.
+      engine.purchaseUpgrade('eggPlots');
       engine.purchaseUpgrade('helpers');
       engine.purchaseUpgrade('helpers');
     });

@@ -43,7 +43,12 @@ for (const width of [1440, 390]) {
         },
         { point: GAME_CONFIG.queueStart, basket: { ...emptyItems(), tomato: 1 } },
       );
-      await expect(page.locator('.world-float.checkout')).toHaveCount(2);
+      // Sale, personal-service tip (Flight Edition) and thanks all stack above checkout 1.
+      await expect(page.locator('.world-float.checkout')).toHaveText([
+        /stacked/,
+        /^Tip \+\$\d+$/,
+        'Thank you!',
+      ]);
       await expect(page.locator('.world-float.upgrade')).toContainText('Market level 2!');
       const result = await page.evaluate(async () => {
         let minGap = Infinity;

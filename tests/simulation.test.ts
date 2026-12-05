@@ -2,7 +2,8 @@ import { shelfStandSpot } from '../src/game/data/standSpots';
 import { describe, expect, it } from 'vitest';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import { PRODUCTS, emptyItems } from '../src/game/data/products';
-import { cartCapacity } from '../src/game/data/upgrades';
+import { cartCapacity, personalServiceTip, upgradeById } from '../src/game/data/upgrades';
+import { applyUpgradeEffects } from '../src/game/systems/UpgradeSystem';
 import { CheckoutSystem } from '../src/game/systems/CheckoutSystem';
 import { queuePosition, remainingCustomerNeed } from '../src/game/systems/CustomerSystem';
 import { EconomySystem } from '../src/game/systems/EconomySystem';
@@ -10,7 +11,7 @@ import { FarmingSystem } from '../src/game/systems/FarmingSystem';
 import { GameEngine } from '../src/game/systems/GameEngine';
 import { InventorySystem, itemCount } from '../src/game/systems/InventorySystem';
 import { createInitialState, SaveSystem } from '../src/game/systems/SaveSystem';
-import type { CustomerData, SaveRepository } from '../src/game/types';
+import type { CustomerData, GameState, SaveRepository } from '../src/game/types';
 import { collectTakings } from './helpers/collectCash';
 
 const advance = (engine: GameEngine, milliseconds: number) => {
@@ -31,6 +32,13 @@ class MemoryRepository implements SaveRepository {
   }
 }
 
+/** Eggs are the first purchase in the flight edition; older scenarios start with them. */
+function withEggs(state: GameState): GameState {
+  state.upgrades.eggPlots = Math.max(1, state.upgrades.eggPlots);
+  applyUpgradeEffects(state);
+  return state;
+}
+
 const buyer = (id = 1): CustomerData => ({
   id,
   ...queuePosition(0),
@@ -48,8 +56,9 @@ describe('economy and capacity invariants', () => {
     const state = createInitialState();
     expect(state.money).toBe(0);
     expect(state.farms.tomato.ready).toBe(3);
-    expect(state.farms.egg.ready).toBe(2);
-    expect(state.unlockedProducts).toEqual(['tomato', 'egg']);
+    // Flight edition: one product, one stand, one checkout. Eggs are the first purchase.
+    expect(state.farms.egg.ready).toBe(0);
+    expect(state.unlockedProducts).toEqual(['tomato']);
   });
 
   it('rejects overdrafts, fractions, negative amounts, NaN and overflow', () => {
@@ -70,7 +79,7 @@ describe('economy and capacity invariants', () => {
   });
 
   it('transfers exact quantities and enforces shared basket / per-shelf capacities', () => {
-    const state = createInitialState();
+    const state = withEggs(createInitialState());
     const inventory = new InventorySystem(state);
     state.farms.tomato.ready = 8;
     state.farms.egg.ready = 8;
@@ -106,7 +115,9 @@ describe('economy and capacity invariants', () => {
 
 describe('production and player interaction', () => {
   it('grows each unlocked crop at its configured interval and respects field capacity', () => {
-    const state = createInitialState();
+    const state = withEggs(createInitialState());
+    state.farms.egg.plots[0].ready = 2;
+    state.farms.egg.ready = 2;
     const farming = new FarmingSystem(state);
     farming.update(2999);
     expect(state.farms.tomato.ready).toBe(3);
@@ -254,7 +265,13 @@ describe('upgrades', () => {
       expect(engine.purchaseUpgrade(id)).toBe(true);
     expect(engine.purchaseUpgrade('corn')).toBe(false);
     expect(engine.purchaseUpgrade('shelf')).toBe(false);
-    expect(engine.state.money).toBe(1000 - 60 - 90 - 150 - 220);
+    expect(engine.state.money).toBe(
+      1000 -
+        (['inventory', 'customers', 'corn', 'cashier'] as const).reduce(
+          (sum, id) => sum + upgradeById(id).cost,
+          0,
+        ),
+    );
     expect(engine.state.inventoryCapacity).toBe(12);
     expect(engine.state.shelfCapacities.tomato).toBe(12);
     expect(engine.state.shelfCapacities.egg).toBe(12);
@@ -329,18 +346,19 @@ describe('customers and checkout', () => {
     expect(state.money).toBe(0);
     checkout.update(1);
     expect(state.money).toBe(0);
-    expect(state.cashStacks.store.amount).toBe(12);
-    expect(state.totalEarned).toBe(12);
+    // $12 basket plus the 50% personal-service tip for serving in person.
+    expect(state.cashStacks.store.amount).toBe(12 + personalServiceTip(12));
+    expect(state.totalEarned).toBe(18);
     expect(state.totalServed).toBe(1);
     checkout.update(5000);
     expect(state.money).toBe(0);
-    expect(state.cashStacks.store.amount).toBe(12);
+    expect(state.cashStacks.store.amount).toBe(18);
     expect(state.customers[0].basket).toEqual(emptyItems());
   });
 
   it('runs stocked shelves through shopping, a queue, and cashier payment without the player', () => {
-    const engine = new GameEngine();
-    engine.state.money = 220;
+    const engine = new GameEngine(withEggs(createInitialState()));
+    engine.state.money = upgradeById('cashier').cost;
     engine.purchaseUpgrade('cashier');
     engine.state.shelves.tomato = 8;
     engine.state.shelves.egg = 8;
@@ -355,7 +373,7 @@ describe('customers and checkout', () => {
   });
 
   it('keeps a full snake queue distinct and drains it when the player returns', () => {
-    const engine = new GameEngine();
+    const engine = new GameEngine(withEggs(createInitialState()));
     engine.state.money = 100_000;
     while (engine.purchaseUpgrade('carts')) {
       // A full cart fleet intentionally exercises both rows of the checkout queue.
@@ -373,7 +391,10 @@ describe('customers and checkout', () => {
       }
     engine.state.player = { ...GAME_CONFIG.cashierSpot };
     advance(engine, 45000);
-    expect(engine.state.totalEarned).toBe(96);
+    // All $96 of stock sells; each order served in person adds a rounded-up 50% tip.
+    expect(engine.state.shelves.tomato + engine.state.shelves.egg).toBe(0);
+    expect(engine.state.totalEarned).toBeGreaterThanOrEqual(96 + 48);
+    expect(engine.state.totalEarned).toBeLessThanOrEqual(96 + 48 + engine.state.totalServed);
   });
 
   it('keeps arriving and advancing shoppers separated through sustained queue pressure', () => {
@@ -422,7 +443,7 @@ describe('save integrity and recovery', () => {
   it('round trips upgrades, completed tutorial, unpaid shoppers and a partial checkout', () => {
     const repository = new MemoryRepository();
     const saves = new SaveSystem(repository);
-    const engine = new GameEngine();
+    const engine = new GameEngine(withEggs(createInitialState()));
     engine.economy.earn(1000);
     engine.purchaseUpgrade('corn');
     engine.purchaseUpgrade('inventory');
@@ -436,8 +457,10 @@ describe('save integrity and recovery', () => {
     const resumed = new GameEngine(restored);
     advance(resumed, 450);
     expect(resumed.state.totalServed).toBe(1);
-    expect(resumed.state.money).toBe(790);
-    expect(resumed.state.cashStacks.store.amount).toBe(12);
+    expect(resumed.state.money).toBe(
+      1000 - upgradeById('corn').cost - upgradeById('inventory').cost,
+    );
+    expect(resumed.state.cashStacks.store.amount).toBe(12 + personalServiceTip(12));
   });
 
   it('recovers malformed and unsupported saves, and reports unavailable storage', () => {
@@ -483,7 +506,9 @@ describe('save integrity and recovery', () => {
     const repaired = new SaveSystem(repository).load();
     expect(repaired.money).toBe(0);
     expect(repaired.inventoryCapacity).toBe(8);
-    expect(itemCount(repaired.inventory)).toBe(8);
+    // Eggs and corn are both locked in a new market, so only the tomatoes survive.
+    expect(itemCount(repaired.inventory)).toBe(7);
+    expect(repaired.inventory.egg).toBe(0);
     expect(repaired.inventory.corn).toBe(0);
     expect(repaired.shelves).toEqual({ ...emptyItems(), tomato: 12 });
     expect(repaired.cashier).toBe(false);

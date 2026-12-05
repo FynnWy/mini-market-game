@@ -313,6 +313,12 @@ function expectVisibleLabelsLegible(
 
 test('world labels use unique mounted signs and intentional status badges', async ({ page }) => {
   await openGame(page);
+  // A new market starts with tomatoes only; the first nest builds the egg stand and coop.
+  await page.evaluate(() => {
+    const { engine } = window.__MARKET__;
+    engine.economy.earn(1000);
+    engine.purchaseUpgrade('eggPlots');
+  });
   const snapshot = await labels(page);
   expect(new Set(snapshot.map(({ id }) => id)).size).toBe(snapshot.length);
   expect(snapshot.every(({ mount }) => mount === 'surface' || mount === 'billboard')).toBe(true);

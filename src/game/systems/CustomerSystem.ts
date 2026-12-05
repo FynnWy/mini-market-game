@@ -195,7 +195,10 @@ export class CustomerSystem {
     const index = queue.findIndex((entry) => entry.id === customer.id);
     this.queueIndices.set(customer.id, index);
     const target = queuePosition(index);
-    const approach = { x: target.x - 30, y: 610 };
+    // Shoppers from the starter stands by the entrance join the snake through the
+    // aisle below it instead of walking around the whole queue (flight edition).
+    const fromFront = customer.y > GAME_CONFIG.queueStart.y + 20 && index < 15;
+    const approach = { x: target.x - 30, y: fromFront ? GAME_CONFIG.queueStart.y + 45 : 610 };
     customer.path = [
       ...walkRoute(this.state, customer, approach),
       { x: approach.x, y: target.y },

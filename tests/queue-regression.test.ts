@@ -7,6 +7,20 @@ import { GameEngine } from '../src/game/systems/GameEngine';
 import { SaveSystem } from '../src/game/systems/SaveSystem';
 import type { ItemCounts } from '../src/game/types';
 import stuckQueue from './fixtures/stuck-queue.json';
+import { upgradeById } from '../src/game/data/upgrades';
+import { applyUpgradeEffects } from '../src/game/systems/UpgradeSystem';
+
+/** Corn farm, first marketing level and first cashier, at their current list prices. */
+const STARTER_PURCHASES = (['corn', 'customers', 'cashier'] as const).reduce(
+  (sum, id) => sum + upgradeById(id).cost,
+  0,
+);
+
+/** Eggs are a purchase in the flight edition; these schedules predate that and stock them. */
+function unlockEggs(engine: GameEngine): void {
+  engine.state.upgrades.eggPlots = Math.max(1, engine.state.upgrades.eggPlots);
+  applyUpgradeEffects(engine.state);
+}
 
 // Preserve the recorded three-product schedules; newer wings stay locked here.
 const QUEUE_PRODUCTS = PRODUCTS.filter((product) => ['tomato', 'egg', 'corn'].includes(product.id));
@@ -113,6 +127,7 @@ describe('checkout queue routing regressions', () => {
     ({ frameMs, marketing, carts, stall }) => {
       let engine = new GameEngine();
       engine.state.upgrades.carts = carts;
+      unlockEggs(engine);
       engine.state.xp = 43500;
       engine.state.totalServed = 260;
       engine.economy.earn(100000);
@@ -167,6 +182,7 @@ describe('checkout queue routing regressions', () => {
     (frameMs) => {
       const engine = new GameEngine();
       engine.state.upgrades.carts = 7;
+      unlockEggs(engine);
       engine.economy.earn(1000);
       engine.purchaseUpgrade('corn');
       engine.purchaseUpgrade('customers');
@@ -205,7 +221,7 @@ describe('checkout queue routing regressions', () => {
       );
       observation.verify();
       expect(engine.state.totalEarned).toBe(1000 + observation.paidValue);
-      expect(engine.state.money).toBe(1000 - 150 - 90 - 220 + observation.paidValue);
+      expect(engine.state.money).toBe(1000 - STARTER_PURCHASES + observation.paidValue);
       expect(observation.paidValue + unsoldValue(engine)).toBe(suppliedValue);
     },
   );
@@ -220,6 +236,7 @@ describe('checkout queue routing regressions', () => {
     ({ hireAt, episodic }) => {
       let engine = new GameEngine();
       engine.state.upgrades.carts = 7;
+      unlockEggs(engine);
       engine.economy.earn(1000);
       engine.purchaseUpgrade('corn');
       engine.purchaseUpgrade('customers');
@@ -293,7 +310,7 @@ describe('checkout queue routing regressions', () => {
       expect(time - lastSale, 'a stocked cashier does not finish stalled').toBeLessThan(15_000);
       observation.verify();
       expect(engine.state.totalEarned).toBe(1000 + observation.paidValue);
-      expect(engine.state.money).toBe(1000 - 150 - 90 - 220 + observation.paidValue);
+      expect(engine.state.money).toBe(1000 - STARTER_PURCHASES + observation.paidValue);
       expect(observation.paidValue + unsoldValue(engine)).toBe(suppliedValue);
     },
   );
@@ -313,6 +330,7 @@ describe('checkout queue routing regressions', () => {
       const hireAt = Math.floor(random() * 120_000);
       const engine = new GameEngine();
       engine.state.upgrades.carts = 7;
+      unlockEggs(engine);
       engine.economy.earn(1000);
       engine.purchaseUpgrade('corn');
       engine.purchaseUpgrade('customers');
@@ -356,7 +374,7 @@ describe('checkout queue routing regressions', () => {
       ).toBeLessThan(30_000);
       observation.verify();
       expect(engine.state.totalEarned).toBe(1000 + observation.paidValue);
-      expect(engine.state.money).toBe(1000 - 150 - 90 - 220 + observation.paidValue);
+      expect(engine.state.money).toBe(1000 - STARTER_PURCHASES + observation.paidValue);
       expect(observation.paidValue + unsoldValue(engine)).toBe(suppliedValue);
     },
   );

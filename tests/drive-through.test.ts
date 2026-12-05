@@ -81,7 +81,12 @@ describe('drive-through service', () => {
 
   it('continues the product rotation after a save without active vehicles', () => {
     const engine = new GameEngine();
-    Object.assign(engine.state.upgrades, { expansion: 4, dairyMachine: 1, driveThrough: 1 });
+    Object.assign(engine.state.upgrades, {
+      expansion: 4,
+      dairyMachine: 1,
+      driveThrough: 1,
+      eggPlots: 1,
+    });
     applyUpgradeEffects(engine.state);
     engine.state.driveThroughServed = 5;
     const resumed = new GameEngine(validateSave(engine.snapshot())!);

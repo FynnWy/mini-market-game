@@ -3,7 +3,8 @@ export const GAME_CONFIG = {
   subtitle: 'A little farm. A growing dream.',
   width: 2300,
   height: 2600,
-  playerSpeed: 205,
+  // Flight edition: a slightly quicker walk keeps the compact starter loop at 2-4 s per leg.
+  playerSpeed: 235,
   sprintMultiplier: 1.85,
   sprintDuration: 4000,
   sprintRecovery: 6000,
@@ -11,7 +12,8 @@ export const GAME_CONFIG = {
   thiefDelay: 180000,
   thiefStealTime: 12000,
   thiefCooldown: 90000,
-  thiefSpeed: 225,
+  // Thieves stay faster than a walking manager, so catching one still needs a sprint.
+  thiefSpeed: 255,
   netRadius: 65,
   policeDelay: 6000,
   playerStartCapacity: 8,
@@ -43,7 +45,7 @@ export const GAME_CONFIG = {
   customerSpawn: { x: -350, y: 1150 },
   customerExit: { x: -450, y: 1150 },
   queueStart: { x: 1453, y: 915 },
-  trash: { x: 850, y: 1000 },
+  trash: { x: 620, y: 1000 },
   office: { x: -350, y: 640 },
   helperHub: { x: 1100, y: 1210 },
   storeBounds: { left: 100, right: 2100, top: 130, bottom: 1100 },

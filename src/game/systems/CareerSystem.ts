@@ -1,5 +1,6 @@
 import { BUSINESS_MILESTONES, SHOP_STYLES } from '../data/career';
 import { PRODUCTS, emptyItems } from '../data/products';
+import { salePrice } from '../data/upgrades';
 import type { BusinessContract, GameEvent, GameState, ShopStyle } from '../types';
 import { EconomySystem } from './EconomySystem';
 import { awardXp } from './ProgressionSystem';
@@ -62,7 +63,7 @@ export class CareerSystem {
     const count = kind === 'variety' ? Math.min(3, products.length) : 1;
     const quantity = kind === 'produce' ? 24 : 10;
     for (let i = 0; i < count; i++) goals[products[(rotation + i) % products.length].id] = quantity;
-    const value = PRODUCTS.reduce((sum, p) => sum + goals[p.id] * p.sellingPrice, 0);
+    const value = PRODUCTS.reduce((sum, p) => sum + goals[p.id] * salePrice(this.state, p), 0);
     this.state.career.contract = {
       kind,
       goals,

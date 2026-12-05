@@ -6,7 +6,7 @@ import { CAMERA_ZOOM, clampCameraZoom } from '../data/cameraConfig';
 import { PRODUCTS, emptyItems, plotCount } from '../data/products';
 import { MACHINES } from '../data/machines';
 import { CASH_POINTS, cashPointOpen } from '../data/cashPoints';
-import { UPGRADES, checkoutDuration, upgradePrerequisitesMet } from '../data/upgrades';
+import { UPGRADES, checkoutDuration, upgradeById, upgradePrerequisitesMet } from '../data/upgrades';
 import type {
   CustomerData,
   CustomerState,
@@ -42,16 +42,16 @@ export function createInitialState(): GameState {
       PRODUCTS.map((product) => [
         product.id,
         {
-          ready: product.id === 'tomato' ? 3 : product.id === 'egg' ? 2 : 0,
+          ready: product.id === 'tomato' ? 3 : 0,
           elapsed: 0,
           plots: Array.from({ length: product.maxPlots }, (_, index) => ({
-            ready: index === 0 ? (product.id === 'tomato' ? 3 : product.id === 'egg' ? 2 : 0) : 0,
+            ready: index === 0 && product.id === 'tomato' ? 3 : 0,
             elapsed: 0,
           })),
         },
       ]),
     ) as GameState['farms'],
-    unlockedProducts: ['tomato', 'egg'],
+    unlockedProducts: ['tomato'],
     upgrades: Object.fromEntries(UPGRADES.map((upgrade) => [upgrade.id, 0])) as Record<
       UpgradeId,
       number
@@ -157,6 +157,13 @@ export function validateSave(value: unknown): GameState | null {
   const upgrades = object(raw.upgrades);
   for (const upgrade of UPGRADES)
     state.upgrades[upgrade.id] = integer(upgrades[upgrade.id], 0, upgrade.maxLevel);
+  // Before the flight edition every market owned one free chicken nest. Its first
+  // purchase now opens the egg stand, so older saves keep exactly their nest count.
+  if (!(Number(raw.layoutVersion) >= 6))
+    state.upgrades.eggPlots = Math.min(
+      upgradeById('eggPlots').maxLevel,
+      state.upgrades.eggPlots + 1,
+    );
   for (let pass = 0; pass < 2; pass++)
     for (const upgrade of UPGRADES)
       // Level gates apply to new purchases, never to upgrades already owned in a save.
