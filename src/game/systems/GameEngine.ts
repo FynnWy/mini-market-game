@@ -3,7 +3,15 @@ import { sprintDuration } from '../data/movement';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { PRODUCTS, plotCount, plotPosition, productById } from '../data/products';
 import { MACHINES } from '../data/machines';
-import type { GameEvent, GameState, UpgradeId, Vec2, PlayerInput } from '../types';
+import { crossedCrop, walkThroughCrop } from '../data/walkThroughCrops';
+import type {
+  GameEvent,
+  GameState,
+  UpgradeId,
+  Vec2,
+  PlayerInput,
+  ProductDefinition,
+} from '../types';
 import { CheckoutSystem } from './CheckoutSystem';
 import { CustomerSystem, distance } from './CustomerSystem';
 import { EconomySystem } from './EconomySystem';
@@ -22,6 +30,9 @@ import { PatienceSystem } from './PatienceSystem';
 import { CareerSystem } from './CareerSystem';
 import { PurchasePadSystem } from './PurchasePadSystem';
 import { canStand, clearMovement, repairWalk, secureVaultVisitors } from './Navigation';
+
+type PlayerTravel = { from: Vec2; to: Vec2 };
+type BlockedInteraction = GameEvent & { zone: string };
 
 /** The renderer owns no game rules. This headless simulation runs in browser and tests. */
 export class GameEngine {
@@ -196,42 +207,59 @@ export class GameEngine {
       this.state.player.y = y;
   }
 
-  private interact(deltaMs: number): void {
-    let blocked: (GameEvent & { zone: string }) | null = null;
+  private harvestPlot(
+    product: ProductDefinition,
+    plotIndex: number,
+    position: Vec2,
+    walked: boolean,
+  ): BlockedInteraction | null {
+    const plot = this.state.farms[product.id].plots[plotIndex];
+    this.state.tutorialStep = Math.max(this.state.tutorialStep, 1);
+    const amount =
+      this.inventory.room > 0 &&
+      plot.ready > 0 &&
+      (walked || this.harvestElapsed >= GAME_CONFIG.harvestInterval)
+        ? this.inventory.harvest(product.id, walked ? plot.ready : 1, plotIndex)
+        : 0;
+    if (amount > 0) {
+      this.harvestElapsed = 0;
+      this.state.tutorialStep = Math.max(this.state.tutorialStep, 2);
+      this.state.career.firstActions.harvest ??= this.state.elapsed;
+      const event: GameEvent = { type: 'harvest', text: `+${amount} ${product.name}`, ...position };
+      if (walked)
+        event.walkHarvest = { product: product.id, plotIndex, amount, remaining: plot.ready };
+      else event.handoff = { actor: 'player', product: product.id, action: 'take' };
+      this.events.push(event);
+    }
+    return this.inventory.room === 0 && plot.ready > 0
+      ? {
+          type: 'notice',
+          text: 'Basket full — stock a shelf',
+          ...position,
+          zone: `farm:${product.id}`,
+        }
+      : null;
+  }
+
+  private interact(deltaMs: number, travel: PlayerTravel | null): void {
+    let blocked: BlockedInteraction | null = null;
     this.harvestElapsed = Math.min(GAME_CONFIG.harvestInterval, this.harvestElapsed + deltaMs);
     this.stockElapsed = Math.min(GAME_CONFIG.stockInterval, this.stockElapsed + deltaMs);
     this.machineElapsed = Math.min(GAME_CONFIG.harvestInterval, this.machineElapsed + deltaMs);
     this.updateTrash(deltaMs);
     for (const product of PRODUCTS) {
       if (!this.state.unlockedProducts.includes(product.id)) continue;
-      const plotIndex = Array.from(
-        { length: plotCount(this.state, product.id) },
-        (_, index) => index,
-      ).find((index) => distance(this.state.player, plotPosition(product.id, index)) <= 55);
-      if (plotIndex !== undefined && this.harvestStillMs >= 200) {
-        const harvestPosition = plotPosition(product.id, plotIndex);
-        this.state.tutorialStep = Math.max(this.state.tutorialStep, 1);
-        if (
-          this.harvestElapsed >= GAME_CONFIG.harvestInterval &&
-          this.inventory.harvest(product.id, 1, plotIndex)
-        ) {
-          this.harvestElapsed = 0;
-          this.state.tutorialStep = Math.max(this.state.tutorialStep, 2);
-          this.state.career.firstActions.harvest ??= this.state.elapsed;
-          this.events.push({
-            type: 'harvest',
-            text: `+1 ${product.name}`,
-            ...harvestPosition,
-            handoff: { actor: 'player', product: product.id, action: 'take' },
-          });
-        }
-        if (this.inventory.room === 0 && this.state.farms[product.id].plots[plotIndex].ready > 0) {
-          blocked = {
-            type: 'notice',
-            text: 'Basket full — stock a shelf',
-            ...harvestPosition,
-            zone: `farm:${product.id}`,
-          };
+      const walking = travel && walkThroughCrop(product.id) ? travel : null;
+      if (walking || this.harvestStillMs >= 200) {
+        const count = plotCount(this.state, product.id);
+        for (let index = 0; index < count; index++) {
+          const position = plotPosition(product.id, index);
+          const inReach = walking
+            ? crossedCrop(product.id, position, walking.from, walking.to)
+            : distance(this.state.player, position) <= 55;
+          if (!inReach) continue;
+          blocked = this.harvestPlot(product, index, position, Boolean(walking)) ?? blocked;
+          if (!walking) break;
         }
       }
       if (
@@ -309,11 +337,14 @@ export class GameEngine {
     while (remaining > 0) {
       const step = Math.min(50, remaining);
       this.state.elapsed += step;
+      const from = { ...this.state.player };
       this.movePlayer(step, input);
+      const to = this.state.player;
+      const travel = from.x !== to.x || from.y !== to.y ? { from, to: { ...to } } : null;
       this.cashCollection.update(step);
       this.pads.update(step);
       this.farming.update(step);
-      this.interact(step);
+      this.interact(step, travel);
       this.customers.update(step);
       this.checkout.update(step);
       this.patience.update(step);
