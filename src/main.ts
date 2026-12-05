@@ -27,7 +27,7 @@ import {
   priceMultiplier,
 } from './game/data/upgrades';
 import { formatLedger, formatMoney } from './game/data/currency';
-import { accountantCapacity } from './game/data/office';
+import { accountantCapacity, accountantTripCapacity } from './game/data/office';
 import { helperSpeedMultiplier } from './game/systems/WorkerSystem';
 import { GameRuntime } from './game/GameRuntime';
 import { AudioManager } from './game/managers/AudioManager';
@@ -432,7 +432,7 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
       break;
     case 'accountant':
       result.current = level ? `${formatLedger(accountantCapacity(state))} / trip` : 'Not hired';
-      result.next = `${formatLedger(next * 100 * priceMultiplier(state.upgrades.brand))} / trip`;
+      result.next = `${formatLedger(accountantTripCapacity(next, state.upgrades.brand))} / trip`;
       result.detail =
         'Thirty accountant levels. Carry $100 per level from registers to the office, complete paperwork, then deposit in the vault. Collect from the vault yourself to spend it. Audits still earn bonus XP from paid orders.';
       break;

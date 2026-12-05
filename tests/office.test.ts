@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach } from 'vitest';
-import { OFFICE } from '../src/game/data/office';
+import { OFFICE, accountantCapacity, accountantTripCapacity } from '../src/game/data/office';
 import { CASH_POINTS, uncollectedCash } from '../src/game/data/cashPoints';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import { MACHINES } from '../src/game/data/machines';
@@ -167,6 +167,37 @@ describe('accountant office and manual vault collection', () => {
     expect(restored.state.office.accountant.carrying).toBe(200);
     until(restored, () => restored.state.office.vault === 360);
     conservation(restored, 360);
+  });
+
+  it('carries whole dollars with Premium brand and conserves the takings through a reload', () => {
+    // Regression: 1 accountant level × $100 × 1.5³ was a fractional $337.50 bag that
+    // the vault rejected forever and a save/restore silently truncated.
+    const e = office(1);
+    e.state.upgrades.brand = 3;
+    e.economy.deposit('store', 1000);
+    expect(accountantCapacity(e.state)).toBe(337);
+    until(e, () => e.state.office.accountant.carrying > 0);
+    expect(e.state.office.accountant.carrying).toBe(337);
+    expect(e.state.cashStacks.store.amount).toBe(663);
+    conservation(e, 1000);
+    const restored = new GameEngine(validateSave(e.snapshot())!);
+    expect(restored.state.upgrades.brand).toBe(3);
+    expect(restored.state.office.accountant.carrying).toBe(337);
+    conservation(restored, 1000);
+    until(restored, () => restored.state.office.vault === 337);
+    expect(restored.state.office.accountant.carrying).toBe(0);
+    conservation(restored, 1000);
+    until(restored, () => restored.state.office.vault === 1000);
+    expect(restored.state.cashStacks.store.amount).toBe(0);
+    const reloaded = validateSave(restored.snapshot())!;
+    expect(reloaded.office.vault).toBe(1000);
+    expect(reloaded.money + uncollectedCash(reloaded)).toBe(1000);
+    for (let brand = 0; brand <= 50; brand++)
+      for (const level of [1, 2, 7, 30])
+        expect(
+          Number.isSafeInteger(accountantTripCapacity(level, brand)),
+          `${level}/${brand}`,
+        ).toBe(true);
   });
   it('migrates old saves without a vault and conserves cash from a damaged staff state', () => {
     const e = office();

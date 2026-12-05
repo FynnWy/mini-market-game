@@ -40,7 +40,7 @@ Price changes: tomato plant $60 → $40, bigger basket $60 → $45, shopping car
 
 - **Active play pays best:** serving checkout 1 in person adds a 50% tip (rounded up) on top of the basket value. It is shown as a short "Tip +$X" floating label. A cashier is still slower (4.5 s) and earns no tip.
 - **Premium brand** (`brand`, Manage → Store, after the first expansion): 50 levels, each multiplying all sale prices by 1.5 (×6.4·10⁸ at level 50). Costs start at $400 and grow ×1.62 per level, so the last level costs about $7 trillion. Every price and a full max-level basket remain safe integers.
-- `salePrice(state, product)` in `upgrades.ts` is now the only source of sale prices (checkout, drive-through, contracts). Accountant trips scale with the same multiplier, so automation keeps pace.
+- `salePrice(state, product)` in `upgrades.ts` is now the only source of sale prices (checkout, drive-through, contracts). Accountant trips scale with the same multiplier, rounded down to whole dollars, so automation keeps pace.
 - Existing late-game content, level gates and order gates are unchanged.
 
 ### Currency tiers for Phase 2
