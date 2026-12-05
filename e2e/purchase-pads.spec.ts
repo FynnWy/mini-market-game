@@ -100,7 +100,8 @@ test('walk-on pads buy once per entry, explain short wallets and survive a reloa
     .toBe(1);
   await expect(page.locator('.world-float.upgrade')).toContainText('Harvest helpers · level 1');
   expect(await page.evaluate(() => window.__MARKET__.engine.state.money)).toBe(340);
-  expect((await padLabel(page, 'pad:helper:title')).visible).toBe(false);
+  // The pad stays for the next helper, which waits for player level 5.
+  await expect.poll(async () => (await padLabel(page, 'pad:helper:status')).text).toBe('LEVEL 5');
   // Standing on after the purchase changes nothing.
   await page.waitForTimeout(1500);
   expect(
@@ -118,10 +119,10 @@ test('walk-on pads buy once per entry, explain short wallets and survive a reloa
       return [state.upgrades.helpers, state.workers.length, state.money];
     }),
   ).toEqual([1, 1, 340]);
-  expect((await padLabel(page, 'pad:helper:title')).visible).toBe(false);
-  expect((await padLabel(page, 'pad:cashier:title')).visible).toBe(true);
+  await expect.poll(async () => (await padLabel(page, 'pad:helper:status')).text).toBe('LEVEL 5');
+  expect(await padLabel(page, 'pad:cashier:price')).toEqual({ text: '$150', visible: true });
 
-  // Manage stays a full alternative: hiring the cashier there retires its pad.
+  // Manage stays a full alternative: hiring the cashier there moves its pad to the next level.
   await page.locator('#manage-button').click();
   await page.getByRole('tab', { name: 'Staff', exact: true }).click();
   await page.locator('[data-buy-upgrade="cashier"]').click();
@@ -129,7 +130,9 @@ test('walk-on pads buy once per entry, explain short wallets and survive a reloa
     .poll(() => page.evaluate(() => window.__MARKET__.engine.state.upgrades.cashier))
     .toBe(1);
   await page.locator('#management-close').click();
-  await expect.poll(async () => (await padLabel(page, 'pad:cashier:title')).visible).toBe(false);
+  await expect
+    .poll(() => padLabel(page, 'pad:cashier:price'))
+    .toEqual({ text: '$225', visible: true });
 });
 
 test('the coop gate lowers its barrier and opens the egg yard', async ({ page }) => {
