@@ -38,16 +38,21 @@ it('keeps the entire delivery promenade clear of collection zones in a fully bui
   expect(Object.values(state.inventory).every((n) => n === 0)).toBe(true);
 });
 
-it('requires a brief deliberate stop to harvest, rather than filling the basket while passing', () => {
+it('requires a brief deliberate stop at stand-spot farms, rather than filling the basket while passing', () => {
+  // Planted beds harvest while walking through them (tests/walk-through-harvest.test.ts);
+  // pens and shrubs keep the short stop at their stand spot.
   const engine = new GameEngine();
-  engine.state.player = farmStandSpot('tomato', 0);
+  engine.state.upgrades.eggPlots = 1;
+  applyUpgradeEffects(engine.state);
+  engine.state.farms.egg.plots[0].ready = engine.state.farms.egg.plots[0].ready || 1;
+  engine.state.player = farmStandSpot('egg', 0);
   engine.update(100, { x: 1, y: 0 });
-  expect(engine.state.inventory.tomato).toBe(0);
-  engine.state.player = farmStandSpot('tomato', 0);
+  expect(engine.state.inventory.egg).toBe(0);
+  engine.state.player = farmStandSpot('egg', 0);
   engine.update(150);
-  expect(engine.state.inventory.tomato).toBe(0);
+  expect(engine.state.inventory.egg).toBe(0);
   engine.update(150);
-  expect(engine.state.inventory.tomato).toBeGreaterThan(0);
+  expect(engine.state.inventory.egg).toBeGreaterThan(0);
 });
 
 it('prices all 30 sprint upgrades progressively and preserves them with remapped controls in saves', () => {
