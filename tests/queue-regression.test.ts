@@ -4,8 +4,8 @@ import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import { PRODUCTS, emptyItems } from '../src/game/data/products';
 import { isInQueue, orderedQueue } from '../src/game/systems/CustomerSystem';
 import { GameEngine } from '../src/game/systems/GameEngine';
-import { SaveSystem } from '../src/game/systems/SaveSystem';
-import type { ItemCounts } from '../src/game/types';
+import { SaveSystem, createInitialState } from '../src/game/systems/SaveSystem';
+import type { CustomerData, ItemCounts, ProductId } from '../src/game/types';
 import stuckQueue from './fixtures/stuck-queue.json';
 import { upgradeById } from '../src/game/data/upgrades';
 import { applyUpgradeEffects } from '../src/game/systems/UpgradeSystem';
@@ -425,5 +425,62 @@ describe('checkout queue routing regressions', () => {
     expect(restored.money).toBe(engine.state.money);
     expect(restored.upgrades).toMatchObject(stuckQueue.upgrades);
     expect(restored.totalServed).toBe(engine.state.totalServed);
+  });
+
+  it('frees three shoppers who lock each other at the queue head', () => {
+    // Recorded from a two-hour headless run: the head stands one step above its slot, a later
+    // shopper covers that slot, and a third blocks the later shopper's way around.
+    const shopper = (
+      id: number,
+      position: [number, number],
+      path: Array<[number, number]>,
+      product: ProductId,
+      quantity: number,
+    ): CustomerData => ({
+      id,
+      queueOrder: id,
+      x: position[0],
+      y: position[1],
+      state: 'MOVING_TO_CHECKOUT',
+      targetProduct: product,
+      targetQuantity: quantity,
+      basket: { ...emptyItems(), [product]: quantity },
+      basketCapacity: 8,
+      color: 0xffffff,
+      waitTime: 0,
+      path: path.map(([x, y]) => ({ x, y })),
+    });
+    const state = createInitialState();
+    state.cashier = true;
+    state.upgrades.cashier = 1;
+    state.customers = [
+      shopper(1, [1453, 888.99], [[1453, 915]], 'wheat', 1),
+      shopper(
+        2,
+        [1477.81, 934.17],
+        [
+          [1453, 839],
+          [1453, 877],
+        ],
+        'tomato',
+        4,
+      ),
+      shopper(
+        3,
+        [1470.74, 908.01],
+        [
+          [1453, 801],
+          [1453, 839],
+        ],
+        'tomato',
+        6,
+      ),
+    ];
+    const engine = new GameEngine(state);
+    for (let time = 0; time < 30_000 && engine.state.totalServed < 3; time += 50) {
+      engine.customers.update(50);
+      engine.checkout.update(50);
+    }
+    expect(engine.state.totalServed).toBe(3);
   });
 });
