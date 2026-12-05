@@ -20,6 +20,7 @@ import { SecuritySystem } from './SecuritySystem';
 import { RushHourSystem } from './RushHourSystem';
 import { PatienceSystem } from './PatienceSystem';
 import { CareerSystem } from './CareerSystem';
+import { PurchasePadSystem } from './PurchasePadSystem';
 import { canStand, clearMovement, repairWalk, secureVaultVisitors } from './Navigation';
 
 /** The renderer owns no game rules. This headless simulation runs in browser and tests. */
@@ -40,6 +41,8 @@ export class GameEngine {
   readonly rush: RushHourSystem;
   readonly patience: PatienceSystem;
   readonly career: CareerSystem;
+  /** Walk-on price pads for early upgrades; Manage stays a full alternative. */
+  readonly pads: PurchasePadSystem;
   /** Menus keep commerce running, but cannot cost the player a thief encounter. */
   securityProtected = false;
   private events: GameEvent[] = [];
@@ -71,6 +74,7 @@ export class GameEngine {
     this.office = new OfficeSystem(state, emit);
     this.driveThrough = new DriveThroughSystem(state, this.inventory, this.economy, emit);
     this.cashCollection = new CashCollectionSystem(state, this.economy, emit);
+    this.pads = new PurchasePadSystem(state, (id, at) => this.purchaseUpgrade(id, at));
     this.security = new SecuritySystem(state, this.economy, emit, (from, to) => {
       for (let part = 0; part <= 8; part++)
         if (
@@ -84,8 +88,8 @@ export class GameEngine {
     });
   }
 
-  purchaseUpgrade(id: UpgradeId): boolean {
-    const purchased = this.upgrades.purchase(id);
+  purchaseUpgrade(id: UpgradeId, at?: Vec2): boolean {
+    const purchased = this.upgrades.purchase(id, at);
     // Management can construct a processor where the player is standing.
     // Place them at its loading side instead of trapping them inside new collision geometry.
     if (purchased && !this.canWalk(this.state.player)) {
@@ -307,6 +311,7 @@ export class GameEngine {
       this.state.elapsed += step;
       this.movePlayer(step, input);
       this.cashCollection.update(step);
+      this.pads.update(step);
       this.farming.update(step);
       this.interact(step);
       this.customers.update(step);

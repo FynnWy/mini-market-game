@@ -10,7 +10,7 @@ import {
   playerLevel,
   SHELF_COLUMNS,
 } from '../data/upgrades';
-import type { GameEvent, GameState, UpgradeId, WorkerData } from '../types';
+import type { GameEvent, GameState, UpgradeId, Vec2, WorkerData } from '../types';
 import { EconomySystem } from './EconomySystem';
 import { refreshFarmTotals } from './FarmingSystem';
 
@@ -63,9 +63,11 @@ export class UpgradeSystem {
     private readonly emit: (event: GameEvent) => void = () => {},
   ) {}
 
-  purchase(id: UpgradeId): boolean {
+  /** `at` places feedback where the purchase happened, e.g. on a purchase pad. */
+  purchase(id: UpgradeId, at?: Vec2): boolean {
     const upgrade = UPGRADES.find((entry) => entry.id === id);
     if (!upgrade || this.state.upgrades[id] >= upgrade.maxLevel) return false;
+    const { x, y } = at ?? upgrade.position;
     if (!upgradeAvailable(this.state, id)) {
       this.emit({
         type: 'notice',
@@ -75,7 +77,8 @@ export class UpgradeSystem {
             : this.state.totalServed < requiredOrders(this.state, id)
               ? `Complete ${requiredOrders(this.state, id)} paid orders before opening this service`
               : 'Unlock the required area or staff first',
-        ...upgrade.position,
+        x,
+        y,
       });
       return false;
     }
@@ -84,7 +87,8 @@ export class UpgradeSystem {
       this.emit({
         type: 'notice',
         text: `Need $${cost - this.state.money} more`,
-        ...upgrade.position,
+        x,
+        y,
       });
       return false;
     }
@@ -101,7 +105,8 @@ export class UpgradeSystem {
     this.emit({
       type: 'upgrade',
       text: `${upgrade.name} · level ${this.state.upgrades[id]}`,
-      ...upgrade.position,
+      x,
+      y,
     });
     return true;
   }
