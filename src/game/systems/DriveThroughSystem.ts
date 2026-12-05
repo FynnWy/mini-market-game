@@ -1,4 +1,5 @@
 import { GAME_CONFIG } from '../data/gameConfig';
+import { formatMoney } from '../data/currency';
 import { PRODUCTS, emptyItems, productById } from '../data/products';
 import type { DriveThroughOrder, GameEvent, GameState, ItemCounts, ProductId } from '../types';
 import { EconomySystem } from './EconomySystem';
@@ -163,23 +164,19 @@ export class DriveThroughSystem {
         1.07 ** Math.max(0, this.state.upgrades.driveCashier - 1)
     )
       return;
+    const stackBefore = this.state.cashStacks.drive.amount;
     if (!this.economy.deposit('drive', amount)) return;
     this.state.driveThroughCheckoutProgress = 0;
     this.state.driveThroughServed += 1;
     this.state.totalServed += 1;
-    const earnedXp = awardSaleXp(
-      this.state,
-      driveThroughTotal(order.requested),
-      this.emit,
-      order.requested,
-    );
+    awardSaleXp(this.state, driveThroughTotal(order.requested), this.emit, order.requested);
     order.state = 'LEAVING';
     this.emit({
       type: 'checkout',
-      text: `$${amount} stacked · +${earnedXp} XP`,
+      sale: { amount, cashPoint: 'drive', stackBefore },
+      text: `+${formatMoney(amount)}`,
       ...GAME_CONFIG.driveThroughWindow,
     });
-    this.emit({ type: 'checkout', text: 'Drive-through served!', x: order.x, y: order.y });
   }
 
   update(deltaMs: number): void {

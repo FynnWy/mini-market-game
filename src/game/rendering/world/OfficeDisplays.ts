@@ -184,7 +184,7 @@ export class OfficeDisplays {
       capacity: 48,
       columns: 8,
       rows: 2,
-      dollarsPerNote: 50,
+      growthUnit: 50,
       base: 0.235,
       scale: 1.18,
     });

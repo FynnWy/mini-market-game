@@ -137,7 +137,15 @@ export class GameRuntime {
       () => {
         this.previousTime = 0;
         this.clearInput();
+        if (document.hidden) this.world.finishCashDeposits();
         services.audio.setPaused(this.suspended);
+      },
+      options,
+    );
+    this.reducedMotion.addEventListener(
+      'change',
+      () => {
+        if (this.reducedMotion.matches) this.world.finishCashDeposits();
       },
       options,
     );
@@ -234,6 +242,8 @@ export class GameRuntime {
         );
         if (inFlight && event.cashPickup) {
           hud.deferCash(event.cashPickup.amount, this.animationTime + CASH_FLIGHT_MS);
+        } else if (event.cashPickup) {
+          audio.play(event.cashPickup.amount >= 1000 ? 'money-bundle' : 'money');
         } else if (event.type !== 'notice') {
           audio.play(event.type);
         }
@@ -273,7 +283,8 @@ export class GameRuntime {
       this.renderTimer = 0;
     }
     this.floating.update(this.animationTime);
-    if (hud.updateCash(engine.state.money, this.animationTime)) audio.play('money');
+    const arrived = hud.updateCash(engine.state.money, this.animationTime);
+    if (arrived) audio.play(arrived >= 1000 ? 'money-bundle' : 'money');
     this.hudTimer += delta;
     if (this.hudTimer >= 100) {
       this.hudTimer = 0;

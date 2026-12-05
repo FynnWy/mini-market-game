@@ -125,14 +125,14 @@ export class Hud {
     this.cashBalance.defer(amount, landsAt);
   }
 
-  updateCash(amount: number, time: number): boolean {
+  updateCash(amount: number, time: number): number {
     const { shown, arrived } = this.cashBalance.update(amount, time);
     if (shown !== this.shownCash) {
       this.shownCash = shown;
       const label = t(formatLedger(shown));
       if (this.money.textContent !== label) this.money.textContent = label;
     }
-    if (arrived) {
+    if (arrived && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this.cashPulse?.cancel();
       this.cashPulse = this.coin.animate(
         [{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }],

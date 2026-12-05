@@ -67,7 +67,8 @@ export class FloatingText {
     const gap = 6;
     for (const { label, width, height } of measurements) {
       const age = (time - label.started) / 1200;
-      const position = this.project(label.event.x, label.event.y, 0.85 + age * 0.55);
+      const elevation = label.event.sale ? 1.46 : 0.85;
+      const position = this.project(label.event.x, label.event.y, elevation + age * 0.55);
       label.element.style.opacity = position.visible ? String(Math.min(1, (1 - age) * 2)) : '0';
       if (!position.visible) continue;
       const left = Math.max(12, Math.min(viewportWidth - width - 12, position.x - width / 2));

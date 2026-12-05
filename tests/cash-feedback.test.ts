@@ -35,11 +35,11 @@ describe('cash presentation', () => {
     const balance = new CashBalance();
     expect(balance.update(150, 0).shown).toBe(150);
     balance.defer(2200, 480);
-    expect(balance.update(2350, 479)).toEqual({ shown: 150, arrived: false });
-    expect(balance.update(2350, 480)).toEqual({ shown: 150, arrived: true });
+    expect(balance.update(2350, 479)).toEqual({ shown: 150, arrived: 0 });
+    expect(balance.update(2350, 480)).toEqual({ shown: 150, arrived: 2200 });
     expect(balance.update(2350, 590).shown).toBeGreaterThan(150);
     expect(balance.update(2350, 590).shown).toBeLessThan(2350);
-    expect(balance.update(2350, 780)).toEqual({ shown: 2350, arrived: false });
+    expect(balance.update(2350, 780)).toEqual({ shown: 2350, arrived: 0 });
   });
 
   it('handles overlapping pickups and spending without displaying negative amounts', () => {
@@ -48,8 +48,8 @@ describe('cash presentation', () => {
     balance.defer(1000, 480);
     balance.defer(500, 520);
     expect(balance.update(400, 250).shown).toBe(0); // Some collected cash was already spent.
-    expect(balance.update(400, 480)).toEqual({ shown: 0, arrived: true });
-    expect(balance.update(400, 520)).toEqual({ shown: 0, arrived: true });
+    expect(balance.update(400, 480)).toEqual({ shown: 0, arrived: 1000 });
+    expect(balance.update(400, 520)).toEqual({ shown: 0, arrived: 500 });
     expect(balance.update(400, 820).shown).toBe(400);
     expect(balance.update(75, 821).shown).toBe(75);
   });

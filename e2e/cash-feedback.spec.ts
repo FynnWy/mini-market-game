@@ -101,7 +101,7 @@ test('cash grows in the right tiers and batched reward effects stay within their
     const cash = {
       ...event,
       type: 'money' as const,
-      cashPickup: { amount: 1e12, source: 'register' as const },
+      cashPickup: { amount: 1e12, source: 'register' as const, cashPoint: 'store' as const },
     };
     const before = engine.state.money;
     const budgets = [false, true].map((lowPower, index) => {
@@ -120,7 +120,7 @@ test('cash grows in the right tiers and batched reward effects stay within their
         sparks: model('reward-sparks').count,
         drawCalls: world.renderer.info.render.calls - baseline,
       };
-      world.update(engine.state, time + 500, 50);
+      world.update(engine.state, time + 920, 50);
       return { active, cleared: !model('cash-in-flight').count && !model('reward-sparks').count };
     });
     const handoff = {
@@ -150,7 +150,7 @@ test('cash grows in the right tiers and batched reward effects stay within their
     const counts = views.map(({ count }) => count);
     expect(counts).toEqual([...counts].sort((a, b) => a - b));
     expect(counts[1]).toBeGreaterThan(counts[0]);
-    expect(counts.at(-1)).toBe(index ? 48 : 6);
+    expect(counts.at(-1)).toBe(index ? 48 : 12);
     expect(views.map(({ color }) => color)).toEqual(expected);
     expect(views[0].height).toBeLessThan(views[3].height / 2);
   }

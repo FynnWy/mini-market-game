@@ -3,18 +3,23 @@ import { moneyTier, type MoneyTier } from '../../data/currency';
 import { block, material } from './WorldKit';
 
 export const VAULT_CASH_STACK = { x: -160, y: 1015 } as const;
+export const CHECKOUT_TRAY_HEIGHT = 0.148;
 
 const NOTE_WIDTH = 0.27;
 const NOTE_DEPTH = 0.166;
 
-export function cashModelCount(amount: number, capacity: number, dollarsPerNote: number): number {
+export function cashModelCount(
+  amount: number,
+  capacity: number,
+  growthUnit: number,
+  minimum = 1,
+): number {
   if (!Number.isFinite(amount) || amount <= 0) return 0;
-  const notes = Math.min(amount, 1000) / dollarsPerNote;
-  return Math.min(capacity, Math.ceil(notes + 4 * Math.log10(Math.max(1, amount / 1000))));
+  return Math.min(capacity, minimum + Math.floor(1.4 * Math.log2(1 + amount / growthUnit)));
 }
 
 export function noteHeight(tier: MoneyTier): number {
-  return tier.id === 'base' ? 0.017 : 0.064 + Math.log10(tier.value) * 0.002;
+  return tier.id === 'base' ? 0.025 : 0.064 + Math.log10(tier.value) * 0.002;
 }
 
 /** Reuses the market's rounded block geometry with two draw calls per batch. */
@@ -87,12 +92,14 @@ interface CashLayout {
   capacity: number;
   columns: number;
   rows: number;
-  dollarsPerNote: number;
+  growthUnit: number;
+  minimumNotes?: number;
   base: number;
   scale: number;
 }
 
 export class CashPile {
+  private readonly stack = new Group();
   private readonly models: CashModels;
   private lastAmount = -1;
 
@@ -101,21 +108,23 @@ export class CashPile {
     name: string,
     private readonly layout: CashLayout,
   ) {
-    this.models = new CashModels(parent, name, layout.capacity);
+    parent.add(this.stack);
+    this.models = new CashModels(this.stack, name, layout.capacity);
   }
 
-  update(amount: number): void {
+  update(amount: number, lift = 0): void {
+    this.stack.position.y = lift;
     if (amount === this.lastAmount) return;
     this.lastAmount = amount;
-    const { capacity, columns, rows, dollarsPerNote, base, scale } = this.layout;
-    const count = cashModelCount(amount, capacity, dollarsPerNote);
+    const { capacity, columns, rows, growthUnit, minimumNotes, base, scale } = this.layout;
+    const count = cashModelCount(amount, capacity, growthUnit, minimumNotes);
     const tier = moneyTier(amount);
     const bundled = tier.id !== 'base';
     for (let index = 0; index < count; index++) {
       const layer = Math.floor(index / (columns * rows));
       const x = ((index % columns) - (columns - 1) / 2) * (NOTE_WIDTH - 0.01) * scale;
       const z = ((Math.floor(index / columns) % rows) - (rows - 1) / 2) * 0.25 * scale;
-      const y = base + layer * (noteHeight(tier) * scale + 0.008);
+      const y = base + layer * (noteHeight(tier) * scale + 0.008) + (noteHeight(tier) * scale) / 2;
       this.models.write(index, tier, x, y, z, scale, bundled ? 0 : ((index % 3) - 1) * 0.14);
     }
     this.models.present(count);
