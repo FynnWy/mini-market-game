@@ -309,7 +309,8 @@ describe('autonomous helper flow', () => {
       );
     }
     expect(farthest).toBeLessThanOrEqual(GAME_CONFIG.areaBounds[0]);
-    expect(state.totalHarvested).toBe(5);
+    // Only the starting tomato plant is owned; the egg coop is not bought in this fixture.
+    expect(state.totalHarvested).toBe(3);
     expect(state.farms.tomato.plots[1].ready).toBe(12);
     for (const id of ['corn', 'coffee', 'carrot'] as const) {
       expect(state.farms[id].plots[0].ready).toBe(12);
@@ -341,7 +342,7 @@ describe('autonomous helper flow', () => {
   });
 
   it('walks to harvest and stock useful products even when another shelf is full', () => {
-    const state = fixture({ helpers: 1 });
+    const state = fixture({ helpers: 1, eggPlots: 1 });
     state.money = 777;
     state.shelves.tomato = 12;
     state.farms.tomato.plots[0].ready = 12;

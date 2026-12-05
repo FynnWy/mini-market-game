@@ -2,7 +2,7 @@ import { PRODUCTS } from './products';
 import { MACHINES } from './machines';
 import { farmStandSpot, machineStandSpot } from './standSpots';
 import { GAME_CONFIG } from './gameConfig';
-import type { GameState, UpgradeDefinition, UpgradeId } from '../types';
+import type { GameState, ProductDefinition, UpgradeDefinition, UpgradeId } from '../types';
 export const UPGRADES: UpgradeDefinition[] = [
   {
     id: 'sprint',
@@ -117,7 +117,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     id: 'inventory',
     name: 'Bigger basket',
     description: 'Carry 4 more items per level',
-    cost: 60,
+    cost: 45,
     costGrowth: 1.65,
     type: 'capacity',
     maxLevel: 8,
@@ -143,7 +143,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     id: 'carts',
     name: 'Shopping carts',
     description: 'Add 1 cart per purchase; grow beyond 10 carts starting at player level 20',
-    cost: 125,
+    cost: 70,
     costGrowth: 1.45,
     type: 'capacity',
     maxLevel: 12,
@@ -156,7 +156,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     id: 'customers',
     name: 'Marketing director',
     description: 'Hire, then improve customer arrivals by 20% per level',
-    cost: 90,
+    cost: 80,
     costGrowth: 1.45,
     type: 'spawn',
     maxLevel: 13,
@@ -181,7 +181,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     id: 'cashier',
     name: 'Cashier',
     description: 'Hire, then serve 25% faster per level',
-    cost: 220,
+    cost: 150,
     costGrowth: 1.5,
     type: 'worker',
     maxLevel: 8,
@@ -223,7 +223,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     id: 'tomatoPlots',
     name: 'Tomato plants',
     description: 'Add one plant, up to 5; each grows 3 tomatoes / 3s',
-    cost: 60,
+    cost: 40,
     costGrowth: 1.35,
     type: 'plot',
     maxLevel: 4,
@@ -236,11 +236,12 @@ export const UPGRADES: UpgradeDefinition[] = [
     id: 'eggPlots',
     name: 'Chicken nests',
     description: 'Add one nest, up to 5; each lays 1 egg / 4s',
-    cost: 75,
+    // The first nest opens the egg stand, so a new market starts with tomatoes only.
+    cost: 80,
     costGrowth: 1.35,
     type: 'plot',
-    maxLevel: 4,
-    playerLevels: { 2: 4, 3: 8, 4: 11 },
+    maxLevel: 5,
+    playerLevels: { 3: 4, 4: 8, 5: 11 },
     position: { x: 700, y: 1130 },
     icon: 'egg',
     category: 'farms',
@@ -344,7 +345,7 @@ export const UPGRADES: UpgradeDefinition[] = [
     id: 'helpers',
     name: 'Harvest helpers',
     description: 'Hire up to 3 helpers to harvest, process and stock',
-    cost: 180,
+    cost: 160,
     costGrowth: 1.8,
     type: 'worker',
     maxLevel: 3,
@@ -430,6 +431,19 @@ export const UPGRADES: UpgradeDefinition[] = [
     category: 'staff',
     requires: { driveThrough: 1 },
   },
+  {
+    id: 'brand',
+    name: 'Premium brand',
+    description: 'Every level multiplies all sale prices by 1.5',
+    cost: 400,
+    costGrowth: 1.62,
+    type: 'price',
+    maxLevel: 50,
+    position: { ...GAME_CONFIG.playerStart },
+    icon: 'star',
+    category: 'store',
+    requires: { expansion: 1 },
+  },
 ];
 // Advanced tiers preserve all existing purchases and early unlocks. Costs grow more
 // gently beyond the original tiers so late-game progression stays attainable.
@@ -487,7 +501,7 @@ for (const upgrade of UPGRADES) {
     ['helpers', 'helperSpeed', 'helperCapacity', 'accountant', 'customers'].includes(upgrade.id)
   )
     upgrade.position = { ...GAME_CONFIG.office };
-  else if (['sprint', 'shelf', 'inventory', 'carts', 'expansion'].includes(upgrade.id))
+  else if (['sprint', 'shelf', 'inventory', 'carts', 'expansion', 'brand'].includes(upgrade.id))
     upgrade.position = { ...GAME_CONFIG.playerStart };
 }
 export const upgradeById = (id: UpgradeId): UpgradeDefinition =>
@@ -535,5 +549,16 @@ export const cashierSpeedMultiplier = (level: number): number =>
   1.25 ** Math.min(7, Math.max(0, level - 1)) * 1.05 ** Math.max(0, level - 8);
 export const checkoutDuration = (state: GameState): number =>
   (state.cashier ? 4500 : 1000) / cashierSpeedMultiplier(state.upgrades.cashier);
+/** Premium brand: 1.5× per level, from $5 tomatoes to billion-dollar baskets at level 50. */
+export const BRAND_PRICE_GROWTH = 1.5;
+export const priceMultiplier = (level: number): number =>
+  BRAND_PRICE_GROWTH ** Math.max(0, Math.floor(level));
+/** The only sale-price source for checkout, drive-through and contract rewards. */
+export const salePrice = (state: GameState, product: ProductDefinition): number =>
+  Math.round(product.sellingPrice * priceMultiplier(state.upgrades.brand));
+/** Serving at checkout yourself earns a tip on top of the basket value. */
+export const PERSONAL_SERVICE_TIP = 0.5;
+export const personalServiceTip = (amount: number): number =>
+  Math.ceil(amount * PERSONAL_SERVICE_TIP);
 export const cartCapacity = (state: GameState): number =>
   Math.min(GAME_CONFIG.customerMax, GAME_CONFIG.customerStartCarts + state.upgrades.carts);

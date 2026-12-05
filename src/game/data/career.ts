@@ -2,6 +2,7 @@ import { emptyItems, PRODUCTS } from './products';
 import { MACHINES } from './machines';
 import type { CareerState, GameState, ShopStyle, UpgradeId, Vec2 } from '../types';
 import { GAME_CONFIG } from './gameConfig';
+import { farmStandSpot } from './standSpots';
 
 export const CHAPTERS = [
   { name: 'First stall', goal: 'Learn the harvest → shelf → checkout → cash loop.' },
@@ -223,6 +224,15 @@ export function nextBusinessGoal(state: GameState): {
       title: `${claim.title} complete!`,
       detail: `Claim $${claim.rewardMoney} + ${claim.rewardXp} XP in Manage → Goals.`,
     };
+  const firstUpgrade = (['tomatoPlots', 'inventory', 'carts', 'customers'] as const).some(
+    (id) => state.upgrades[id] > 0,
+  );
+  if (state.totalServed >= 4 && !firstUpgrade)
+    return {
+      title: 'Buy your first upgrade',
+      detail: 'Add a tomato plant, a bigger basket or another cart in Manage.',
+      upgrade: 'tomatoPlots',
+    };
   if (state.totalServed < 10)
     return {
       title: 'Build your first customer base',
@@ -234,6 +244,13 @@ export function nextBusinessGoal(state: GameState): {
       detail: 'Let checkout run while you harvest. Manage → Staff.',
       upgrade: 'cashier',
       target: GAME_CONFIG.cashierSpot,
+    };
+  if (!state.upgrades.eggPlots)
+    return {
+      title: 'Open the chicken coop',
+      detail: 'Eggs sell for $7. Buy the first nest in Manage → Farms.',
+      upgrade: 'eggPlots',
+      target: farmStandSpot('egg', 0),
     };
   if (!state.upgrades.helpers)
     return {
@@ -252,6 +269,12 @@ export function nextBusinessGoal(state: GameState): {
       title: 'Build your first cannery',
       detail: 'Turn tomatoes into cans. Manage → Machines.',
       upgrade: 'pasteMachine',
+    };
+  if (!state.upgrades.brand)
+    return {
+      title: 'Launch your premium brand',
+      detail: 'Every brand level raises all sale prices by 50%. Manage → Store.',
+      upgrade: 'brand',
     };
   if (state.upgrades.expansion === 1 && state.career.claimed.includes('first-production'))
     return {

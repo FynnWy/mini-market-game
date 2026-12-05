@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import { PRODUCTS, emptyItems } from '../src/game/data/products';
-import { cartCapacity, upgradeCost, xpForLevel } from '../src/game/data/upgrades';
+import {
+  cartCapacity,
+  personalServiceTip,
+  upgradeCost,
+  xpForLevel,
+} from '../src/game/data/upgrades';
 import { GameEngine } from '../src/game/systems/GameEngine';
 import { queuePosition } from '../src/game/systems/CustomerSystem';
 import { validateSave } from '../src/game/systems/SaveSystem';
@@ -115,7 +120,7 @@ describe('level rewards and expandable store', () => {
     expect(engine.state.xp).toBe(xpForLevel(3));
     expect(engine.state.totalServed).toBe(1);
     expect(engine.state.money).toBe(0);
-    expect(engine.state.cashStacks.store.amount).toBe(10);
+    expect(engine.state.cashStacks.store.amount).toBe(10 + personalServiceTip(10));
     expect(engine.drainEvents()).toContainEqual(
       expect.objectContaining({ type: 'upgrade', text: 'Market level 3! New upgrades in Manage' }),
     );

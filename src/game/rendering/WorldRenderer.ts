@@ -230,7 +230,8 @@ export class WorldRenderer {
     block(this.objective, 0, 0.16, 0, 0.075, 0.2, 0.075, C.gold);
     this.scene.add(this.objective);
     this.player = createCharacter('player', C.green);
-    this.player.group.scale.setScalar(1.2);
+    // Flight edition: a slightly larger manager reads better in the compact starter area.
+    this.player.group.scale.setScalar(1.35);
     this.player.group.position.copy(toWorld(GAME_CONFIG.playerStart));
     this.scene.add(this.player.group);
     this.cashDisplays = new CashSecurityDisplays(this.scene, this.player.group);

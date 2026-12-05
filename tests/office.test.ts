@@ -175,7 +175,7 @@ describe('accountant office and manual vault collection', () => {
     delete old.office;
     old.layoutVersion = 4;
     const restored = validateSave(old)!;
-    expect(restored.layoutVersion).toBe(5);
+    expect(restored.layoutVersion).toBe(6);
     expect(restored.office.vault).toBe(0);
     expect(uncollectedCash(restored)).toBe(90);
     old.upgrades.accountant = 0;

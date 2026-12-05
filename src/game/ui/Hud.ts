@@ -5,6 +5,7 @@ import { GAME_CONFIG } from '../data/gameConfig';
 import { OFFICE, nearVaultDoor } from '../data/office';
 import { CASH_POINTS, uncollectedCash } from '../data/cashPoints';
 import { playerLevel, xpForLevel } from '../data/upgrades';
+import { formatLedger } from '../data/currency';
 import { nextBusinessGoal, pinnedGoalView } from '../data/career';
 import type { GameState } from '../types';
 import { icon, productIcon } from './icons';
@@ -125,7 +126,7 @@ export class Hud {
     const pending = uncollectedCash(state);
     const cashReady = document.querySelector<HTMLElement>('#cash-ready')!;
     cashReady.hidden = pending === 0;
-    cashReady.textContent = t(`Uncollected: $${pending.toLocaleString()}`);
+    cashReady.textContent = t(`Uncollected: ${formatLedger(pending)}`);
     const sprintKey = state.controls.sprint[0].startsWith('Shift')
       ? 'Shift'
       : keyLabel(state.controls.sprint[0]);
@@ -217,7 +218,7 @@ export class Hud {
     ].join(',');
     if (key === this.cached) return;
     this.cached = key;
-    this.money.textContent = t(`$${state.money.toLocaleString()}`);
+    this.money.textContent = t(formatLedger(state.money));
     const level = playerLevel(state.xp);
     const levelXp = state.xp - xpForLevel(level);
     const nextXp = xpForLevel(level + 1) - xpForLevel(level);

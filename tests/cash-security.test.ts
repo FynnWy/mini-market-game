@@ -49,14 +49,15 @@ describe('player-collected cash', () => {
     engine.state.customers = [buyer()];
     advance(engine, 2000);
     expect(engine.state.money).toBe(0);
-    expect(engine.state.cashStacks.store.amount).toBe(5);
-    expect(engine.state.totalEarned).toBe(5);
+    // A $5 tomato plus the $3 personal-service tip for serving in person.
+    expect(engine.state.cashStacks.store.amount).toBe(8);
+    expect(engine.state.totalEarned).toBe(8);
     expect(engine.state.xp).toBe(7);
     expect(engine.economy.spend(1)).toBe(false);
     engine.state.player = { ...GAME_CONFIG.storeCash };
     engine.cashCollection.update(50);
-    expect(engine.state.money).toBe(5);
-    expect(engine.state.totalEarned).toBe(5);
+    expect(engine.state.money).toBe(8);
+    expect(engine.state.totalEarned).toBe(8);
     expect(engine.state.cashStacks.store.amount).toBe(0);
   });
 

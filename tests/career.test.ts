@@ -27,7 +27,7 @@ function customer(overrides: Partial<CustomerData> = {}): CustomerData {
 }
 function production(): GameEngine {
   const state = createInitialState();
-  Object.assign(state.upgrades, { expansion: 1, pasteMachine: 2, helpers: 1 });
+  Object.assign(state.upgrades, { expansion: 1, pasteMachine: 2, helpers: 1, eggPlots: 1 });
   applyUpgradeEffects(state);
   return new GameEngine(state);
 }
@@ -182,7 +182,7 @@ describe('optional contracts and earned shop styles', () => {
       Object.entries(contract.goals)
         .filter(([, n]) => n > 0)
         .map(([id]) => id),
-    ).toEqual(['tomato', 'egg']);
+    ).toEqual(['tomato']); // Eggs stay locked until the first nest is bought.
     const wallet = engine.state.money;
     engine.state.elapsed += 86400000;
     expect(engine.state.career.contract).toBe(contract);
@@ -204,6 +204,9 @@ describe('intentional helper and production choices', () => {
     const engine = production(),
       worker = engine.state.workers[0];
     worker.priority = 'egg';
+    // A freshly bought nest starts empty; give it the two eggs the old free nest had.
+    engine.state.farms.egg.plots[0].ready = 2;
+    engine.state.farms.egg.ready = 2;
     engine.workers.update(50);
     expect(worker.task).toBe('harvest');
     expect(worker.product).toBe('egg');

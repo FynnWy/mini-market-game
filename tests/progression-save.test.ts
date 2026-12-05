@@ -94,10 +94,10 @@ describe('expanded market progression and compatibility', () => {
     expect(migrated.machines.paste).toEqual({ input: 0, output: 0, processing: 0, elapsed: 0 });
   });
 
-  it('starts with one tomato plant and nest, zero purchased expansions, and 12-place shelves', () => {
+  it('starts with one tomato plant, no nest, zero purchased expansions, and 12-place shelves', () => {
     const state = createInitialState();
     expect(plotCount(state, 'tomato')).toBe(1);
-    expect(plotCount(state, 'egg')).toBe(1);
+    expect(plotCount(state, 'egg')).toBe(0);
     expect(plotCount(state, 'corn')).toBe(0);
     expect(plotCount(state, 'coffee')).toBe(0);
     expect(state.upgrades.expansion).toBe(0);
@@ -162,10 +162,10 @@ describe('expanded market progression and compatibility', () => {
     expect(engine.state.money).toBe(10000);
     expect(engine.purchaseUpgrade('tomatoPlots')).toBe(true);
     expect(engine.state.upgrades.tomatoPlots).toBe(1);
-    expect(engine.state.money).toBe(9940);
+    expect(engine.state.money).toBe(9960);
     expect(engine.purchaseUpgrade('tomatoPlots')).toBe(true);
     expect(engine.state.upgrades.tomatoPlots).toBe(2);
-    expect(engine.state.money).toBe(9940 - 81);
+    expect(engine.state.money).toBe(9960 - 54);
   });
 
   it('increases cashier speed at each level without altering payment values', () => {

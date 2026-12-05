@@ -24,7 +24,10 @@ import {
   SHELF_COLUMNS,
   shelfRows,
   xpForLevel,
+  priceMultiplier,
 } from './game/data/upgrades';
+import { formatLedger, formatMoney } from './game/data/currency';
+import { accountantCapacity } from './game/data/office';
 import { helperSpeedMultiplier } from './game/systems/WorkerSystem';
 import { GameRuntime } from './game/GameRuntime';
 import { AudioManager } from './game/managers/AudioManager';
@@ -365,6 +368,15 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
                 : 'All four departments are open. Keep improving your farms, machines, and staff.';
       break;
     }
+    case 'brand': {
+      const label = (value: number) =>
+        value < 10_000 ? `×${+value.toFixed(2)}` : `×${formatMoney(value).slice(1)}`;
+      result.current = `${label(priceMultiplier(level))} sale prices`;
+      result.next = `${label(priceMultiplier(next))} sale prices`;
+      result.detail =
+        'Fifty brand levels. Each multiplies every sale price by 1.5, from single dollars up to billions per basket. Serving checkout yourself still adds a 50% tip.';
+      break;
+    }
     case 'corn':
       result.current = level ? 'Corn unlocked' : 'Not planted';
       result.next = '1 corn plot';
@@ -419,8 +431,8 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
         'Thirty marketing levels. Each adds 20% of the base arrival rate. Shoppers still need available carts and stocked shelves.';
       break;
     case 'accountant':
-      result.current = level ? `$${level * 100} / trip` : 'Not hired';
-      result.next = `$${next * 100} / trip`;
+      result.current = level ? `${formatLedger(accountantCapacity(state))} / trip` : 'Not hired';
+      result.next = `${formatLedger(next * 100 * priceMultiplier(state.upgrades.brand))} / trip`;
       result.detail =
         'Thirty accountant levels. Carry $100 per level from registers to the office, complete paperwork, then deposit in the vault. Collect from the vault yourself to spend it. Audits still earn bonus XP from paid orders.';
       break;
@@ -519,7 +531,7 @@ function renderManagement(): void {
   </section>`;
   dialog.innerHTML =
     html(`<div class="management-header"><div><span class="eyebrow">YOUR LITTLE BUSINESS</span><h2>Make room to grow.</h2></div><button class="icon-button" id="management-close" aria-label="Close management">${icon('close')}</button></div>
-    <div class="management-summary"><span>${icon('coin', 18)} <strong id="management-money">$${state.money.toLocaleString()}</strong></span><span>${icon('star', 16)} <span id="management-xp"></span></span><span>${state.workers.length} ${state.workers.length === 1 ? 'helper' : 'helpers'} working</span></div>
+    <div class="management-summary"><span>${icon('coin', 18)} <strong id="management-money">${formatLedger(state.money)}</strong></span><span>${icon('star', 16)} <span id="management-xp"></span></span><span>${state.workers.length} ${state.workers.length === 1 ? 'helper' : 'helpers'} working</span></div>
     <div class="management-tabs" role="tablist" aria-label="Management categories">${managementTabs.map((entry) => `<button id="management-tab-${entry.id}" role="tab" aria-selected="${entry.id === managementCategory}" aria-controls="management-panel" tabindex="${entry.id === managementCategory ? 0 : -1}" data-category="${entry.id}">${icon(entry.icon, 18)}${entry.title}</button>`).join('')}</div>
     <div class="management-content" id="management-panel" role="tabpanel" aria-labelledby="management-tab-${managementCategory}" tabindex="0">${managementCategory === 'goals' ? `${goalsPanel(state)}${rushCard}<details class="future-upgrades"><summary>Player-level roadmap</summary>${progressionOverview()}</details>` : insightPanel(state)}${managementCategory === 'staff' ? staffPanel(state) : ''}${managementCategory === 'machines' ? productionPanel(state) : ''}<p class="management-intro">${tab.subtitle}</p><div class="upgrade-grid">${UPGRADES.filter(
       (upgrade) => upgrade.category === managementCategory,
@@ -543,7 +555,7 @@ function renderManagement(): void {
               ? `Player level ${requiredPlayerLevel(state, upgrade.id)}`
               : 'Unlock first'
             : !affordable
-              ? `Need $${(cost - state.money).toLocaleString()} more`
+              ? `Need ${formatLedger(cost - state.money)} more`
               : state.upgrades[upgrade.id] === 0 &&
                   [
                     'cashier',
@@ -553,9 +565,9 @@ function renderManagement(): void {
                     'driveRunner',
                     'driveCashier',
                   ].includes(upgrade.id)
-                ? `Hire · $${cost.toLocaleString()}`
-                : `Buy · $${cost.toLocaleString()}`;
-        const card = `<article class="upgrade-card ${maxed ? 'maxed' : ''} ${available ? '' : 'unavailable'}" data-upgrade="${upgrade.id}"><div class="upgrade-card-heading"><span class="upgrade-symbol">${product ? productIcon(product.id) : icon(upgrade.icon, 25)}</span><div><small>${recommended.includes(upgrade.id) ? 'SUGGESTED · ' : ''}${presentation.level}</small><h3>${upgrade.name}</h3></div></div><div class="upgrade-effect"><span>${presentation.current}</span>${maxed ? icon('check', 16) : `${icon('arrow', 16)}<strong>${presentation.next}</strong>`}</div><p>${presentation.detail}</p>${!available && !maxed ? `<div class="upgrade-requirement">${icon('lock', 13)} Requires ${upgradeRequirement(upgrade)}</div>` : ''}<div class="upgrade-purchase"><span class="upgrade-cost">${maxed ? 'All set' : `$${cost.toLocaleString()}`}</span><button id="buy-${upgrade.id}" class="upgrade-buy" data-buy-upgrade="${upgrade.id}" ${maxed || !available || !affordable ? 'disabled' : ''} aria-label="${maxed ? `${upgrade.name}: fully upgraded` : `Buy ${upgrade.name} for $${cost}`}">${buttonLabel}</button></div></article>`;
+                ? `Hire · ${formatLedger(cost)}`
+                : `Buy · ${formatLedger(cost)}`;
+        const card = `<article class="upgrade-card ${maxed ? 'maxed' : ''} ${available ? '' : 'unavailable'}" data-upgrade="${upgrade.id}"><div class="upgrade-card-heading"><span class="upgrade-symbol">${product ? productIcon(product.id) : icon(upgrade.icon, 25)}</span><div><small>${recommended.includes(upgrade.id) ? 'SUGGESTED · ' : ''}${presentation.level}</small><h3>${upgrade.name}</h3></div></div><div class="upgrade-effect"><span>${presentation.current}</span>${maxed ? icon('check', 16) : `${icon('arrow', 16)}<strong>${presentation.next}</strong>`}</div><p>${presentation.detail}</p>${!available && !maxed ? `<div class="upgrade-requirement">${icon('lock', 13)} Requires ${upgradeRequirement(upgrade)}</div>` : ''}<div class="upgrade-purchase"><span class="upgrade-cost">${maxed ? 'All set' : formatLedger(cost)}</span><button id="buy-${upgrade.id}" class="upgrade-buy" data-buy-upgrade="${upgrade.id}" ${maxed || !available || !affordable ? 'disabled' : ''} aria-label="${maxed ? `${upgrade.name}: fully upgraded` : `Buy ${upgrade.name} for $${cost}`}">${buttonLabel}</button></div></article>`;
         return !available && !maxed
           ? `<details class="locked-upgrade"><summary>${upgrade.name}<small>${upgradeRequirement(upgrade)}</small></summary>${card}</details>`
           : card;

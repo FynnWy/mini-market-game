@@ -48,7 +48,8 @@ export type UpgradeId =
   | 'accountant'
   | 'driveThrough'
   | 'driveRunner'
-  | 'driveCashier';
+  | 'driveCashier'
+  | 'brand';
 export interface Vec2 {
   x: number;
   y: number;
@@ -247,7 +248,7 @@ export interface OfficeState {
 }
 export interface GameState {
   version: 2;
-  layoutVersion: 5;
+  layoutVersion: 6;
   money: number;
   inventory: ItemCounts;
   inventoryCapacity: number;

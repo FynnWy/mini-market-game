@@ -5,6 +5,7 @@ import { EconomySystem } from './EconomySystem';
 import { distance } from './CustomerSystem';
 import { InventorySystem } from './InventorySystem';
 import { awardSaleXp } from './ProgressionSystem';
+import { salePrice } from '../data/upgrades';
 
 const VEHICLE_COLORS = [0xe7775e, 0x5f9fc4, 0xe4b84d, 0x8c73ae, 0x62a276];
 
@@ -17,8 +18,13 @@ export const driveThroughComplete = (order: DriveThroughOrder): boolean =>
 export const driveThroughTotal = (items: ItemCounts): number =>
   PRODUCTS.reduce((sum, { id }) => sum + items[id], 0);
 
-export const driveThroughValue = (order: DriveThroughOrder): number =>
-  PRODUCTS.reduce((sum, product) => sum + order.requested[product.id] * product.sellingPrice, 0);
+export const driveThroughValue = (order: DriveThroughOrder, state?: GameState): number =>
+  PRODUCTS.reduce(
+    (sum, product) =>
+      sum +
+      order.requested[product.id] * (state ? salePrice(state, product) : product.sellingPrice),
+    0,
+  );
 
 function moveX(order: DriveThroughOrder, target: number, deltaMs: number): boolean {
   const step = (GAME_CONFIG.driveThroughVehicleSpeed * deltaMs) / 1000;
@@ -101,7 +107,7 @@ export class DriveThroughSystem {
   }
 
   private updateService(order: DriveThroughOrder, deltaMs: number): void {
-    const amount = driveThroughValue(order);
+    const amount = driveThroughValue(order, this.state);
     if (!this.economy.canDeposit('drive', amount)) {
       this.state.driveThroughCheckoutProgress = 0;
       this.state.driveThroughHandoffProgress = 0;

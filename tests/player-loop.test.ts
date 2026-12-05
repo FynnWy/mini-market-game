@@ -76,7 +76,8 @@ it('counts only completed unattended sales and still stacks their cash', () => {
   serve();
   expect(s.career.cashierAwaySales).toBe(2);
   expect(s.money).toBe(0);
-  expect(s.cashStacks.store.amount).toBe(15);
+  // Three $5 sales; the first was served in person and earned a $3 tip.
+  expect(s.cashStacks.store.amount).toBe(18);
   expect(
     e.drainEvents().filter((x) => x.type === 'notice' && x.text.includes('while you were away')),
   ).toHaveLength(1);
