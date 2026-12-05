@@ -25,8 +25,8 @@ export function mountMovementSettings(
     <input id="walk-speed" type="range" min="100" max="135" step="5" value="${Math.round(engine.state.walkSpeed * 100)}"></div>
     <small>Normal to 35% faster. Applies to keyboard and touch controls.</small>
     <div class="sprint-upgrade"><div><h4>Sprint endurance</h4><p id="sprint-duration-value"></p><small>30 upgrades, each adds half a second of sprint time</small></div><button type="button" class="primary-button" id="upgrade-sprint"></button></div>
-    <h4>Keyboard controls</h4><p>Choose a key button, then press a new key. Escape cancels. Each action has two keys.</p>
-    <div class="key-binding-list"></div><button type="button" class="secondary-button" id="reset-controls">Reset movement settings</button>
+    <div class="keyboard-controls"><h4>Keyboard controls</h4><p>Choose a key button, then press a new key. Escape cancels. Each action has two keys.</p>
+    <div class="key-binding-list"></div></div><button type="button" class="secondary-button" id="reset-controls">Reset movement settings</button>
     <p class="movement-feedback" role="status" aria-live="polite"></p>`);
   dialog.querySelector('.comfort-settings')!.after(section);
   const status = section.querySelector<HTMLElement>('.movement-feedback')!;

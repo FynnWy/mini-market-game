@@ -36,6 +36,7 @@ export class Hud {
   private xpLabel: HTMLElement;
   private xpFill: HTMLElement;
   private inventoryDetail: HTMLElement;
+  private basketCard: HTMLElement;
   private cached = '';
 
   constructor(root: HTMLElement, actions: HudActions) {
@@ -95,6 +96,7 @@ export class Hud {
     this.xpLabel = root.querySelector('#xp-label')!;
     this.xpFill = root.querySelector('#xp-fill')!;
     this.inventoryDetail = root.querySelector('#inventory-detail')!;
+    this.basketCard = root.querySelector('.basket-card')!;
     this.soundButton.addEventListener('click', actions.sound);
     root.querySelector('#account-button')!.addEventListener('click', actions.account);
     this.pauseButton.addEventListener('click', actions.pause);
@@ -262,6 +264,8 @@ export class Hud {
     const count = Object.values(state.inventory).reduce((a, b) => a + b, 0);
     this.basketCount.textContent = t(`${count} / ${state.inventoryCapacity}`);
     this.basketCount.classList.toggle('full', count === state.inventoryCapacity);
+    // Phones hide the empty product row to keep more of the market visible.
+    this.basketCard.classList.toggle('basket-empty', count === 0);
     const sortedProducts = [...PRODUCTS].sort(
       (a, b) =>
         Number(state.inventory[b.id] > 0) - Number(state.inventory[a.id] > 0) ||

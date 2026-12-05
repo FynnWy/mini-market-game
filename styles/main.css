@@ -2670,3 +2670,46 @@ button.basket-heading > span:first-child {
     bottom: calc(16px + env(safe-area-inset-bottom));
   }
 }
+
+/* Mobile UI cleanup: phones keep money, basket capacity, goal, joystick, sprint, Manage and
+   the ••• menu in the main view. Account, keyboard and status details move out of the way.
+   Same query as PHONE_QUERY in src/game/ui/phone.ts. */
+.phone-only,
+.game-dialog .setting-row.phone-only {
+  display: none;
+}
+@media (pointer: coarse) {
+  .keyboard-controls {
+    display: none;
+  }
+}
+@media (pointer: coarse) and (max-width: 700px),
+  (pointer: coarse) and (max-height: 600px) and (orientation: landscape) {
+  .game-dialog .setting-row.phone-only {
+    display: flex;
+  }
+  /* Player account and cloud backups open from Settings; the other four fit one row. */
+  #account-button {
+    display: none;
+  }
+  .toolbar.expanded .extra-controls {
+    width: auto;
+    flex-wrap: nowrap;
+  }
+  .basket-card.basket-empty .inventory-items {
+    display: none;
+  }
+  /* Saving is automatic; only a failure stays on screen. */
+  .save-label:not(.save-error) {
+    display: none;
+  }
+  .offline-status[data-offline='ready'] {
+    animation: phone-status-away 400ms ease 4s forwards;
+  }
+}
+@keyframes phone-status-away {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
