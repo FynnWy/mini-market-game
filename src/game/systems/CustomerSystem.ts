@@ -9,6 +9,8 @@ import { canStand, clearWalk, walkRoute, vaultAccessAllows } from './Navigation'
 
 const COLORS = [0x739ebd, 0xe58b71, 0xa78bb7, 0xe7bd67, 0x78a68f, 0xd599ae];
 export const distance = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
+/** How long a queued shopper waits behind a refused step before squeezing past. */
+export const QUEUE_SQUEEZE_MS = 2000;
 export const isInQueue = (customer: CustomerData): boolean =>
   ['MOVING_TO_CHECKOUT', 'QUEUEING', 'PAYING'].includes(customer.state);
 export const orderedQueue = (state: GameState): CustomerData[] =>
@@ -105,6 +107,8 @@ export class CustomerSystem {
   private readonly queueIndices = new Map<number, number>();
   private readonly yielding = new Map<number, { earlierId: number; anchor: Vec2 }>();
   private readonly blockedElapsed = new Map<number, number>();
+  /** Continuous time a queued shopper's step was refused by another shopper. */
+  private readonly stuckElapsed = new Map<number, number>();
 
   constructor(
     private readonly state: GameState,
@@ -468,7 +472,11 @@ export class CustomerSystem {
             distance(customer, other) < 26 &&
             distance(customer, other) < distance(before, other),
         );
-        if (obstruction) {
+        // Three shoppers can lock each other at the queue head: each step is refused and no
+        // yield point is free. After a moment the blocked shopper squeezes past instead.
+        const stuck = obstruction ? (this.stuckElapsed.get(customer.id) ?? 0) + deltaMs : 0;
+        this.stuckElapsed.set(customer.id, stuck);
+        if (obstruction && stuck < QUEUE_SQUEEZE_MS) {
           customer.x = before.x;
           customer.y = before.y;
           customer.path = before.path;
@@ -523,6 +531,7 @@ export class CustomerSystem {
         this.queueIndices.delete(customer.id);
         this.yielding.delete(customer.id);
         this.blockedElapsed.delete(customer.id);
+        this.stuckElapsed.delete(customer.id);
       }
     }
   }

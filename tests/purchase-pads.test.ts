@@ -5,6 +5,7 @@ import { CASH_POINTS } from '../src/game/data/cashPoints';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import { plotCount, plotPosition } from '../src/game/data/products';
 import {
+  COFFEE_GATE,
   COOP_GATE,
   LOCKED_AREAS,
   PURCHASE_PAD,
@@ -44,6 +45,13 @@ function stepOff(engine: GameEngine): void {
   engine.state.player = { ...GAME_CONFIG.playerStart };
   engine.update(50);
 }
+const EARLY_PADS: PurchasePadId[] = [
+  'tomatoPlant',
+  'chickenCoop',
+  'cashier',
+  'helper',
+  'expansion',
+];
 const notices = (events: GameEvent[]) => events.filter((event) => event.type === 'notice');
 const upgrades = (events: GameEvent[]) => events.filter((event) => event.type === 'upgrade');
 
@@ -95,14 +103,20 @@ describe('purchase pads', () => {
     stepOn(engine, 'cashier');
     engine.update(8000);
     expect(engine.state.upgrades.cashier).toBe(1);
+    // The pad stays put for faster service; standing on it never buys the next level.
+    expect(view(engine, 'cashier')).toMatchObject({ level: 1, status: 'ready' });
+    engine.update(8000);
+    expect(engine.state.upgrades.cashier).toBe(1);
     stepOff(engine);
     stepOn(engine, 'cashier');
-    engine.update(8000);
-    // The pad hires the first cashier only; Manage keeps selling the later levels.
-    expect(engine.state.upgrades.cashier).toBe(1);
+    engine.update(1000);
+    expect(engine.state.upgrades.cashier).toBe(2);
+    // It sells the original service levels; the advanced tiers stay in Manage.
+    engine.state.upgrades.cashier = 8;
+    engine.state.xp = xpForLevel(32);
     expect(view(engine, 'cashier')).toBeUndefined();
     expect(engine.purchaseUpgrade('cashier')).toBe(true);
-    expect(engine.state.upgrades.cashier).toBe(2);
+    expect(engine.state.upgrades.cashier).toBe(9);
   });
 
   it('explain a short wallet once per entry and never charge it', () => {
@@ -143,7 +157,8 @@ describe('purchase pads', () => {
     engine.update(350);
     expect(engine.state.upgrades.helpers).toBe(1);
     expect(engine.state.workers).toHaveLength(1);
-    expect(view(engine, 'helper')).toBeUndefined();
+    // The next helper waits for player level 5 on the same pad.
+    expect(view(engine, 'helper')).toMatchObject({ level: 1, requirement: 'Level 5' });
   });
 
   it('keep level and order gates of the supermarket expansion', () => {
@@ -178,7 +193,12 @@ describe('purchase pads', () => {
     expect(engine.state.upgrades.expansion).toBe(1);
     expect(engine.state.money).toBe(10000 - 250);
     expect(LOCKED_AREAS.find((area) => area.id === 'production')!.open(engine.state)).toBe(true);
-    expect(view(engine, 'expansion')).toBeUndefined();
+    // The pad moves on to the next area and its own gates.
+    expect(view(engine, 'expansion')).toMatchObject({
+      title: 'Coffee corner',
+      position: COFFEE_GATE,
+      requirement: 'Level 6',
+    });
   });
 
   it('open the chicken coop at its gate, then sell nests inside the yard', () => {
@@ -219,26 +239,35 @@ describe('purchase pads', () => {
     const again = new GameEngine(validateSave(JSON.parse(JSON.stringify(restored.snapshot())))!);
     expect(again.state.upgrades.cashier).toBe(1);
     expect(again.state.money).toBe(1000 - 150);
-    expect(again.pads.views().map((entry) => entry.id)).not.toContain('cashier');
+    expect(again.pads.views().find((entry) => entry.id === 'cashier')).toMatchObject({
+      level: 1,
+      cost: upgradeCost(again.state, 'cashier'),
+    });
   });
 
   it('retire a pad when Manage buys the same upgrade', () => {
-    const engine = market((state) => (state.money = 1000));
-    expect(engine.purchaseUpgrade('helpers')).toBe(true);
-    expect(view(engine, 'helper')).toBeUndefined();
-    engine.state.player = { ...padAt(engine, 'helper') };
+    const engine = market((state) => {
+      state.money = 1000;
+      state.upgrades.eggPlots = 1;
+    });
+    const farm = padAt(engine, 'cornFarm');
+    expect(engine.purchaseUpgrade('corn')).toBe(true);
+    expect(view(engine, 'cornFarm')).toBeUndefined();
+    engine.state.player = { ...farm };
     engine.update(3000);
-    expect(engine.state.upgrades.helpers).toBe(1);
+    expect(engine.state.upgrades.corn).toBe(1);
+    expect(engine.state.upgrades.cornPlots).toBe(0);
     expect(engine.drainEvents()).not.toContainEqual(expect.objectContaining({ type: 'notice' }));
   });
 
   it('sit on open ground near the start, clear of serving and cash collection', () => {
-    for (const expansion of [0, 1]) {
+    // Later pads have their own layout test in purchase-pads-3b.test.ts.
+    for (const expansion of [0]) {
       const state = createInitialState();
       state.upgrades.expansion = expansion;
       state.upgrades.eggPlots = 0;
       applyUpgradeEffects(state);
-      for (const pad of PURCHASE_PADS) {
+      for (const pad of PURCHASE_PADS.filter((entry) => EARLY_PADS.includes(entry.id))) {
         const at = pad.position(state);
         expect(canStand(state, at, 'manager'), pad.id).toBe(true);
         const start = GAME_CONFIG.playerStart;
@@ -249,13 +278,11 @@ describe('purchase pads', () => {
           );
       }
     }
-    // Every early pad starts visible in a new market.
+    // Every early pad starts visible in a new market; the back office sells its two hires.
     expect(purchasePadViews(createInitialState()).map((pad) => pad.id)).toEqual([
-      'tomatoPlant',
-      'chickenCoop',
-      'cashier',
-      'helper',
-      'expansion',
+      ...EARLY_PADS,
+      'marketing',
+      'accountant',
     ]);
   });
 });

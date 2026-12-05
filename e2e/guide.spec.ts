@@ -55,7 +55,9 @@ for (const width of [1440, 390]) {
             const projected = world.screenPosition(target.x, target.y, 0.15);
             const canvas = world.renderer.domElement.getBoundingClientRect();
             const expectedX = Math.max(45, Math.min(canvas.width - 45, projected.x));
-            const expectedY = Math.max(145, Math.min(canvas.height - 175, projected.y));
+            // Portrait phones keep the pointer above the goal card (GameRuntime.updateGuide).
+            const bottom = canvas.width < 700 && canvas.height > canvas.width ? 240 : 175;
+            const expectedY = Math.max(145, Math.min(canvas.height - bottom, projected.y));
             const box = guide.getBoundingClientRect();
             maxError = Math.max(
               maxError,

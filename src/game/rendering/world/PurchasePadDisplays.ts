@@ -79,7 +79,6 @@ export class PurchasePadDisplays {
   private compactLabels = false;
 
   constructor(private readonly scene: Scene) {
-    for (const pad of PURCHASE_PADS) this.pads.set(pad.id, this.createPad(pad.id));
     for (const area of LOCKED_AREAS) this.barriers.push(this.createBarrier(area));
   }
 
@@ -90,15 +89,26 @@ export class PurchasePadDisplays {
   update(state: GameState, views: readonly PurchasePadView[], deltaMs: number): void {
     const step = Math.min(100, Math.max(0, deltaMs));
     for (const pad of PURCHASE_PADS) {
-      const visual = this.pads.get(pad.id)!;
       const view = views.find((entry) => entry.id === pad.id);
+      let visual = this.pads.get(pad.id);
       const level = state.upgrades[pad.upgrade];
-      if (visual.level !== undefined && level > visual.level && visual.position)
+      if (visual?.level !== undefined && level > visual.level && visual.position)
         this.burst(visual.position);
+      // Pads are built when they first show and released when they retire, so a late-game
+      // market does not keep every sign canvas alive.
+      if (!view) {
+        if (visual) this.release(visual);
+        this.pads.delete(pad.id);
+        continue;
+      }
+      if (!visual) {
+        visual = this.createPad(pad.id);
+        this.pads.set(pad.id, visual);
+      }
       visual.level = level;
-      visual.position = view?.position;
-      visual.root.visible = Boolean(view);
-      if (view) this.updatePad(visual, view, state.money);
+      visual.position = view.position;
+      visual.root.visible = true;
+      this.updatePad(visual, view, state.money);
     }
     for (const barrier of this.barriers) this.updateBarrier(barrier, state, views, step);
     for (let index = this.bursts.length - 1; index >= 0; index -= 1) {
@@ -318,6 +328,20 @@ export class PurchasePadDisplays {
       instanced.instanceMatrix.needsUpdate = true;
       instanced.computeBoundingSphere();
       root.add(instanced);
+    }
+  }
+
+  private release(visual: PadVisual): void {
+    visual.root.removeFromParent();
+    // The tile shares the kit's geometry and colour materials; rings and signs are its own.
+    for (const mesh of [visual.circle, visual.hold]) {
+      mesh.geometry.dispose();
+      (mesh.material as MeshBasicMaterial).dispose();
+    }
+    for (const sign of [visual.title, visual.price, visual.status]) {
+      const signMaterial = sign.object.material as MeshBasicMaterial;
+      signMaterial.map?.dispose();
+      signMaterial.dispose();
     }
   }
 

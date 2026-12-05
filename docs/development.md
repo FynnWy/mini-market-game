@@ -82,6 +82,14 @@ PLAYWRIGHT_BROWSER=firefox npm run test:e2e
 PLAYWRIGHT_BROWSER=webkit npm run test:e2e
 ```
 
+For phone-only checks, `playwright.mobile.config.ts` runs selected specs at iPhone Pro (402 × 874) and Pro Max (440 × 956) CSS viewports with touch:
+
+```sh
+PLAYWRIGHT_CHANNEL=chromium npx playwright test -c playwright.mobile.config.ts e2e/purchase-pads.spec.ts --trace off
+```
+
+Balance questions do not need a browser: `tests/sim/marketBot.ts` plays the engine headlessly. `SIM_MINUTES=480 SIM_REPORT=/tmp/report.txt npx vitest run tests/progression-sim.test.ts -t long` writes an eight-hour progression report; add `SIM_ENGAGED=1` for a player who also runs contracts and rush hours. See [Phase 3B](phase-3b-flight-progression.md).
+
 The touch gesture test uses Chromium's browser-control protocol and is skipped on Firefox and WebKit. The layout and other applicable browser tests still run. WebKit testing checks that engine's behavior; it does not replace testing Safari on an actual Apple device.
 
 `PLAYWRIGHT_CHANNEL` selects a Chromium channel, such as `chrome`, `chromium`, or `msedge`; the chosen browser must be installed. `PLAYWRIGHT_BROWSER` selects `chromium` (default), `firefox`, or `webkit`. `PLAYWRIGHT_BASE_URL` overrides the target URL and should include the repository path and trailing slash, for example:

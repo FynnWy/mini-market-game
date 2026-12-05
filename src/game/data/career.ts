@@ -8,6 +8,7 @@ import {
   PRODUCTION_GATE,
   purchasePadPosition,
 } from './purchasePads';
+import { ADVANCED_MILESTONES, laterGoal } from './laterGoals';
 
 export const CHAPTERS = [
   { name: 'First stall', goal: 'Learn the harvest → shelf → checkout → cash loop.' },
@@ -104,7 +105,10 @@ export interface BusinessMilestone {
   rewardMoney: number;
   rewardXp: number;
   progress(state: GameState): number;
+  /** Phase 3B copy is English only; earlier milestones keep their Sorani and Arabic text. */
+  englishOnly?: boolean;
 }
+
 export const BUSINESS_MILESTONES: BusinessMilestone[] = [
   {
     id: 'first-sale',
@@ -178,6 +182,8 @@ export const BUSINESS_MILESTONES: BusinessMilestone[] = [
     rewardXp: 200,
     progress: (s) => Object.values(s.career.regularVisits).reduce((a, b) => a + b, 0) / 15,
   },
+  // Phase 3B: goals for the advanced market, English only (see laterGoals.ts).
+  ...ADVANCED_MILESTONES,
 ];
 
 export function pinnedGoalView(s: GameState): { title: string; detail: string } | null {
@@ -278,6 +284,7 @@ export function nextBusinessGoal(state: GameState): {
       title: 'Build your first cannery',
       detail: 'Turn tomatoes into cans. Manage → Machines.',
       upgrade: 'pasteMachine',
+      target: purchasePadPosition(state, 'pasteMachine'),
     };
   if (!state.upgrades.brand)
     return {
@@ -291,6 +298,8 @@ export function nextBusinessGoal(state: GameState): {
       detail: `${Math.min(65, state.totalServed)}/65 orders · reach player level 6, then buy the coffee department in Manage → Store.`,
       upgrade: 'expansion',
     };
+  const later = laterGoal(state);
+  if (later) return later;
   const next = BUSINESS_MILESTONES.find((m) => !state.career.claimed.includes(m.id));
   return next
     ? { title: next.title, detail: next.description + ' See your chapter in Manage → Goals.' }

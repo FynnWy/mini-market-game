@@ -301,7 +301,9 @@ export class GameRuntime {
     // Use logical render dimensions without triggering DOM layout every frame.
     const { x: width, y: height } = this.world.renderer.getSize(this.guideViewport);
     const x = Math.max(45, Math.min(width - 45, projected.x));
-    const y = Math.max(145, Math.min(height - 175, projected.y));
+    // Portrait phones show the goal card 135 px above the bottom; keep the pointer above it.
+    const bottom = width < 700 && height > width ? 240 : 175;
+    const y = Math.max(145, Math.min(height - bottom, projected.y));
     guide.style.left = `${x}px`;
     guide.style.top = `${y}px`;
     const angle = projected.visible
