@@ -1,4 +1,5 @@
-type SoundName = 'harvest' | 'stock' | 'money' | 'checkout' | 'upgrade' | 'purchase' | 'discard';
+type SoundName =
+  'harvest' | 'stock' | 'money' | 'money-bundle' | 'checkout' | 'upgrade' | 'purchase' | 'discard';
 const EFFECTS: Record<
   SoundName,
   { notes: number[]; spacing: number; length: number; volume: number }
@@ -6,6 +7,7 @@ const EFFECTS: Record<
   harvest: { notes: [659, 880], spacing: 0.038, length: 0.1, volume: 0.035 },
   stock: { notes: [523, 697], spacing: 0.046, length: 0.096, volume: 0.032 },
   money: { notes: [880, 1175, 1568], spacing: 0.05, length: 0.16, volume: 0.038 },
+  'money-bundle': { notes: [659, 880, 1175, 1760], spacing: 0.042, length: 0.17, volume: 0.044 },
   checkout: { notes: [784, 1047, 1319], spacing: 0.051, length: 0.13, volume: 0.032 },
   upgrade: { notes: [523, 659, 784, 1047], spacing: 0.059, length: 0.18, volume: 0.033 },
   purchase: { notes: [587, 784], spacing: 0.065, length: 0.13, volume: 0.045 },

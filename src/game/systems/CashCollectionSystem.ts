@@ -50,7 +50,7 @@ export class CashCollectionSystem {
         this.state.tutorialStep = Math.max(6, this.state.tutorialStep);
         this.emit({
           type: 'money',
-          cashPickup: { amount, source: 'register' },
+          cashPickup: { amount, source: 'register', cashPoint: point.id },
           text: `Collected $${amount}`,
           ...point.position,
         });

@@ -1102,14 +1102,13 @@ kbd {
   will-change: transform, opacity;
 }
 .world-float.checkout {
-  padding: 4px 8px;
-  border-radius: 8px;
-  background: #fffdf2ee;
-  color: #304c39;
-  font-size: clamp(12px, 1.4vw, 16px);
-  font-weight: 700;
-  line-height: 1.3;
-  text-shadow: none;
+  color: #087343;
+  font-size: clamp(20px, 2.3vw, 29px);
+  line-height: 1.1;
+  white-space: nowrap;
+  -webkit-text-stroke: 3px #fffde8;
+  paint-order: stroke fill;
+  text-shadow: 0 2px 4px #16392465;
 }
 .world-float.money,
 .world-float[data-type='money'] {

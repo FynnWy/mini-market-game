@@ -8,17 +8,22 @@ import {
   Vector3,
 } from 'three';
 import { moneyTier, type MoneyTier } from '../../data/currency';
-import { CashModels, cashModelCount } from './CashVisuals';
+import type { CashPointId, GameState, GameEvent } from '../../types';
+import { CashModels } from './CashVisuals';
 
 export const CASH_FLIGHT_MS = 480;
 const MAX_FLIGHTS = 8;
 const MAX_SPARKS = 12;
+const DEPOSIT_FLIGHT_MS = 330;
+const BILL_DELAY_MS = 32;
+const DEPOSIT_BOUNCE_MS = 140;
 
 interface Flight {
   from: Vector3;
   tier: MoneyTier;
   started: number;
   count: number;
+  deposit?: { id: CashPointId; to: Vector3; amount: number; landed: number };
 }
 
 interface Spark {
@@ -40,6 +45,8 @@ export class RewardEffects {
   private readonly color = new Color();
   private readonly flights: Flight[] = [];
   private readonly bursts: Spark[] = [];
+  private readonly expectedCash = new Map<CashPointId, number>();
+  private readonly lastDepositLanding = new Map<CashPointId, number>();
   private lastSale = -Infinity;
   private lastReward = -Infinity;
   private hadCash = false;
@@ -55,12 +62,76 @@ export class RewardEffects {
   }
 
   fly(amount: number, from: Vector3, time: number, lowPower: boolean): boolean {
-    const limit = lowPower ? 4 : MAX_FLIGHTS;
-    const used = this.flights.reduce((sum, flight) => sum + flight.count, 0);
-    const count = Math.min(limit - used, cashModelCount(amount, lowPower ? 2 : 4, 40));
+    const count = Math.min(
+      this.room(lowPower ? 4 : MAX_FLIGHTS),
+      lowPower ? 2 : amount >= 1000 ? 4 : 3,
+    );
     if (count <= 0) return false;
     this.flights.push({ from, tier: moneyTier(amount), started: time, count });
     return true;
+  }
+
+  deposit(
+    sale: NonNullable<GameEvent['sale']>,
+    from: Vector3,
+    to: Vector3,
+    time: number,
+    lowPower: boolean,
+    reducedMotion: boolean,
+  ): void {
+    const { cashPoint: id, amount, stackBefore } = sale;
+    if (stackBefore < (this.expectedCash.get(id) ?? 0)) this.clearDeposits(id);
+    this.expectedCash.set(id, stackBefore + amount);
+    // Three checkouts can finish in the same frame. Allow two bills each on low power.
+    const count = reducedMotion
+      ? 0
+      : Math.min(this.room(lowPower ? 6 : MAX_FLIGHTS), lowPower ? 2 : 3);
+    if (count <= 0) return;
+    this.flights.push({
+      from,
+      tier: moneyTier(amount),
+      started: time,
+      count,
+      deposit: { id, to, amount, landed: 0 },
+    });
+  }
+
+  clearDeposits(id?: CashPointId): void {
+    for (let index = this.flights.length - 1; index >= 0; index--) {
+      const deposit = this.flights[index].deposit;
+      if (deposit && (!id || id === deposit.id)) this.flights.splice(index, 1);
+    }
+    if (id) {
+      this.expectedCash.delete(id);
+      this.lastDepositLanding.delete(id);
+    } else {
+      this.expectedCash.clear();
+      this.lastDepositLanding.clear();
+    }
+  }
+
+  pile(id: CashPointId, amount: number, time: number): { amount: number; lift: number } {
+    let pending = 0;
+    for (const { count, deposit } of this.flights) {
+      if (deposit?.id !== id) continue;
+      // Split safe integer revenue without multiplying the whole amount by the bill count.
+      pending +=
+        deposit.amount -
+        Math.floor(deposit.amount / count) * deposit.landed -
+        Math.min(deposit.amount % count, deposit.landed);
+    }
+    const age = (time - (this.lastDepositLanding.get(id) ?? -Infinity)) / DEPOSIT_BOUNCE_MS;
+    return {
+      amount: Math.max(0, amount - pending),
+      lift: age >= 0 && age < 1 ? Math.sin(age * Math.PI) * (1 - age) * 0.14 : 0,
+    };
+  }
+
+  private room(limit: number): number {
+    return (
+      limit -
+      this.flights.reduce((sum, flight) => sum + flight.count - (flight.deposit?.landed ?? 0), 0)
+    );
   }
 
   celebrate(
@@ -82,7 +153,12 @@ export class RewardEffects {
     }
   }
 
-  update(time: number, target: Vector3): void {
+  update(time: number, target: Vector3, stacks: GameState['cashStacks']): void {
+    for (const [id, previous] of this.expectedCash) {
+      // The accountant, thief and collector can all remove cash before a flight lands.
+      if (stacks[id].amount < previous) this.clearDeposits(id);
+      else this.expectedCash.set(id, stacks[id].amount);
+    }
     this.updateCash(time, target);
     let count = 0;
     for (let index = this.bursts.length - 1; index >= 0; index--) {
@@ -118,23 +194,46 @@ export class RewardEffects {
     for (let index = this.flights.length - 1; index >= 0; index--) {
       const flight = this.flights[index];
       const age = time - flight.started;
-      if (age >= CASH_FLIGHT_MS) {
-        this.flights.splice(index, 1);
-        continue;
-      }
-      for (let bill = 0; bill < flight.count; bill++) {
-        const delay = bill * 28;
-        const progress = Math.max(0, (age - delay) / (CASH_FLIGHT_MS - delay));
+      const deposit = flight.deposit;
+      const destination = deposit?.to ?? target;
+      for (let bill = deposit?.landed ?? 0; bill < flight.count; bill++) {
+        const delay = bill * BILL_DELAY_MS;
+        if (age < delay) break;
+        const duration = deposit ? DEPOSIT_FLIGHT_MS : CASH_FLIGHT_MS - delay;
+        const progress = (age - delay) / duration;
+        if (progress >= 1) {
+          if (deposit) {
+            deposit.landed++;
+            const landedAt = flight.started + delay + duration;
+            this.lastDepositLanding.set(
+              deposit.id,
+              Math.max(this.lastDepositLanding.get(deposit.id) ?? -Infinity, landedAt),
+            );
+          }
+          continue;
+        }
         const ease = progress * progress * (3 - 2 * progress);
-        const fan = Math.sin(progress * Math.PI) * (bill - (flight.count - 1) / 2) * 0.16;
-        const x = flight.from.x + (target.x - flight.from.x) * ease + fan;
+        const arc = Math.sin(progress * Math.PI);
+        const fan = arc * (bill - (flight.count - 1) / 2) * 0.22;
+        const x = flight.from.x + (destination.x - flight.from.x) * ease + fan;
         const y =
           flight.from.y +
-          (target.y - flight.from.y) * ease +
-          Math.sin(progress * Math.PI) * (0.52 + bill * 0.08);
-        const z = flight.from.z + (target.z - flight.from.z) * ease - fan * 0.35;
-        const scale = (flight.tier.id !== 'base' ? 1.18 : 1.08) * (1 - 0.48 * progress ** 3);
+          (destination.y - flight.from.y) * ease +
+          arc * ((deposit ? 0.38 : 0.63) + bill * 0.08);
+        const z = flight.from.z + (destination.z - flight.from.z) * ease - fan * 0.38;
+        const scale = (flight.tier.id !== 'base' ? 1.72 : 1.4) * (1 - 0.21 * progress ** 6);
         this.cash.write(count++, flight.tier, x, y, z, scale, bill * 0.29 + progress * 2.2);
+      }
+      if (deposit ? deposit.landed === flight.count : age >= CASH_FLIGHT_MS) {
+        this.flights.splice(index, 1);
+        if (!deposit) {
+          this.celebrate(
+            'money',
+            target.clone(),
+            flight.started + CASH_FLIGHT_MS,
+            flight.count < 3,
+          );
+        }
       }
     }
     if (count || this.hadCash) this.cash.present(count);

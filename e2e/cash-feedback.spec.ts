@@ -3,6 +3,7 @@ import type { InstancedMesh, MeshStandardMaterial } from 'three';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import { OFFICE } from '../src/game/data/office';
 import { MONEY_TIERS } from '../src/game/data/currency';
+import { emptyItems } from '../src/game/data/products';
 
 test.use({
   viewport: devices['iPhone 17 Pro'].screen,
@@ -15,6 +16,128 @@ test.use({
 test.beforeEach(async ({ page }) => {
   await page.goto('./?debug=true');
   await page.waitForFunction(() => window.__MARKET__?.ready);
+});
+
+test('two sales grow a vertical pile on arrival and collecting mid-flight empties it', async ({
+  page,
+}, testInfo) => {
+  const result = await page.evaluate(
+    ({ config, basket }) => {
+      const { engine, world, setPaused } = window.__MARKET__;
+      const { state } = engine;
+      setPaused(true);
+      document.querySelector<HTMLElement>('#pause-overlay')!.style.display = 'none';
+      document.querySelector<HTMLElement>('#debug-panel')!.hidden = true;
+      state.tutorialStep = 6;
+      state.player = { ...config.cashierSpot };
+      const fromCheckout = (id: number, time: number) => {
+        state.customers = [
+          {
+            id,
+            ...config.queueStart,
+            state: 'QUEUEING',
+            targetProduct: 'tomato',
+            targetQuantity: 2,
+            basket: { ...basket },
+            color: 0x739ebd,
+            waitTime: 0,
+            path: [],
+            queueOrder: id,
+          },
+        ];
+        engine.checkout.update(config.checkoutTime);
+        const events = engine.drainEvents().filter(({ type }) => type === 'checkout');
+        events.forEach((event) => world.showEvent(event, time, false, false));
+        return events.map(({ text }) => text);
+      };
+      for (let frame = 0; frame < 35; frame++) world.update(state, 0, 100);
+      const amount = () => {
+        const label = world.scene.getObjectByName('label:cash:store:status')!;
+        return label.visible ? label.userData.worldLabel.text : null;
+      };
+      const hiddenWhenEmpty = amount() === null;
+      const sale1 = fromCheckout(1, 1000);
+      const sale2 = fromCheckout(2, 1100);
+      world.update(state, 1190, 16);
+      const models = world.scene.getObjectByName('cash-in-flight') as InstancedMesh;
+      const flying = models.count;
+      const bookedBeforeArrival = state.cashStacks.store.amount;
+      const displayBeforeArrival = amount();
+      world.update(state, 1350, 16);
+      const firstArrival = amount();
+      world.update(state, 1380, 16);
+      const arrivals = amount();
+      const stack = world.scene.getObjectByName('checkout-banknotes') as InstancedMesh;
+      const matrix = stack.matrix.clone();
+      stack.getMatrixAt(0, matrix);
+      const bottom = matrix.elements[13];
+      stack.getMatrixAt(stack.count - 1, matrix);
+      return {
+        sale1,
+        sale2,
+        hiddenWhenEmpty,
+        flying,
+        bookedBeforeArrival,
+        displayBeforeArrival,
+        firstArrival,
+        arrivals,
+        verticalGrowth: matrix.elements[13] - bottom,
+      };
+    },
+    { config: GAME_CONFIG, basket: { ...emptyItems(), tomato: 2 } },
+  );
+  expect(result).toMatchObject({
+    sale1: ['+$15'],
+    sale2: ['+$15'],
+    hiddenWhenEmpty: true,
+    flying: 6,
+    bookedBeforeArrival: 30,
+    displayBeforeArrival: null,
+    firstArrival: '$5',
+    arrivals: '$10',
+  });
+  expect(result.verticalGrowth).toBeGreaterThan(0.02);
+  if (process.env.FLIGHT_VISUAL_REVIEW === '1') {
+    await page.screenshot({ path: testInfo.outputPath('phone-cash-arrivals.png') });
+  }
+  const collected = await page.evaluate(
+    ({ cash }) => {
+      const { engine, world } = window.__MARKET__;
+      const { state } = engine;
+      const openingWallet = state.money;
+      state.player = { ...cash };
+      state.cashStacks.store.collectionArmed = true;
+      engine.cashCollection.update(0);
+      const pickup = engine.drainEvents().find((event) => event.cashPickup)!;
+      world.showEvent(pickup, 1390, false, false);
+      world.update(state, 1460, 16);
+      const models = world.scene.getObjectByName('cash-in-flight') as InstancedMesh;
+      const movingModels = models.count;
+      state.player = { ...cash, x: cash.x + 110 };
+      world.update(state, 1840, 16);
+      const matrix = models.matrix.clone();
+      models.getMatrixAt(0, matrix);
+      const distanceToMovingPlayer = Math.abs(matrix.elements[12] - (state.player.x - 640) / 100);
+      world.update(state, 1900, 16);
+      return {
+        booked: state.money - openingWallet,
+        pile: state.cashStacks.store.amount,
+        movingModels,
+        distanceToMovingPlayer,
+        remaining: models.count,
+        signVisible: world.scene.getObjectByName('label:cash:store:status')!.visible,
+      };
+    },
+    { cash: GAME_CONFIG.storeCash },
+  );
+  expect(collected).toMatchObject({
+    booked: 30,
+    pile: 0,
+    movingModels: 3,
+    remaining: 0,
+    signVisible: false,
+  });
+  expect(collected.distanceToMovingPlayer).toBeLessThan(0.3);
 });
 
 test('the register and vault book immediately and the HUD counts up after the cash flight', async ({
@@ -101,7 +224,7 @@ test('cash grows in the right tiers and batched reward effects stay within their
     const cash = {
       ...event,
       type: 'money' as const,
-      cashPickup: { amount: 1e12, source: 'register' as const },
+      cashPickup: { amount: 1e12, source: 'register' as const, cashPoint: 'store' as const },
     };
     const before = engine.state.money;
     const budgets = [false, true].map((lowPower, index) => {
@@ -120,7 +243,7 @@ test('cash grows in the right tiers and batched reward effects stay within their
         sparks: model('reward-sparks').count,
         drawCalls: world.renderer.info.render.calls - baseline,
       };
-      world.update(engine.state, time + 500, 50);
+      world.update(engine.state, time + 920, 50);
       return { active, cleared: !model('cash-in-flight').count && !model('reward-sparks').count };
     });
     const handoff = {
@@ -150,7 +273,7 @@ test('cash grows in the right tiers and batched reward effects stay within their
     const counts = views.map(({ count }) => count);
     expect(counts).toEqual([...counts].sort((a, b) => a - b));
     expect(counts[1]).toBeGreaterThan(counts[0]);
-    expect(counts.at(-1)).toBe(index ? 48 : 6);
+    expect(counts.at(-1)).toBe(index ? 48 : 12);
     expect(views.map(({ color }) => color)).toEqual(expected);
     expect(views[0].height).toBeLessThan(views[3].height / 2);
   }

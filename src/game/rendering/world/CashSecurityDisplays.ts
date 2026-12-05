@@ -8,7 +8,8 @@ import type { CharacterModel } from '../Models';
 import { block, label, ring, PALETTE as C } from './WorldKit';
 import type { WorldLabel } from './WorldKit';
 import { addMarketProp } from '../MarketArt';
-import { CashPile } from './CashVisuals';
+import { CashPile, CHECKOUT_TRAY_HEIGHT } from './CashVisuals';
+import type { RewardEffects } from './RewardEffects';
 
 const world = (point: Vec2, height = 0) =>
   new Vector3((point.x - 640) / 100, height, (point.y - 390) / 100);
@@ -16,7 +17,7 @@ const world = (point: Vec2, height = 0) =>
 export class CashSecurityDisplays {
   private readonly stacks = new Map<
     CashPointId,
-    { root: Group; pile: CashPile; status: WorldLabel; spot: Mesh }
+    { root: Group; pile: CashPile; status: WorldLabel; spot: Mesh; shownAmount: number }
   >();
   private readonly capture: Mesh;
   private readonly net = new Group();
@@ -64,49 +65,44 @@ export class CashSecurityDisplays {
     this.scene.add(root);
     block(root, 0, 0.08, 0, 0.76, 0.09, 0.48, C.wood);
     const pile = new CashPile(root, 'checkout-banknotes', {
-      capacity: 6,
-      columns: 3,
+      capacity: 12,
+      columns: 2,
       rows: 1,
-      dollarsPerNote: 25,
-      base: 0.148,
-      scale: 0.96,
+      growthUnit: 5,
+      minimumNotes: 3,
+      base: CHECKOUT_TRAY_HEIGHT,
+      scale: 1.22,
     });
     const spot = ring(root, GAME_CONFIG.cashCollectRadius / 100, C.gold, 0.035);
     spot.position.y = 0.075;
-    const plaque = new Group();
-    // Checkout piles are just inside the front wall. Keep their entire sign
-    // above the wall cap and on the tray side, rather than intersecting the wall.
-    const nearStoreWall = id !== 'drive';
-    plaque.position.set(0, nearStoreWall ? 0.44 : 0.2, nearStoreWall ? 0.28 : 0.48);
-    if (nearStoreWall) block(root, 0, 0.25, 0.2, 0.05, 0.32, 0.05, C.wood);
-    plaque.rotation.x = -0.55;
-    root.add(plaque);
-    block(plaque, 0, 0, 0, 1.32, 0.28, 0.03, C.green);
-    const status = label(plaque, 'CASH $0', 1.26, 0.25, {
+    const status = label(root, '', 0.56, 0.16, {
       id: `cash:${id}:status`,
       kind: 'status',
       mount: 'surface',
-      foreground: '#ffffff',
-      border: false,
+      foreground: '#154e37',
+      background: '#fff6db',
     });
-    status.object.position.set(0, 0, 0.018);
-    this.stacks.set(id, { root, pile, status, spot });
+    status.object.position.set(-0.63, 0.34, -0.05);
+    status.object.rotation.x = -0.55;
+    status.object.visible = false;
+    this.stacks.set(id, { root, pile, status, spot, shownAmount: 0 });
   }
 
-  update(state: GameState, time: number): void {
+  update(state: GameState, time: number, rewards: RewardEffects): void {
     for (const { id, position } of CASH_POINTS) {
       if (cashPointOpen(state, id) && !this.stacks.has(id)) this.createStack(id, position);
       const visual = this.stacks.get(id);
       if (!visual) continue;
       visual.root.visible = cashPointOpen(state, id);
       const cash = state.cashStacks[id];
-      visual.pile.update(cash.amount);
+      const { amount, lift } = rewards.pile(id, cash.amount, time);
+      visual.pile.update(amount, lift);
       visual.spot.visible = cash.amount > 0;
-      visual.status.setText(
-        cash.amount ? `PICK UP ${cashLabelAmount(cash.amount)}` : 'CASH $0',
-        '#ffffff',
-        '#168a65',
-      );
+      if (amount !== visual.shownAmount) {
+        visual.shownAmount = amount;
+        visual.status.object.visible = amount > 0;
+        if (amount > 0) visual.status.setText(cashLabelAmount(amount), '#154e37', '#fff6db');
+      }
     }
     const encounter = state.security.thief;
     const chasing = Boolean(

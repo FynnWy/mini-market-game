@@ -62,7 +62,7 @@ test('both checkout cash signs clear the front wall at every zoom setting', asyn
           },
           { id, zoom, cash: id === 'store' ? GAME_CONFIG.storeCash : GAME_CONFIG.secondCash },
         );
-        expect(sign.text).toBe(id === 'store' ? 'PICK UP $5' : 'PICK UP $9,999');
+        expect(sign.text).toBe(id === 'store' ? '$5' : '$9,999');
         for (const corner of sign.corners) {
           // Front wall: top at 0.235 world units, rear face at the configured store front.
           expect(corner.height).toBeGreaterThan(0.26);
@@ -119,9 +119,9 @@ test('large cash balances stay compact, readable and open on desktop and phone',
       };
     });
     expect(labels).toMatchObject({
-      store: 'PICK UP $25K',
-      second: 'PICK UP $1.2M',
-      drive: 'PICK UP $250K',
+      store: '$25K',
+      second: '$1.2M',
+      drive: '$250K',
       checkout: 'CHECKOUT 2',
       firstCheckout: 'CHECKOUT',
       shadows: false,

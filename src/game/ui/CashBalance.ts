@@ -12,11 +12,12 @@ export class CashBalance {
     this.inFlight += amount;
   }
 
-  update(balance: number, time: number): { shown: number; arrived: boolean } {
-    let arrived = false;
+  update(balance: number, time: number): { shown: number; arrived: number } {
+    let arrived = 0;
     while (this.pending.length && this.pending[0].landsAt <= time) {
-      this.inFlight -= this.pending.shift()!.amount;
-      arrived = true;
+      const amount = this.pending.shift()!.amount;
+      this.inFlight -= amount;
+      arrived += amount;
     }
     const target = Math.max(0, balance - this.inFlight);
     if (target !== this.target) {

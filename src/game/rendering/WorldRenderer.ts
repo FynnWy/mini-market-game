@@ -38,9 +38,9 @@ import { StoreDisplays } from './world/StoreDisplays';
 import { CashSecurityDisplays } from './world/CashSecurityDisplays';
 import { PurchasePadDisplays } from './world/PurchasePadDisplays';
 import { purchasePadViews, type PurchasePadView } from '../data/purchasePads';
-import { VAULT_CASH_STACK } from './world/CashVisuals';
+import { CHECKOUT_TRAY_HEIGHT, VAULT_CASH_STACK } from './world/CashVisuals';
 import { RewardEffects } from './world/RewardEffects';
-import { CASH_POINTS } from '../data/cashPoints';
+import { CASH_POINTS, cashPosition } from '../data/cashPoints';
 import type { CharacterModel } from './Models';
 import { block, disc, label, material, PALETTE as C, ring, sphere } from './world/WorldKit';
 import type { WorldLabel } from './world/WorldKit';
@@ -400,7 +400,10 @@ export class WorldRenderer {
     marker.position.set(this.player.group.position.x, 0.079, this.player.group.position.z);
     this.cashier.group.visible = state.cashier;
     this.cashier.animate(timeMs, false);
-    this.cashDisplays.update(state, timeMs);
+    this.cashTarget.copy(this.player.group.position);
+    this.cashTarget.y += PLAYER_HAND_HEIGHT;
+    this.rewards.update(timeMs, this.cashTarget, state.cashStacks);
+    this.cashDisplays.update(state, timeMs, this.rewards);
     if (state.upgrades.secondCashier && !this.secondCheckout) {
       const checkout = this.drawCheckout(true);
       const cashier = createCharacter('cashier', C.peach);
@@ -649,9 +652,6 @@ export class WorldRenderer {
       }
     }
     this.updateTransfers(timeMs);
-    this.cashTarget.copy(this.player.group.position);
-    this.cashTarget.y += PLAYER_HAND_HEIGHT;
-    this.rewards.update(timeMs, this.cashTarget);
     this.updateObjective(state, timeMs);
     this.updateCamera(deltaMs);
     this.renderer.render(this.scene, this.camera);
@@ -684,12 +684,26 @@ export class WorldRenderer {
       });
       return false;
     }
+    if (event.sale) {
+      this.rewards.deposit(
+        event.sale,
+        toWorld(event, 0.93),
+        toWorld(cashPosition(event.sale.cashPoint), CHECKOUT_TRAY_HEIGHT + 0.06),
+        time,
+        lowPower,
+        reducedMotion,
+      );
+      if (!reducedMotion) this.rewards.celebrate('checkout', toWorld(event, 0.9), time, lowPower);
+      return false;
+    }
+    if (event.cashPickup?.source === 'register')
+      this.rewards.clearDeposits(event.cashPickup.cashPoint);
     if (reducedMotion) return false;
     if (event.cashPickup) {
       const vault = event.cashPickup.source === 'vault';
       return this.rewards.fly(
         event.cashPickup.amount,
-        toWorld(vault ? VAULT_CASH_STACK : event, vault ? 0.3 : 0.22),
+        toWorld(vault ? VAULT_CASH_STACK : event, event.cashPickup.amount >= 1000 ? 0.46 : 0.28),
         time,
         lowPower,
       );
@@ -718,6 +732,10 @@ export class WorldRenderer {
       this.rewards.celebrate(event.type, toWorld(event, 0.5), time, lowPower);
     }
     return false;
+  }
+
+  finishCashDeposits(): void {
+    this.rewards.clearDeposits();
   }
 
   dispose(): void {

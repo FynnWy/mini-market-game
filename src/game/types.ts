@@ -316,7 +316,10 @@ export interface WalkHarvestEvent {
 
 export interface GameEvent {
   walkHarvest?: WalkHarvestEvent;
-  cashPickup?: { amount: number; source: 'register' | 'vault' };
+  sale?: { amount: number; cashPoint: CashPointId; stackBefore: number };
+  cashPickup?:
+    | { amount: number; source: 'register'; cashPoint: CashPointId }
+    | { amount: number; source: 'vault' };
   handoff?: {
     actor: 'player' | number;
     product: ProductId;

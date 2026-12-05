@@ -1,4 +1,5 @@
 import { GAME_CONFIG } from '../data/gameConfig';
+import { formatMoney } from '../data/currency';
 import { PRODUCTS, emptyItems } from '../data/products';
 import type { CustomerData, GameEvent, GameState } from '../types';
 import { distance, orderedQueue } from './CustomerSystem';
@@ -72,6 +73,7 @@ export class CheckoutSystem {
     customer.state = payingState;
     this.state[progress] += deltaMs;
     if (this.state[progress] < checkoutDuration(this.state)) return;
+    const stackBefore = this.state.cashStacks[id].amount;
     if (!this.economy.deposit(id, amount)) return;
     this.state.totalServed += 1;
     if (
@@ -90,7 +92,7 @@ export class CheckoutSystem {
           ...this.state.player,
         });
     }
-    const earnedXp = awardSaleXp(
+    awardSaleXp(
       this.state,
       itemCount(customer.basket),
       this.emit,
@@ -103,8 +105,11 @@ export class CheckoutSystem {
     customer.waitTime = 0;
     customer.basket = emptyItems();
     customer.path = exitRoute(this.state, customer);
-    this.emit({ type: 'checkout', text: `$${amount} stacked · +${earnedXp} XP`, ...counter });
-    if (tip) this.emit({ type: 'checkout', text: `Tip +$${tip}`, x: counter.x, y: counter.y - 40 });
-    this.emit({ type: 'checkout', text: 'Thank you!', x: customer.x, y: customer.y });
+    this.emit({
+      type: 'checkout',
+      sale: { amount, cashPoint: id, stackBefore },
+      text: `+${formatMoney(amount)}`,
+      ...counter,
+    });
   }
 }
