@@ -4,8 +4,8 @@ import { block, material } from './WorldKit';
 
 export const VAULT_CASH_STACK = { x: -160, y: 1015 } as const;
 
-const NOTE_WIDTH = 0.22;
-const NOTE_DEPTH = 0.132;
+const NOTE_WIDTH = 0.27;
+const NOTE_DEPTH = 0.166;
 
 export function cashModelCount(amount: number, capacity: number, dollarsPerNote: number): number {
   if (!Number.isFinite(amount) || amount <= 0) return 0;
@@ -14,7 +14,7 @@ export function cashModelCount(amount: number, capacity: number, dollarsPerNote:
 }
 
 export function noteHeight(tier: MoneyTier): number {
-  return tier.id === 'base' ? 0.014 : 0.055 + Math.log10(tier.value) * 0.002;
+  return tier.id === 'base' ? 0.017 : 0.064 + Math.log10(tier.value) * 0.002;
 }
 
 /** Reuses the market's rounded block geometry with two draw calls per batch. */
@@ -113,7 +113,7 @@ export class CashPile {
     const bundled = tier.id !== 'base';
     for (let index = 0; index < count; index++) {
       const layer = Math.floor(index / (columns * rows));
-      const x = ((index % columns) - (columns - 1) / 2) * (NOTE_WIDTH + 0.02) * scale;
+      const x = ((index % columns) - (columns - 1) / 2) * (NOTE_WIDTH - 0.01) * scale;
       const z = ((Math.floor(index / columns) % rows) - (rows - 1) / 2) * 0.25 * scale;
       const y = base + layer * (noteHeight(tier) * scale + 0.008);
       this.models.write(index, tier, x, y, z, scale, bundled ? 0 : ((index % 3) - 1) * 0.14);

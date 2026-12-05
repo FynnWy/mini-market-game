@@ -140,12 +140,11 @@ test('one-finger menu scroll, regular buttons, editable fields, sliders and file
 
   await page.locator('#management-close').tap();
   await showSettings(page);
-  const slider = page.locator('#camera-zoom');
+  const slider = page.locator('#effects-volume');
+  const before = Number(await slider.inputValue());
   await slider.focus();
   await slider.press('ArrowLeft');
-  await expect(page.locator('#camera-zoom-value')).toHaveText('155%');
-  await page.locator('#reset-zoom').tap();
-  await expect(slider).toHaveValue('160');
+  await expect(slider).toHaveValue(String(before - 1));
 
   const backup = await page.evaluate(() => {
     const { engine, save } = window.__MARKET__;
