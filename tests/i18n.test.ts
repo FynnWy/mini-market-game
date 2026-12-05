@@ -70,7 +70,8 @@ describe('Sorani presentation', () => {
       ...PRODUCTS.flatMap((p) => [p.name, p.plural, `+1 ${p.name}`, `2/10 ${p.plural}`]),
       ...UPGRADES.map((u) => u.name),
       ...CHAPTERS.flatMap((c) => [c.name, c.goal]),
-      ...BUSINESS_MILESTONES.flatMap((m) => [m.title, m.description]),
+      // Phase 3B milestones (laterGoals.ts) are English only by the language policy.
+      ...BUSINESS_MILESTONES.filter((m) => !m.englishOnly).flatMap((m) => [m.title, m.description]),
       ...REGULARS.flatMap((r) => [r.name, r.story]),
       ...SHOP_STYLES.flatMap((s) => [s.name, s.sign]),
     ];
@@ -131,6 +132,7 @@ describe('Sorani presentation', () => {
       'src/game/systems/BusinessInsights.ts',
       'src/game/data/career.ts',
       'src/game/systems/RushHourSystem.ts',
+      // Not src/game/data/laterGoals.ts: Phase 3B copy is English only and falls back via t().
     ];
     const missing: string[] = [];
     for (const path of sources) {
