@@ -69,7 +69,7 @@ These changes touch presentation or shared entry points. They merged with PR #1 
 ## Open points for Phase 2
 
 - Cash-bundle visuals (green K, blue M, purple B, gold T) using `currency.ts`.
-- Visible fences or "coming soon" floor markings for locked areas, and physical upgrade pads (not built; the existing Manage flow is reused).
+- Visible fences for locked areas and physical upgrade pads: done in Phase 2B ([notes](phase-2b-purchase-pads.md)).
 - Larger stand models, if the new camera framing still makes them feel small (the player model is already larger).
 - The thief's $250 cap and the milestone rewards are fixed amounts; consider scaling them with Premium brand.
 - Upgrade costs other than Premium brand do not inflate, so late in a run they become trivial. Level and order gates still pace them.

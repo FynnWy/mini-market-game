@@ -36,6 +36,8 @@ import { CartWalk, loadCartWalk, PUSH_CART } from './CartWalk';
 import { addMarketProp } from './MarketArt';
 import { StoreDisplays } from './world/StoreDisplays';
 import { CashSecurityDisplays } from './world/CashSecurityDisplays';
+import { PurchasePadDisplays } from './world/PurchasePadDisplays';
+import { purchasePadViews, type PurchasePadView } from '../data/purchasePads';
 import { VAULT_CASH_STACK } from './world/CashVisuals';
 import { RewardEffects } from './world/RewardEffects';
 import { CASH_POINTS } from '../data/cashPoints';
@@ -153,6 +155,7 @@ export class WorldRenderer {
   };
   private readonly workers: { model: CharacterModel; previous: Vec2 }[] = [];
   private readonly officeDisplays: OfficeDisplays;
+  private readonly purchasePads: PurchasePadDisplays;
   private readonly transfers: Transfer[] = [];
   private readonly rewards: RewardEffects;
   private readonly cameraTarget = new Vector3();
@@ -216,6 +219,7 @@ export class WorldRenderer {
     this.parkedCarts = cartStation.carts;
     this.displays = new StoreDisplays(this.scene);
     this.officeDisplays = new OfficeDisplays(this.scene);
+    this.purchasePads = new PurchasePadDisplays(this.scene);
     const checkout = this.drawCheckout();
     this.checkoutRing = checkout.ring;
     this.checkoutProgress = checkout.progress;
@@ -339,6 +343,7 @@ export class WorldRenderer {
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
     this.displays.setCompactLabels(this.width < 620 || this.height < 460);
+    this.purchasePads.setCompactLabels(this.width < 620 || this.height < 460);
     this.updateCamera(0);
   }
 
@@ -358,7 +363,13 @@ export class WorldRenderer {
     };
   }
 
-  update(state: GameState, timeMs: number, deltaMs: number, trashProgress = 0): void {
+  update(
+    state: GameState,
+    timeMs: number,
+    deltaMs: number,
+    trashProgress = 0,
+    pads: readonly PurchasePadView[] = purchasePadViews(state),
+  ): void {
     this.lastState = state;
     if (this.lowPower !== state.lowPower) {
       this.lowPower = state.lowPower;
@@ -515,6 +526,7 @@ export class WorldRenderer {
     this.storeDoorLeft.position.x = -0.34 - this.storeDoorOpen * 0.62;
     this.storeDoorRight.position.x = 0.34 + this.storeDoorOpen * 0.62;
     this.displays.update(state, timeMs);
+    this.purchasePads.update(state, pads, deltaMs);
     while (this.workers.length < state.workers.length) {
       const model = createCharacter(
         'cashier',

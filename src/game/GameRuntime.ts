@@ -223,6 +223,7 @@ export class GameRuntime {
       this.animationTime += delta;
       const events = engine.drainEvents();
       let important = false;
+      let purchased = false;
       for (const event of events) {
         this.floating.show(event, this.animationTime);
         const inFlight = this.world.showEvent(
@@ -239,11 +240,17 @@ export class GameRuntime {
         important ||= event.type !== 'notice';
         if (event.type === 'upgrade' || event.type === 'money' || event.type === 'notice')
           hud.announce(event.text);
+        if (event.type === 'upgrade') purchased = true;
       }
       audio.update(delta);
       this.saveTimer += delta;
-      // Coalesce rapid harvest/stock events; explicit purchases and pagehide still flush.
-      if ((important && this.saveTimer >= 2000) || this.saveTimer >= GAME_CONFIG.saveInterval)
+      // Coalesce rapid harvest/stock events; purchases (Manage or walk-on pads) and
+      // pagehide still flush at once.
+      if (
+        purchased ||
+        (important && this.saveTimer >= 2000) ||
+        this.saveTimer >= GAME_CONFIG.saveInterval
+      )
         this.persist();
     }
     // Keep presenting while paused so resizing, camera easing, and test fixtures stay visible.
@@ -253,7 +260,13 @@ export class GameRuntime {
       !document.hidden &&
       (!engine.state.lowPower || this.renderTimer >= 1000 / 30 - 0.5)
     ) {
-      this.world.update(engine.state, this.animationTime, this.renderTimer, engine.trashProgress);
+      this.world.update(
+        engine.state,
+        this.animationTime,
+        this.renderTimer,
+        engine.trashProgress,
+        engine.pads.views(),
+      );
       // Project against the camera just rendered, including low-power frames.
       // The slower HUD cadence makes this world-anchored marker visibly jump.
       this.updateGuide();
