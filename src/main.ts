@@ -40,6 +40,7 @@ import { recommendedUpgrades } from './game/systems/BusinessInsights';
 import { RUSH_TIERS, rushRequirement, type RushTier } from './game/systems/RushHourSystem';
 import { workerPriority } from './game/systems/validateCareer';
 import { mountSettingsExtras } from './game/ui/SettingsExtras';
+import { isPhone } from './game/ui/phone';
 import { registerOfflineGame } from './pwa';
 import { protectGameGestures } from './game/ui/BrowserGestures';
 import type {
@@ -183,7 +184,7 @@ function showDialog(kind: 'settings' | 'help'): void {
         : '') +
       (kind === 'help'
         ? helpContent()
-        : `<div class="setting-row"><span>Market sounds<small>Original melodies & little rewards</small></span><button id="dialog-sound" class="secondary-button">${engine.state.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="setting-row audio-setting"><label for="effects-volume">Sound effects<small>Pickups, stocking and register chimes</small></label><input id="effects-volume" type="range" min="0" max="100" value="${Math.round(engine.state.effectsVolume * 100)}" aria-label="Sound effects volume"></div><div class="setting-row audio-setting"><label for="music-volume">Background music<small>Cheerful original tune · set to 0 to mute</small></label><input id="music-volume" type="range" min="0" max="100" value="${Math.round(engine.state.musicVolume * 100)}" aria-label="Background music volume"></div><div class="setting-row"><span>Your little business<small>${engine.state.totalServed} customers · $${engine.state.totalEarned} lifetime earned</small></span>${icon('leaf')}</div><div class="setting-row"><span>A fresh beginning<small>Erase this device’s market progress</small></span><button id="reset-button" class="danger-button">Reset game</button></div><p>Your market is saved automatically in this browser. Clearing browser data also clears your save.</p>`),
+        : `<div class="setting-row phone-only"><span>Player account<small>Sign in for cloud backups</small></span><button id="dialog-account" class="secondary-button">Open account</button></div><div class="setting-row"><span>Market sounds<small>Original melodies & little rewards</small></span><button id="dialog-sound" class="secondary-button">${engine.state.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="setting-row audio-setting"><label for="effects-volume">Sound effects<small>Pickups, stocking and register chimes</small></label><input id="effects-volume" type="range" min="0" max="100" value="${Math.round(engine.state.effectsVolume * 100)}" aria-label="Sound effects volume"></div><div class="setting-row audio-setting"><label for="music-volume">Background music<small>Cheerful original tune · set to 0 to mute</small></label><input id="music-volume" type="range" min="0" max="100" value="${Math.round(engine.state.musicVolume * 100)}" aria-label="Background music volume"></div><div class="setting-row"><span>Your little business<small>${engine.state.totalServed} customers · $${engine.state.totalEarned} lifetime earned</small></span>${icon('leaf')}</div><div class="setting-row"><span>A fresh beginning<small>Erase this device’s market progress</small></span><button id="reset-button" class="danger-button">Reset game</button></div><p>Your market is saved automatically in this browser. Clearing browser data also clears your save.</p>`),
   );
   dialog.querySelector('#dialog-close')!.addEventListener('click', () => dialog.close());
   if (kind === 'settings')
@@ -196,6 +197,15 @@ function showDialog(kind: 'settings' | 'help'): void {
         location.reload();
       },
     });
+  // Phones: the account button lives here instead of the main view, and the language
+  // choice moves below the everyday settings.
+  dialog.querySelector('#dialog-account')?.addEventListener('click', () => {
+    // Open the account once Settings has closed and restored the pause state.
+    dialog.addEventListener('close', () => accountController.open(), { once: true });
+    dialog.close();
+  });
+  const language = dialog.querySelector('.language-setting');
+  if (language && isPhone()) dialog.append(language);
   const zoomSlider = dialog.querySelector<HTMLInputElement>('#camera-zoom');
   const applyZoom = (value: number) => {
     engine.state.cameraZoom = clampCameraZoom(value);
