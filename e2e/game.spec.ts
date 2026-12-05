@@ -444,7 +444,7 @@ test('drive-through vehicle shows its item list and accepts one item at a time',
   // A visible scene object can still be clipped by the camera on a narrow phone.
   await page.setViewportSize({ width: 360, height: 800 });
   for (const zoom of [1.6, 1.75]) {
-    await page.evaluate((value) => (window.__MARKET__.engine.state.cameraZoom = value), zoom);
+    await page.evaluate((value) => window.__MARKET__.world.setZoom(value), zoom);
     await expect
       .poll(
         () =>

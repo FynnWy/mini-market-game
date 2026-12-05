@@ -15,7 +15,7 @@ Changed:
 
 ## Settings on phones
 
-Settings starts with camera zoom, the account row and sound. Language moves to the end, after backups. Every option and backup action is still there.
+Settings starts with the account row and sound. Language moves to the end, after backups. Every option and backup action is still there.
 
 ## Language
 

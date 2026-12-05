@@ -1,5 +1,5 @@
-/** Camera magnification only: does not increase render resolution or texture sizes. */
-export const CAMERA_ZOOM = { min: 0.75, max: 1.75, step: 0.05, default: 1.6 } as const;
+/** Fixed Flight Edition framing. The saved field retains its historical range for backups. */
+export const CAMERA_ZOOM = { min: 0.75, max: 1.75, default: 1.75 } as const;
 
 export function clampCameraZoom(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value)

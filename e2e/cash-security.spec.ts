@@ -42,7 +42,7 @@ test('both checkout cash signs clear the front wall at every zoom setting', asyn
             const root = world.scene.getObjectByName(`cash-stack-${id}`)!;
             const label = world.scene.getObjectByName(`label:cash:${id}:status`)!;
             engine.state.player = { x: cash.x, y: cash.y - 45 };
-            engine.state.cameraZoom = zoom;
+            world.setZoom(zoom);
             for (let frame = 0; frame < 35; frame++)
               world.update(engine.state, engine.state.elapsed, 100);
             world.scene.updateMatrixWorld(true);

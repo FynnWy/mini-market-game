@@ -5,8 +5,8 @@ import { OFFICE } from '../src/game/data/office';
 import { MONEY_TIERS } from '../src/game/data/currency';
 
 test.use({
-  viewport: devices['iPhone 15'].viewport,
-  deviceScaleFactor: devices['iPhone 15'].deviceScaleFactor,
+  viewport: devices['iPhone 17 Pro'].screen,
+  deviceScaleFactor: devices['iPhone 17 Pro'].deviceScaleFactor,
   isMobile: true,
   hasTouch: true,
   locale: 'en-US',

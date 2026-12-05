@@ -22,8 +22,8 @@ import type { BufferGeometry, Material, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { REGULARS, SHOP_STYLES } from '../data/career';
-import { clampCameraZoom } from '../data/cameraConfig';
-import { PRODUCTS } from '../data/products';
+import { CAMERA_ZOOM, clampCameraZoom } from '../data/cameraConfig';
+import { PRODUCTS, emptyItems } from '../data/products';
 import { cartCapacity, checkoutDuration } from '../data/upgrades';
 import { STORE_WALLS } from '../data/worldLayout';
 import { queuePosition } from '../systems/CustomerSystem';
@@ -66,6 +66,7 @@ interface Transfer {
   from: Vector3;
   to: Vector3;
   started: number;
+  harvest?: { product: ProductId; amount: number };
 }
 interface DriveVehicleVisual {
   group: Group;
@@ -80,6 +81,9 @@ const toWorld = (point: Vec2, elevation = 0, target = new Vector3()): Vector3 =>
   target.set((point.x - 640) / 100, elevation, (point.y - 390) / 100);
 const YAW = (20 * Math.PI) / 180;
 const DRIVE_ORDER_WIDTH = 1.34;
+const PLAYER_RENDER_SCALE = 1.55;
+const PLAYER_HAND_HEIGHT = 0.55;
+const TRANSFER_MS = 350;
 
 function createShoppingCart(name: string): ShoppingCartVisual {
   const group = new Group();
@@ -140,6 +144,7 @@ export class WorldRenderer {
   readonly scene = new Scene();
   readonly camera = new OrthographicCamera();
   private readonly player: CharacterModel;
+  private readonly playerTray: ReturnType<Group['getObjectByName']>;
   private readonly cashier: CharacterModel;
   private readonly customers: CustomerVisual[] = [];
   private readonly regularGreetings = new Map<number, number>();
@@ -158,8 +163,12 @@ export class WorldRenderer {
   private readonly purchasePads: PurchasePadDisplays;
   private readonly transfers: Transfer[] = [];
   private readonly rewards: RewardEffects;
+  private readonly cashTarget = new Vector3();
+  private readonly harvestTarget = new Vector3();
+  private readonly carriedItems = emptyItems();
   private readonly cameraTarget = new Vector3();
   private readonly followTarget = new Vector3();
+  private readonly focusPoint = new Vector3();
   private readonly cameraRight = new Vector3(Math.cos(YAW), 0, -Math.sin(YAW));
   private readonly cameraOffset = new Vector3(Math.sin(YAW) * 18, 25.7, Math.cos(YAW) * 18);
   private readonly checkoutRing: Mesh;
@@ -240,8 +249,8 @@ export class WorldRenderer {
     block(this.objective, 0, 0.16, 0, 0.075, 0.2, 0.075, C.gold);
     this.scene.add(this.objective);
     this.player = createCharacter('player', C.green);
-    // Flight edition: a slightly larger manager reads better in the compact starter area.
-    this.player.group.scale.setScalar(1.35);
+    this.playerTray = this.player.group.getObjectByName('carried-produce');
+    this.player.group.scale.setScalar(PLAYER_RENDER_SCALE);
     this.player.group.position.copy(toWorld(GAME_CONFIG.playerStart));
     this.scene.add(this.player.group);
     this.cashDisplays = new CashSecurityDisplays(this.scene, this.player.group);
@@ -254,6 +263,7 @@ export class WorldRenderer {
     this.scene.add(this.cashier.group);
     for (let index = 0; index < GAME_CONFIG.driveThroughMax; index += 1)
       this.driveVehicles.push(this.createDriveVehicle(index));
+    this.setZoom(CAMERA_ZOOM.default);
     this.resize();
   }
 
@@ -378,13 +388,12 @@ export class WorldRenderer {
     }
     const style = SHOP_STYLES.find((s) => s.id === state.career.style)!;
     this.brand?.setText(style.sign, '#ffffff', style.color);
-    this.setZoom(state.cameraZoom);
     const dx = state.player.x - this.previousPlayer.x;
     const dy = state.player.y - this.previousPlayer.y;
     const moving = Math.hypot(dx, dy) > 0.03;
     this.player.group.position.copy(toWorld(state.player));
     if (moving) this.player.setFacing(dx, dy);
-    this.player.setInventory(state.inventory);
+    this.player.setInventory(this.visibleInventory(state.inventory, timeMs));
     this.player.animate(timeMs, moving);
     this.previousPlayer = { ...state.player };
     const marker = this.scene.getObjectByName('player-marker')!;
@@ -630,15 +639,52 @@ export class WorldRenderer {
     this.checkoutLabel.setText('CHECKOUT', '#ffffff', '#168a65');
     this.trashProgress.visible = trashProgress > 0;
     this.trashProgress.geometry.setDrawRange(0, Math.floor(Math.min(1, trashProgress) * 64) * 6);
+    if (this.transfers.some(({ harvest }) => harvest)) {
+      if (this.playerTray) {
+        this.playerTray.getWorldPosition(this.harvestTarget);
+        this.harvestTarget.y += 0.18;
+      } else {
+        this.harvestTarget.copy(this.player.group.position);
+        this.harvestTarget.y += PLAYER_HAND_HEIGHT;
+      }
+    }
     this.updateTransfers(timeMs);
-    this.rewards.update(timeMs, this.player.group.position);
+    this.cashTarget.copy(this.player.group.position);
+    this.cashTarget.y += PLAYER_HAND_HEIGHT;
+    this.rewards.update(timeMs, this.cashTarget);
     this.updateObjective(state, timeMs);
     this.updateCamera(deltaMs);
     this.renderer.render(this.scene, this.camera);
   }
 
   showEvent(event: GameEvent, time: number, lowPower: boolean, reducedMotion: boolean): boolean {
-    if (!this.lastState || reducedMotion) return false;
+    if (!this.lastState) return false;
+    if (event.walkHarvest) {
+      const harvest = event.walkHarvest;
+      const room = (lowPower ? 4 : 8) - this.transfers.length;
+      const budget = reducedMotion ? 0 : Math.max(0, Math.min(room, lowPower ? 2 : 3));
+      const origins = this.displays.takeWalkHarvest(
+        harvest,
+        time,
+        reducedMotion ? time : time + TRANSFER_MS,
+        budget,
+      );
+      origins.forEach((from, index) => {
+        const group = createProduce(harvest.product);
+        group.name = 'walk-harvest-flight';
+        group.position.copy(from);
+        this.scene.add(group);
+        this.transfers.push({
+          group,
+          from,
+          to: this.harvestTarget,
+          started: time,
+          harvest: { product: harvest.product, amount: index === 0 ? harvest.amount : 0 },
+        });
+      });
+      return false;
+    }
+    if (reducedMotion) return false;
     if (event.cashPickup) {
       const vault = event.cashPickup.source === 'vault';
       return this.rewards.fly(
@@ -662,7 +708,7 @@ export class WorldRenderer {
       group.name = 'reward-handoff';
       group.scale.setScalar(1.1);
       const station = toWorld(spot, event.type === 'harvest' ? 0.45 : 0.72);
-      const hand = toWorld(position, 0.42);
+      const hand = toWorld(position, actor === 'player' ? PLAYER_HAND_HEIGHT : 0.42);
       const from = action === 'take' ? station : hand;
       const to = action === 'take' ? hand : station;
       group.position.copy(from);
@@ -701,25 +747,24 @@ export class WorldRenderer {
   private updateCamera(deltaMs: number): void {
     if (!this.lastState) return;
     const player = this.lastState.player;
-    const target = toWorld(player, 0.45, this.followTarget);
+    const target = toWorld(player, 0.5, this.followTarget);
     const board = this.driveVehicles.find(({ board }) => board.visible)?.board;
-    if (board) {
-      const spot = GAME_CONFIG.driveThroughPlayerSpot;
-      const range = GAME_CONFIG.interactionRadius;
-      const weight = Math.min(
-        1,
-        Math.max(0, 2 - Math.hypot(player.x - spot.x, player.y - spot.y) / range),
-      );
-      const halfWidth = this.camera.right / this.camera.zoom;
-      const available = Math.max(0, halfWidth - DRIVE_ORDER_WIDTH / 2 - 0.1);
-      const offset =
-        (board.position.x - target.x) * this.cameraRight.x +
-        (board.position.z - target.z) * this.cameraRight.z;
-      // Nudge the camera sideways only as much as the active order card needs.
-      const overflow = offset - Math.max(-available, Math.min(available, offset));
-      const maxCorrection = halfWidth * 0.75;
-      const correction = Math.max(-maxCorrection, Math.min(maxCorrection, overflow));
-      target.addScaledVector(this.cameraRight, correction * weight);
+    const weightNear = (spot: Vec2, range: number) =>
+      Math.min(1, Math.max(0, 2 - Math.hypot(player.x - spot.x, player.y - spot.y) / range));
+    const driveWeight = board
+      ? weightNear(GAME_CONFIG.driveThroughPlayerSpot, GAME_CONFIG.interactionRadius)
+      : 0;
+    if (board && driveWeight) {
+      this.fitCameraSubject(target, board.position, DRIVE_ORDER_WIDTH / 2, driveWeight);
+    } else {
+      const vaultWeight = weightNear(OFFICE.vaultCollect, GAME_CONFIG.cashCollectRadius);
+      if (vaultWeight)
+        this.fitCameraSubject(
+          target,
+          toWorld(VAULT_CASH_STACK, 0, this.focusPoint),
+          0.24,
+          vaultWeight,
+        );
     }
     if (!this.initialized) {
       this.cameraTarget.copy(target);
@@ -736,10 +781,37 @@ export class WorldRenderer {
     this.camera.updateMatrixWorld();
   }
 
+  // Shift only when the current crop would cut off the order or the start of a vault pickup.
+  private fitCameraSubject(
+    target: Vector3,
+    subject: Vector3,
+    extent: number,
+    weight: number,
+  ): void {
+    const halfWidth = this.camera.right / this.camera.zoom;
+    const available = Math.max(0, halfWidth - extent - 0.1);
+    const offset =
+      (subject.x - target.x) * this.cameraRight.x + (subject.z - target.z) * this.cameraRight.z;
+    const overflow = offset - Math.max(-available, Math.min(available, offset));
+    const maxCorrection = halfWidth * 0.75;
+    const correction = Math.max(-maxCorrection, Math.min(maxCorrection, overflow));
+    target.addScaledVector(this.cameraRight, correction * weight);
+  }
+
+  private visibleInventory(inventory: ItemCounts, time: number): ItemCounts {
+    let shown = inventory;
+    for (const { harvest, started } of this.transfers) {
+      if (!harvest?.amount || time - started >= TRANSFER_MS) continue;
+      if (shown === inventory) shown = Object.assign(this.carriedItems, inventory);
+      shown[harvest.product] = Math.max(0, shown[harvest.product] - harvest.amount);
+    }
+    return shown;
+  }
+
   private updateTransfers(time: number): void {
     for (let index = this.transfers.length - 1; index >= 0; index--) {
-      const { group, from, to, started } = this.transfers[index];
-      const progress = Math.max(0, (time - started) / 350);
+      const { group, from, to, started, harvest } = this.transfers[index];
+      const progress = Math.max(0, (time - started) / TRANSFER_MS);
       if (progress >= 1) {
         this.scene.remove(group);
         this.transfers.splice(index, 1);
@@ -748,9 +820,9 @@ export class WorldRenderer {
       const ease = progress * progress * (3 - 2 * progress);
       const arc = Math.sin(progress * Math.PI);
       group.position.lerpVectors(from, to, ease);
-      group.position.y += arc * 0.36;
+      group.position.y += arc * (harvest ? 0.48 : 0.36);
       group.rotation.y = ease * 1.65;
-      group.scale.setScalar(1.1 + arc * 0.25 - progress ** 4 * 0.42);
+      group.scale.setScalar(1.3 + arc * 0.27 - progress ** 4 * 0.45);
     }
   }
 

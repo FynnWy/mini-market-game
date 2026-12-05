@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { devices, expect, test as base } from '@playwright/test';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
+import { CAMERA_ZOOM } from '../src/game/data/cameraConfig';
 
 const test = base.extend<{ offlineHost: { url: URL; disconnect: () => Promise<void> } }>({
   offlineHost: async ({ baseURL }, use) => {
@@ -41,8 +42,8 @@ const test = base.extend<{ offlineHost: { url: URL; disconnect: () => Promise<vo
 });
 
 test.use({
-  viewport: devices['iPhone 15'].viewport,
-  deviceScaleFactor: devices['iPhone 15'].deviceScaleFactor,
+  viewport: devices['iPhone 17 Pro'].screen,
+  deviceScaleFactor: devices['iPhone 17 Pro'].deviceScaleFactor,
   isMobile: true,
   hasTouch: true,
   locale: 'en-US',
@@ -111,12 +112,13 @@ test('the installed build reopens offline with models, settings and an autosaved
     const cached = await (await caches.open(name)).keys();
     return {
       money: engine.state.money,
-      cameraZoom: world.camera.zoom,
+      cameraZoom: engine.state.cameraZoom,
+      renderZoom: world.camera.zoom,
       assets: cached.map((entry) => new URL(entry.url).pathname),
       fontLoaded: (await document.fonts.load('700 20px Outfit')).length > 0,
     };
   });
-  expect(result).toMatchObject(savedMarket);
+  expect(result).toMatchObject({ ...savedMarket, renderZoom: CAMERA_ZOOM.default });
   expect(result.fontLoaded).toBe(true);
   for (const path of [
     'models/player.glb',

@@ -99,6 +99,11 @@ it('holds a bounded tray between both hands, blends into carrying, and reuses it
   const contents = p.group.getObjectByName('player-tray-items')!;
   expect(contents.children).toHaveLength(6);
   const first = contents.children[0];
+  expect(first.scale.x).toBeGreaterThan(0.8);
+  expect(contents.children[4].position.y - first.position.y).toBeGreaterThan(0.24);
+  p.setInventory({ tomato: 1 });
+  expect(contents.children).toEqual([first]);
+  expect(first.position.x).toBe(0);
   p.setInventory({});
   expect(p.group.getObjectByName('carried-produce')!.visible).toBe(false);
   p.setInventory({ tomato: 100, milk: 3 });
