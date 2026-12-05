@@ -1,8 +1,13 @@
 import { emptyItems, PRODUCTS } from './products';
 import { MACHINES } from './machines';
 import type { CareerState, GameState, ShopStyle, UpgradeId, Vec2 } from '../types';
-import { GAME_CONFIG } from './gameConfig';
-import { farmStandSpot } from './standSpots';
+import {
+  CASHIER_PAD,
+  COOP_GATE,
+  HELPER_PAD,
+  PRODUCTION_GATE,
+  purchasePadPosition,
+} from './purchasePads';
 
 export const CHAPTERS = [
   { name: 'First stall', goal: 'Learn the harvest → shelf → checkout → cash loop.' },
@@ -230,8 +235,9 @@ export function nextBusinessGoal(state: GameState): {
   if (state.totalServed >= 4 && !firstUpgrade)
     return {
       title: 'Buy your first upgrade',
-      detail: 'Add a tomato plant, a bigger basket or another cart in Manage.',
+      detail: 'Stand on the price pad in the tomato patch, or buy any upgrade in Manage.',
       upgrade: 'tomatoPlots',
+      target: purchasePadPosition(state, 'tomatoPlant'),
     };
   if (state.totalServed < 10)
     return {
@@ -241,28 +247,31 @@ export function nextBusinessGoal(state: GameState): {
   if (!state.upgrades.cashier)
     return {
       title: 'Hire your first cashier',
-      detail: 'Let checkout run while you harvest. Manage → Staff.',
+      detail:
+        'Let checkout run while you harvest. Hire on the cashier pad beside checkout, or in Manage → Staff.',
       upgrade: 'cashier',
-      target: GAME_CONFIG.cashierSpot,
+      target: CASHIER_PAD,
     };
   if (!state.upgrades.eggPlots)
     return {
       title: 'Open the chicken coop',
-      detail: 'Eggs sell for $7. Buy the first nest in Manage → Farms.',
+      detail: 'Eggs sell for $7. Open the coop on its gate pad, or in Manage → Farms.',
       upgrade: 'eggPlots',
-      target: farmStandSpot('egg', 0),
+      target: COOP_GATE,
     };
   if (!state.upgrades.helpers)
     return {
       title: 'Build your first team',
-      detail: 'Hire a harvest helper in Manage → Staff.',
+      detail: 'Hire a harvest helper on the pad outside the entrance, or in Manage → Staff.',
       upgrade: 'helpers',
+      target: HELPER_PAD,
     };
   if (!state.upgrades.expansion)
     return {
       title: 'Open your production department',
-      detail: `${Math.min(20, state.totalServed)}/20 orders · reach player level 3, then buy the department in Manage → Store.`,
+      detail: `${Math.min(20, state.totalServed)}/20 orders · reach player level 3, then open the department on its pad or in Manage → Store.`,
       upgrade: 'expansion',
+      target: PRODUCTION_GATE,
     };
   if (!state.upgrades.pasteMachine)
     return {
