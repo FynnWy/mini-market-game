@@ -82,8 +82,8 @@ export class RewardEffects {
     }
   }
 
-  update(time: number, player: Vector3): void {
-    this.updateCash(time, player);
+  update(time: number, target: Vector3): void {
+    this.updateCash(time, target);
     let count = 0;
     for (let index = this.bursts.length - 1; index >= 0; index--) {
       const spark = this.bursts[index];
@@ -113,7 +113,7 @@ export class RewardEffects {
     this.hadSparks = count > 0;
   }
 
-  private updateCash(time: number, player: Vector3): void {
+  private updateCash(time: number, target: Vector3): void {
     let count = 0;
     for (let index = this.flights.length - 1; index >= 0; index--) {
       const flight = this.flights[index];
@@ -127,12 +127,12 @@ export class RewardEffects {
         const progress = Math.max(0, (age - delay) / (CASH_FLIGHT_MS - delay));
         const ease = progress * progress * (3 - 2 * progress);
         const fan = Math.sin(progress * Math.PI) * (bill - (flight.count - 1) / 2) * 0.16;
-        const x = flight.from.x + (player.x - flight.from.x) * ease + fan;
+        const x = flight.from.x + (target.x - flight.from.x) * ease + fan;
         const y =
           flight.from.y +
-          (player.y + 0.43 - flight.from.y) * ease +
+          (target.y - flight.from.y) * ease +
           Math.sin(progress * Math.PI) * (0.52 + bill * 0.08);
-        const z = flight.from.z + (player.z - flight.from.z) * ease - fan * 0.35;
+        const z = flight.from.z + (target.z - flight.from.z) * ease - fan * 0.35;
         const scale = (flight.tier.id !== 'base' ? 1.18 : 1.08) * (1 - 0.48 * progress ** 3);
         this.cash.write(count++, flight.tier, x, y, z, scale, bill * 0.29 + progress * 2.2);
       }

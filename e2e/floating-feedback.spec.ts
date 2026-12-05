@@ -12,9 +12,9 @@ for (const width of [1440, 390]) {
       await page.waitForFunction(() => window.__MARKET__?.ready);
       await page.evaluate(
         ({ player, zoom }) => {
-          const { engine } = window.__MARKET__;
+          const { engine, world } = window.__MARKET__;
           engine.state.player = player;
-          engine.state.cameraZoom = zoom;
+          world.setZoom(zoom);
           engine.state.tutorialStep = 4;
           document.querySelector<HTMLElement>('#debug-panel')!.hidden = true;
         },

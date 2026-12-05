@@ -14,6 +14,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import type { ItemCounts, ProductId } from '../types';
 import { emptyItems, PRODUCTS } from '../data/products';
 import { createPlayerCharacter } from './PlayerCharacter';
+import { placePlayerGoods } from './CarriedGoods';
 import { PUSH_CART } from './CartWalk';
 import { ReachMotion, type HandAction } from './ReachMotion';
 import { addMarketProp, marketGeometry } from './MarketArt';
@@ -427,6 +428,7 @@ export function createCharacter(
   cargo.visible = false;
   const tray = at(cargo, roundedBox(0.31, 0.035, 0.19, 0.012, 0xe7bb7c), 0, 0, 0);
   const cargoItems = new Group();
+  if (kind === 'player') cargoItems.name = 'player-tray-items';
   cargo.add(cargoItems);
   const productPool = new Map<ProductId, Group[]>();
   let inventoryKey = '';
@@ -544,9 +546,16 @@ export function createCharacter(
         const poolIndex = used[id]++;
         const product = pool[poolIndex] ?? createProduce(id);
         pool[poolIndex] = product;
-        product.scale.setScalar(0.65);
-        product.position.set(((index % 3) - 1) * 0.09, 0.065, (Math.floor(index / 3) - 0.5) * 0.09);
-        product.rotation.y = index * 1.6;
+        if (kind === 'player') placePlayerGoods(product, index, products.length);
+        else {
+          product.scale.setScalar(0.65);
+          product.position.set(
+            ((index % 3) - 1) * 0.09,
+            0.065,
+            (Math.floor(index / 3) - 0.5) * 0.09,
+          );
+          product.rotation.y = index * 1.6;
+        }
         cargoItems.add(product);
       });
     },

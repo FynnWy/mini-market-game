@@ -7,7 +7,6 @@ import { AccountController } from './auth/AccountController';
 import { helpContent } from './game/ui/HelpPanel';
 import { AuthClient } from './auth/AuthClient';
 import { GAME_CONFIG } from './game/data/gameConfig';
-import { CAMERA_ZOOM, clampCameraZoom } from './game/data/cameraConfig';
 import { MACHINES, equipmentSpeed } from './game/data/machines';
 import { plotCount, PRODUCTS } from './game/data/products';
 import {
@@ -172,14 +171,10 @@ function showDialog(kind: 'settings' | 'help'): void {
   const dialog = document.querySelector<HTMLDialogElement>('#settings-dialog')!;
   dialogWasPaused = paused;
   setPaused(true);
-  const zoomPercent = Math.round(engine.state.cameraZoom * 100);
   dialog.innerHTML = html(
     `<div class="dialog-heading"><h2>${kind === 'settings' ? 'Make yourself at home.' : 'Small steps. Fresh starts.'}</h2><button class="icon-button" id="dialog-close" aria-label="Close dialog">${icon('close')}</button></div>` +
       (kind === 'help'
         ? '<p>Gold footprint circles show a place to stand. They turn green when you are close enough to collect, stock, or load items.</p>'
-        : '') +
-      (kind === 'settings'
-        ? `<section class="zoom-setting" aria-label="Camera settings"><div class="zoom-heading"><label for="camera-zoom">Camera zoom</label><output id="camera-zoom-value" for="camera-zoom">${zoomPercent}%</output></div><input id="camera-zoom" type="range" min="${CAMERA_ZOOM.min * 100}" max="${CAMERA_ZOOM.max * 100}" step="${CAMERA_ZOOM.step * 100}" value="${zoomPercent}" aria-valuetext="${zoomPercent}% zoom" aria-describedby="camera-zoom-hint"><div class="zoom-scale" aria-hidden="true"><span>Wider view</span><span>Closer view</span></div><div class="zoom-actions"><small id="camera-zoom-hint">Applies immediately and saves on this device.</small><button id="reset-zoom" class="secondary-button" ${engine.state.cameraZoom === CAMERA_ZOOM.default ? 'disabled' : ''}>Reset zoom</button></div></section>`
         : '') +
       (kind === 'help'
         ? helpContent()
@@ -196,23 +191,6 @@ function showDialog(kind: 'settings' | 'help'): void {
         location.reload();
       },
     });
-  const zoomSlider = dialog.querySelector<HTMLInputElement>('#camera-zoom');
-  const applyZoom = (value: number) => {
-    engine.state.cameraZoom = clampCameraZoom(value);
-    runtime.world.setZoom(engine.state.cameraZoom);
-    const percent = Math.round(engine.state.cameraZoom * 100);
-    zoomSlider!.value = String(percent);
-    zoomSlider!.setAttribute('aria-valuetext', t(`${percent}% zoom`));
-    dialog.querySelector('#camera-zoom-value')!.textContent = t(`${percent}%`);
-    dialog.querySelector<HTMLButtonElement>('#reset-zoom')!.disabled =
-      engine.state.cameraZoom === CAMERA_ZOOM.default;
-    runtime.persist();
-  };
-  zoomSlider?.addEventListener('input', () => applyZoom(Number(zoomSlider.value) / 100));
-  dialog.querySelector('#reset-zoom')?.addEventListener('click', () => {
-    applyZoom(CAMERA_ZOOM.default);
-    zoomSlider!.focus();
-  });
   for (const [id, field] of [
     ['effects-volume', 'effectsVolume'],
     ['music-volume', 'musicVolume'],

@@ -22,7 +22,7 @@ import type { BufferGeometry, Material, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { REGULARS, SHOP_STYLES } from '../data/career';
-import { clampCameraZoom } from '../data/cameraConfig';
+import { CAMERA_ZOOM, clampCameraZoom } from '../data/cameraConfig';
 import { PRODUCTS } from '../data/products';
 import { cartCapacity, checkoutDuration } from '../data/upgrades';
 import { STORE_WALLS } from '../data/worldLayout';
@@ -80,6 +80,8 @@ const toWorld = (point: Vec2, elevation = 0, target = new Vector3()): Vector3 =>
   target.set((point.x - 640) / 100, elevation, (point.y - 390) / 100);
 const YAW = (20 * Math.PI) / 180;
 const DRIVE_ORDER_WIDTH = 1.34;
+const PLAYER_RENDER_SCALE = 1.55;
+const PLAYER_HAND_HEIGHT = 0.55;
 
 function createShoppingCart(name: string): ShoppingCartVisual {
   const group = new Group();
@@ -158,8 +160,10 @@ export class WorldRenderer {
   private readonly purchasePads: PurchasePadDisplays;
   private readonly transfers: Transfer[] = [];
   private readonly rewards: RewardEffects;
+  private readonly cashTarget = new Vector3();
   private readonly cameraTarget = new Vector3();
   private readonly followTarget = new Vector3();
+  private readonly focusPoint = new Vector3();
   private readonly cameraRight = new Vector3(Math.cos(YAW), 0, -Math.sin(YAW));
   private readonly cameraOffset = new Vector3(Math.sin(YAW) * 18, 25.7, Math.cos(YAW) * 18);
   private readonly checkoutRing: Mesh;
@@ -240,8 +244,7 @@ export class WorldRenderer {
     block(this.objective, 0, 0.16, 0, 0.075, 0.2, 0.075, C.gold);
     this.scene.add(this.objective);
     this.player = createCharacter('player', C.green);
-    // Flight edition: a slightly larger manager reads better in the compact starter area.
-    this.player.group.scale.setScalar(1.35);
+    this.player.group.scale.setScalar(PLAYER_RENDER_SCALE);
     this.player.group.position.copy(toWorld(GAME_CONFIG.playerStart));
     this.scene.add(this.player.group);
     this.cashDisplays = new CashSecurityDisplays(this.scene, this.player.group);
@@ -254,6 +257,7 @@ export class WorldRenderer {
     this.scene.add(this.cashier.group);
     for (let index = 0; index < GAME_CONFIG.driveThroughMax; index += 1)
       this.driveVehicles.push(this.createDriveVehicle(index));
+    this.setZoom(CAMERA_ZOOM.default);
     this.resize();
   }
 
@@ -378,7 +382,6 @@ export class WorldRenderer {
     }
     const style = SHOP_STYLES.find((s) => s.id === state.career.style)!;
     this.brand?.setText(style.sign, '#ffffff', style.color);
-    this.setZoom(state.cameraZoom);
     const dx = state.player.x - this.previousPlayer.x;
     const dy = state.player.y - this.previousPlayer.y;
     const moving = Math.hypot(dx, dy) > 0.03;
@@ -631,7 +634,9 @@ export class WorldRenderer {
     this.trashProgress.visible = trashProgress > 0;
     this.trashProgress.geometry.setDrawRange(0, Math.floor(Math.min(1, trashProgress) * 64) * 6);
     this.updateTransfers(timeMs);
-    this.rewards.update(timeMs, this.player.group.position);
+    this.cashTarget.copy(this.player.group.position);
+    this.cashTarget.y += PLAYER_HAND_HEIGHT;
+    this.rewards.update(timeMs, this.cashTarget);
     this.updateObjective(state, timeMs);
     this.updateCamera(deltaMs);
     this.renderer.render(this.scene, this.camera);
@@ -662,7 +667,7 @@ export class WorldRenderer {
       group.name = 'reward-handoff';
       group.scale.setScalar(1.1);
       const station = toWorld(spot, event.type === 'harvest' ? 0.45 : 0.72);
-      const hand = toWorld(position, 0.42);
+      const hand = toWorld(position, actor === 'player' ? PLAYER_HAND_HEIGHT : 0.42);
       const from = action === 'take' ? station : hand;
       const to = action === 'take' ? hand : station;
       group.position.copy(from);
@@ -701,25 +706,24 @@ export class WorldRenderer {
   private updateCamera(deltaMs: number): void {
     if (!this.lastState) return;
     const player = this.lastState.player;
-    const target = toWorld(player, 0.45, this.followTarget);
+    const target = toWorld(player, 0.5, this.followTarget);
     const board = this.driveVehicles.find(({ board }) => board.visible)?.board;
-    if (board) {
-      const spot = GAME_CONFIG.driveThroughPlayerSpot;
-      const range = GAME_CONFIG.interactionRadius;
-      const weight = Math.min(
-        1,
-        Math.max(0, 2 - Math.hypot(player.x - spot.x, player.y - spot.y) / range),
-      );
-      const halfWidth = this.camera.right / this.camera.zoom;
-      const available = Math.max(0, halfWidth - DRIVE_ORDER_WIDTH / 2 - 0.1);
-      const offset =
-        (board.position.x - target.x) * this.cameraRight.x +
-        (board.position.z - target.z) * this.cameraRight.z;
-      // Nudge the camera sideways only as much as the active order card needs.
-      const overflow = offset - Math.max(-available, Math.min(available, offset));
-      const maxCorrection = halfWidth * 0.75;
-      const correction = Math.max(-maxCorrection, Math.min(maxCorrection, overflow));
-      target.addScaledVector(this.cameraRight, correction * weight);
+    const weightNear = (spot: Vec2, range: number) =>
+      Math.min(1, Math.max(0, 2 - Math.hypot(player.x - spot.x, player.y - spot.y) / range));
+    const driveWeight = board
+      ? weightNear(GAME_CONFIG.driveThroughPlayerSpot, GAME_CONFIG.interactionRadius)
+      : 0;
+    if (board && driveWeight) {
+      this.fitCameraSubject(target, board.position, DRIVE_ORDER_WIDTH / 2, driveWeight);
+    } else {
+      const vaultWeight = weightNear(OFFICE.vaultCollect, GAME_CONFIG.cashCollectRadius);
+      if (vaultWeight)
+        this.fitCameraSubject(
+          target,
+          toWorld(VAULT_CASH_STACK, 0, this.focusPoint),
+          0.24,
+          vaultWeight,
+        );
     }
     if (!this.initialized) {
       this.cameraTarget.copy(target);
@@ -736,6 +740,23 @@ export class WorldRenderer {
     this.camera.updateMatrixWorld();
   }
 
+  // Shift only when the current crop would cut off the order or the start of a vault pickup.
+  private fitCameraSubject(
+    target: Vector3,
+    subject: Vector3,
+    extent: number,
+    weight: number,
+  ): void {
+    const halfWidth = this.camera.right / this.camera.zoom;
+    const available = Math.max(0, halfWidth - extent - 0.1);
+    const offset =
+      (subject.x - target.x) * this.cameraRight.x + (subject.z - target.z) * this.cameraRight.z;
+    const overflow = offset - Math.max(-available, Math.min(available, offset));
+    const maxCorrection = halfWidth * 0.75;
+    const correction = Math.max(-maxCorrection, Math.min(maxCorrection, overflow));
+    target.addScaledVector(this.cameraRight, correction * weight);
+  }
+
   private updateTransfers(time: number): void {
     for (let index = this.transfers.length - 1; index >= 0; index--) {
       const { group, from, to, started } = this.transfers[index];
@@ -750,7 +771,7 @@ export class WorldRenderer {
       group.position.lerpVectors(from, to, ease);
       group.position.y += arc * 0.36;
       group.rotation.y = ease * 1.65;
-      group.scale.setScalar(1.1 + arc * 0.25 - progress ** 4 * 0.42);
+      group.scale.setScalar(1.3 + arc * 0.27 - progress ** 4 * 0.45);
     }
   }
 

@@ -49,7 +49,7 @@ Cash left unattended for **three minutes** attracts a thief when you are away. T
 - **Settings → Language** offers English, کوردی (سۆرانی) and العربية. Arabic and Sorani include right-to-left menus, help, upgrades, market signs, alerts, account forms and backup dialogs. Choose a language to save your preference and keep your current market progress. Share `?lang=ar` for Arabic or `?lang=ckb` for Sorani to open the game in that language for one visit. Movement and camera directions stay the same in all three languages. The game bundles **Noto Sans Arabic** for both right-to-left languages ([SIL Open Font License](public/fonts/OFL-NotoSansArabic.txt)).
 - Original low-poly 3D world, rounded characters, produce models, and shop branding.
 - Full-screen game presentation with clear lighting, no world shadows, and a compact HUD.
-- **Settings → Camera zoom** adjusts the view from 75% (wider) to 175% (closer), with a reset to 100%. It applies immediately, survives reloads and screen rotation, and does not increase rendering resolution.
+- The **Flight Edition camera** uses a fixed 175% following view. Settings still offers independent sound controls and a low-power rendering mode.
 - Automatic harvesting, stocking, and checkout; no interaction button needed.
 - Ten products, independently growing farm plots, and four processing machines, including a corn grill with its own shelf.
 - Four equipment-speed upgrades multiply processor speed by 1.20 each; later tiers require player levels 5, 10 and 20. Batch capacity upgrades remain separate.

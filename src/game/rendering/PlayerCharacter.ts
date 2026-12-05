@@ -12,6 +12,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import type { CharacterModel } from './Models';
 import { ReachMotion } from './ReachMotion';
+import { placePlayerGoods } from './CarriedGoods';
 import { PRODUCTS } from '../data/products';
 import type { ProductId } from '../types';
 
@@ -158,8 +159,7 @@ export function createPlayerCharacter(
       const stocked = PRODUCTS.filter(({ id }) => (items[id] ?? 0) > 0);
       carrying = stocked.length > 0;
       cargo.visible = carrying;
-      // Six small samples, with mixed products first; exact quantities remain in the HUD.
-      // Inventory upgrades never create a tower over the player's face or more meshes.
+      // Sample up to six goods with mixed products first; exact quantities stay in the HUD.
       const samples: ProductId[] = stocked.slice(0, 6).map(({ id }) => id);
       for (const { id } of stocked) {
         const remaining = Math.min(6 - samples.length, Math.max(0, (items[id] ?? 0) - 1));
@@ -173,9 +173,7 @@ export function createPlayerCharacter(
         const item = models[index] ?? createProduce(id);
         models[index] = item;
         pool.set(id, models);
-        item.scale.setScalar(0.48);
-        item.position.set(((i % 3) - 1) * 0.092, 0.06, (Math.floor(i / 3) - 0.5) * 0.08);
-        item.rotation.y = i * 0.7;
+        placePlayerGoods(item, i, samples.length);
         contents.add(item);
       });
     },

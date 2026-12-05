@@ -112,7 +112,7 @@ test('late-game office and staff use bounded visuals while all upgrades survive 
       for (let pass = 0; pass < 50; pass++) for (const id of ids) engine.purchaseUpgrade(id);
       engine.state.office.vault = 1e6;
       engine.state.player = { x: -390, y: 660 };
-      engine.state.cameraZoom = 1.1;
+      world.setZoom(1.1);
       for (let i = 0; i < 40; i++) world.update(engine.state, i * 16, 100);
       const cash = world.scene.getObjectByName('vault-banknotes')!;
       const room = world.scene.getObjectByName('office-room-manager')!;
