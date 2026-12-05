@@ -6,6 +6,8 @@ The world artwork combines original Blender-authored props with procedural Three
 
 The interface bundles **DM Sans**, by the DM Sans Project Authors, and **Outfit**, by the Outfit Project Authors, from [Google Fonts](https://github.com/google/fonts), with the upstream SIL Open Font License 1.1 texts in [public/fonts](../public/fonts). The interface also bundles Noto Sans Arabic under its accompanying SIL Open Font License.
 
+The production bundle includes **Three.js** by the three.js authors under the MIT License. The minified Three.js chunk keeps its `@license` header (`esbuild.legalComments: 'inline'` in `vite.config.ts`), and the full license text ships as [public/licenses/three.js.txt](../public/licenses/three.js.txt), served at `licenses/three.js.txt` in every build. Update that file together with the Three.js dependency.
+
 Project-authored code and assets are distributed under the repository's MIT license. Dependencies such as Three.js, Vite, TypeScript, Vitest, ESLint, and Prettier are separate projects with their own licenses and copyright notices. Their inclusion does not transfer ownership of those projects to this repository.
 
 When adding an external asset in the future, record its author, source URL, license, and any required attribution here. When replacing procedural artwork, preserve the model factory contracts and product identifiers so gameplay systems remain independent of the art files.
