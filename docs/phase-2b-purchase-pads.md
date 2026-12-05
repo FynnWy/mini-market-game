@@ -16,9 +16,9 @@ All pads sit 280–720 world units from the player start (the unit test caps the
 
 Each pad shows its title, the price (`formatMoney`) and a status line:
 
-- **Gated:** `LEVEL 3`, `12/20 ORDERS` (grey pad). The existing upgrade gates decide this.
-- **Saving:** `NEED $30 MORE`, plus a savings bar (cream pad).
-- **Ready:** `STEP ON TO BUY` (gold rim). While the player stands on it, a peach ring fills and the line reads `BUYING`.
+- **Gated:** `LEVEL 3`, `12/20 ORDERS` (grey tile and ring). The existing upgrade gates decide this.
+- **Saving:** `NEED $30 MORE`; the stand-here circle fills as a green progress ring (cream tile).
+- **Ready:** `STEP ON TO BUY` (light-gold tile, gold ring). While the player stands on it, a peach ring fills and the line reads `BUYING`.
 
 ## Purchase rules
 
@@ -47,7 +47,7 @@ The goal hints now name the pads, and the "Next goal" marker points at them:
 
 - `src/game/data/purchasePads.ts`: pad definitions, positions, `LOCKED_AREAS`, `purchasePadViews()`, and the sign copy (`purchasePadStatus`, `lockedAreaSign`).
 - `src/game/systems/PurchasePadSystem.ts`: hold, arming and notice logic. Purchases go through `GameEngine.purchaseUpgrade`.
-- `src/game/rendering/world/PurchasePadDisplays.ts`: pads, savings bar, hold ring, purchase burst, barriers and unlock animation. Barriers are instanced: 2 draw calls per area.
+- `src/game/rendering/world/PurchasePadDisplays.ts`: pads, progress ring, hold ring, purchase burst, barriers and unlock animation. Each pad draws as one tile, one ring and three flat signs (plus the hold ring while buying); sign text is rebuilt only when it changes. Barriers are instanced: 2 draw calls per area.
 - `src/i18n/purchasePads.ts`: Sorani and Arabic copy. These are drafts and need a native-speaker review.
 
 ## Integration notes (shared touch points)

@@ -27,7 +27,9 @@ import type { WorldLabel } from './WorldKit';
 const point = (x: number, y: number, height = 0) =>
   new Vector3((x - 640) / 100, height, (y - 390) / 100);
 
-const FRAME = { ready: C.gold, saving: 0xf3dfae, locked: 0xd3dbc8 } as const;
+/** Tile and ring colours per pad status; one tile and one ring keep each pad cheap to draw. */
+const TILE = { ready: 0xfff0b5, saving: C.cream, locked: 0xe8ebe1 } as const;
+const RING = { ready: 0xe2a62a, saving: C.green, locked: 0xa9b5a9 } as const;
 const PAD_DEPTH = 1.32;
 /** Pads stand as low plinths so floor overlays, such as the checkout area, never cover them. */
 const TOP = 0.11;
@@ -37,14 +39,15 @@ const revealGeometry = new PlaneGeometry(1, 1);
 
 interface PadVisual {
   root: Group;
-  frame: Mesh;
+  tile: Mesh;
+  /** Stand-here circle; while saving it fills like a progress ring. */
+  circle: Mesh;
   title: WorldLabel;
   price: WorldLabel;
   status: WorldLabel;
   hold: Mesh;
-  track: Mesh;
-  fill: Mesh;
-  trackWidth: number;
+  /** Sign text is rebuilt only when what it shows changes. */
+  signature: string;
   /** Last seen upgrade level and pad spot, to mark a completed purchase. */
   level?: number;
   position?: Vec2;
@@ -54,6 +57,7 @@ interface BarrierVisual {
   area: LockedArea;
   fence: Group;
   sign: WorldLabel;
+  signature: string;
   reveal: Mesh;
   open: boolean | null;
   elapsed: number;
@@ -112,22 +116,24 @@ export class PurchasePadDisplays {
   }
 
   private updatePad(visual: PadVisual, view: PurchasePadView, money: number): void {
-    visual.root.position.copy(point(view.position.x, view.position.y));
-    visual.frame.material = material(FRAME[view.status]);
-    const locked = view.status === 'locked';
-    visual.title.setText(view.title.toUpperCase(), '#ffffff', locked ? '#7d8f83' : '#168a65');
-    visual.price.setText(formatMoney(view.cost), locked ? '#7d8f83' : '#117054', '');
-    visual.status.setText(
-      purchasePadStatus(view, money).toUpperCase(),
-      locked ? '#66756b' : view.status === 'ready' ? '#b45f2c' : '#4b6b58',
-      '',
-    );
-    const saving = view.status === 'saving';
-    visual.track.visible = saving;
-    visual.fill.visible = saving;
-    const width = Math.max(0.003, view.savings * visual.trackWidth);
-    visual.fill.scale.x = width;
-    visual.fill.position.x = (width - visual.trackWidth) / 2;
+    visual.root.position.set((view.position.x - 640) / 100, 0, (view.position.y - 390) / 100);
+    const short = view.status === 'saving' ? view.cost - money : 0;
+    const signature = `${view.title}|${view.status}|${view.cost}|${view.requirement}|${short}|${view.hold > 0}`;
+    if (signature !== visual.signature) {
+      visual.signature = signature;
+      const locked = view.status === 'locked';
+      visual.tile.material = material(TILE[view.status]);
+      (visual.circle.material as MeshBasicMaterial).color.setHex(RING[view.status]);
+      visual.title.setText(view.title.toUpperCase(), '#ffffff', locked ? '#7d8f83' : '#168a65');
+      visual.price.setText(formatMoney(view.cost), locked ? '#7d8f83' : '#117054', '');
+      visual.status.setText(
+        purchasePadStatus(view, money).toUpperCase(),
+        locked ? '#66756b' : view.status === 'ready' ? '#b45f2c' : '#4b6b58',
+        '',
+      );
+    }
+    const arc = view.status === 'saving' ? Math.max(0.02, view.savings) : 1;
+    visual.circle.geometry.setDrawRange(0, Math.floor(arc * 64) * 6);
     visual.hold.visible = view.hold > 0;
     visual.hold.geometry.setDrawRange(0, Math.floor(view.hold * 64) * 6);
   }
@@ -145,7 +151,11 @@ export class PurchasePadDisplays {
     else barrier.elapsed = Math.min(UNLOCK_MS, barrier.elapsed + step);
     barrier.open = open;
     const view = views.find((entry) => entry.id === barrier.area.pad);
-    if (view) barrier.sign.setText(lockedAreaSign(view).toUpperCase());
+    const signature = view ? `${view.title}|${view.cost}` : barrier.signature;
+    if (view && signature !== barrier.signature) {
+      barrier.signature = signature;
+      barrier.sign.setText(lockedAreaSign(view).toUpperCase());
+    }
     barrier.sign.object.visible = !open && !this.compactLabels;
     const progress = open ? barrier.elapsed / UNLOCK_MS : 0;
     // Opening sinks the barrier and sweeps a short glow across the new ground.
@@ -169,10 +179,9 @@ export class PurchasePadDisplays {
     root.name = `purchase-pad-${id}`;
     root.visible = false;
     this.scene.add(root);
-    // The coloured rim stays above the checkout floor overlay (0.081).
-    const frame = block(root, 0, 0.05, 0.02, width, 0.1, PAD_DEPTH, FRAME.saving);
-    block(root, 0, TOP - 0.01, 0.02, width - 0.1, 0.02, PAD_DEPTH - 0.1, C.cream);
-    const circle = ring(root, PURCHASE_PAD.radius / 100 - 0.04, C.green, 0.035);
+    // The tile top stays above the checkout floor overlay (0.081).
+    const tile = block(root, 0, TOP / 2, 0.02, width, TOP, PAD_DEPTH, TILE.saving);
+    const circle = ring(root, PURCHASE_PAD.radius / 100 - 0.03, RING.saving, 0.05);
     circle.position.y = TOP + 0.002;
     const hold = ring(root, PURCHASE_PAD.radius / 100 + 0.02, C.peach, 0.07);
     hold.position.y = TOP + 0.004;
@@ -211,10 +220,7 @@ export class PurchasePadDisplays {
       }),
       0.5,
     );
-    const trackWidth = width - 0.3;
-    const track = block(root, 0, TOP, 0.62, trackWidth, 0.012, 0.045, 0xe3d7b8, false);
-    const fill = block(root, 0, TOP + 0.003, 0.62, 1, 0.014, 0.047, C.green, false);
-    return { root, frame, title, price, status, hold, track, fill, trackWidth };
+    return { root, tile, circle, title, price, status, hold, signature: '' };
   }
 
   private createBarrier(area: LockedArea): BarrierVisual {
@@ -291,7 +297,7 @@ export class PurchasePadDisplays {
     reveal.renderOrder = 2;
     reveal.visible = false;
     this.scene.add(reveal);
-    return { area, fence, sign, reveal, open: null, elapsed: 0 };
+    return { area, fence, sign, signature: '', reveal, open: null, elapsed: 0 };
   }
 
   /** One draw call per barrier part instead of one per post. */
