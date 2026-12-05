@@ -1,5 +1,6 @@
 import { t } from '../../i18n';
 import type { GameEvent } from '../types';
+import { formatMoney } from '../data/currency';
 
 interface FloatLabel {
   element: HTMLSpanElement;
@@ -32,7 +33,12 @@ export class FloatingText {
     if (this.active.length >= 16) return;
     const element = this.pool.pop() ?? document.createElement('span');
     element.className = `world-float ${event.type}`;
-    element.textContent = t(event.text);
+    const pickup = event.cashPickup;
+    element.textContent = t(
+      pickup
+        ? `Collected ${formatMoney(pickup.amount)}${pickup.source === 'vault' ? ' from vault' : ''}`
+        : event.text,
+    );
     element.hidden = false;
     this.layer.append(element);
     this.active.push({ element, event, started: time, lift: 0 });

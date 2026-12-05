@@ -1,12 +1,15 @@
 type SoundName = 'harvest' | 'stock' | 'money' | 'checkout' | 'upgrade' | 'purchase' | 'discard';
-const EFFECTS: Record<SoundName, number[]> = {
-  harvest: [659, 880],
-  stock: [392, 523],
-  money: [784, 988, 1319],
-  checkout: [1047, 1319, 1568],
-  upgrade: [523, 659, 784, 1047],
-  purchase: [587, 784],
-  discard: [294, 220],
+const EFFECTS: Record<
+  SoundName,
+  { notes: number[]; spacing: number; length: number; volume: number }
+> = {
+  harvest: { notes: [659, 880], spacing: 0.038, length: 0.1, volume: 0.035 },
+  stock: { notes: [523, 697], spacing: 0.046, length: 0.096, volume: 0.032 },
+  money: { notes: [880, 1175, 1568], spacing: 0.05, length: 0.16, volume: 0.038 },
+  checkout: { notes: [784, 1047, 1319], spacing: 0.051, length: 0.13, volume: 0.032 },
+  upgrade: { notes: [523, 659, 784, 1047], spacing: 0.059, length: 0.18, volume: 0.033 },
+  purchase: { notes: [587, 784], spacing: 0.065, length: 0.13, volume: 0.045 },
+  discard: { notes: [294, 220], spacing: 0.065, length: 0.13, volume: 0.045 },
 };
 // Original 8-bar major-key tune with soft bass on alternate beats.
 const MELODY = [
@@ -79,8 +82,9 @@ export class AudioManager {
     const now = this.context.currentTime;
     if (now - (this.lastPlayed.get(name) ?? -Infinity) < 0.1) return;
     this.lastPlayed.set(name, now);
-    EFFECTS[name].forEach((frequency, index) =>
-      this.tone(frequency, index * 0.065, 0.13, 0.045, this.effects),
+    const { notes, spacing, length, volume } = EFFECTS[name];
+    notes.forEach((frequency, index) =>
+      this.tone(frequency, index * spacing, length, volume, this.effects),
     );
   }
 

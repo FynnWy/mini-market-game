@@ -8,6 +8,7 @@ import type { CharacterModel } from '../Models';
 import { block, label, ring, PALETTE as C } from './WorldKit';
 import type { WorldLabel } from './WorldKit';
 import { addMarketProp } from '../MarketArt';
+import { CashPile } from './CashVisuals';
 
 const world = (point: Vec2, height = 0) =>
   new Vector3((point.x - 640) / 100, height, (point.y - 390) / 100);
@@ -15,7 +16,7 @@ const world = (point: Vec2, height = 0) =>
 export class CashSecurityDisplays {
   private readonly stacks = new Map<
     CashPointId,
-    { root: Group; bills: Group[]; status: WorldLabel; spot: Mesh }
+    { root: Group; pile: CashPile; status: WorldLabel; spot: Mesh }
   >();
   private readonly capture: Mesh;
   private readonly net = new Group();
@@ -62,17 +63,13 @@ export class CashSecurityDisplays {
     root.position.copy(world(position));
     this.scene.add(root);
     block(root, 0, 0.08, 0, 0.76, 0.09, 0.48, C.wood);
-    // Six reusable bundles in two short layers, regardless of the cash balance.
-    const bills = Array.from({ length: 6 }, (_, index) => {
-      const bundle = new Group();
-      bundle.name = 'cash-bundle';
-      bundle.position.set(((index % 3) - 1) * 0.24, 0.16 + Math.floor(index / 3) * 0.048, 0);
-      if (!addMarketProp(bundle, 'notes')) {
-        block(bundle, 0, 0, 0, 0.21, 0.041, 0.19, 0x53a66a);
-        block(bundle, 0, 0.003, 0, 0.045, 0.044, 0.194, C.cream);
-      }
-      root.add(bundle);
-      return bundle;
+    const pile = new CashPile(root, 'checkout-banknotes', {
+      capacity: 6,
+      columns: 3,
+      rows: 1,
+      dollarsPerNote: 25,
+      base: 0.148,
+      scale: 0.96,
     });
     const spot = ring(root, GAME_CONFIG.cashCollectRadius / 100, C.gold, 0.035);
     spot.position.y = 0.075;
@@ -93,7 +90,7 @@ export class CashSecurityDisplays {
       border: false,
     });
     status.object.position.set(0, 0, 0.018);
-    this.stacks.set(id, { root, bills, status, spot });
+    this.stacks.set(id, { root, pile, status, spot });
   }
 
   update(state: GameState, time: number): void {
@@ -103,9 +100,7 @@ export class CashSecurityDisplays {
       if (!visual) continue;
       visual.root.visible = cashPointOpen(state, id);
       const cash = state.cashStacks[id];
-      visual.bills.forEach((bill, index) => {
-        bill.visible = index < Math.min(visual.bills.length, Math.ceil(cash.amount / 25));
-      });
+      visual.pile.update(cash.amount);
       visual.spot.visible = cash.amount > 0;
       visual.status.setText(
         cash.amount ? `PICK UP ${cashLabelAmount(cash.amount)}` : 'CASH $0',
