@@ -103,7 +103,8 @@ test('large cash balances stay compact, readable and open on desktop and phone',
   ]) {
     await page.setViewportSize(viewport);
     await paint(page);
-    await expect(page.locator('#cash-ready')).toHaveText('Uncollected: $1,509,567');
+    // Ledger amounts from one million upward use the compact K/M/B/T format.
+    await expect(page.locator('#cash-ready')).toHaveText('Uncollected: $1.5M');
     await expect(page.locator('#security-banner')).toBeHidden();
     const labels = await page.evaluate(() => {
       const { scene, renderer } = window.__MARKET__.world;
