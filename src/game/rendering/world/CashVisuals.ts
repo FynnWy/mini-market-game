@@ -102,6 +102,7 @@ export class CashPile {
   private readonly stack = new Group();
   private readonly models: CashModels;
   private lastAmount = -1;
+  private lastLimit = 0;
 
   constructor(
     parent: Object3D,
@@ -112,12 +113,18 @@ export class CashPile {
     this.models = new CashModels(this.stack, name, layout.capacity);
   }
 
-  update(amount: number, lift = 0): void {
+  update(amount: number, lift = 0, limit = this.layout.capacity): void {
     this.stack.position.y = lift;
-    if (amount === this.lastAmount) return;
+    if (amount === this.lastAmount && limit === this.lastLimit) return;
     this.lastAmount = amount;
-    const { capacity, columns, rows, growthUnit, minimumNotes, base, scale } = this.layout;
-    const count = cashModelCount(amount, capacity, growthUnit, minimumNotes);
+    this.lastLimit = limit;
+    const { columns, rows, growthUnit, minimumNotes, base, scale } = this.layout;
+    const count = cashModelCount(
+      amount,
+      Math.min(this.layout.capacity, limit),
+      growthUnit,
+      minimumNotes,
+    );
     const tier = moneyTier(amount);
     const bundled = tier.id !== 'base';
     for (let index = 0; index < count; index++) {

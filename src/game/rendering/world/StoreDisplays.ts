@@ -1,3 +1,5 @@
+import { StockPile } from './StockPile';
+import { ap1Enabled } from '../../data/departments';
 import {
   CircleGeometry,
   BoxGeometry,
@@ -57,6 +59,7 @@ interface PlotVisual {
   live: Group;
   marker: Group;
   products: Group[];
+  pile?: StockPile;
   picked?: { visible: number; until: number };
   ready: WorldLabel;
   progress: Mesh;
@@ -68,6 +71,7 @@ interface ProductVisual {
   stand: StandVisual;
   items: Group[];
   stock?: InstancedMesh;
+  pile?: StockPile;
   dividers?: InstancedMesh;
   count: WorldLabel;
   title: WorldLabel;
@@ -90,6 +94,7 @@ interface MachineVisual {
   rotor: Group;
   input: Group[];
   output: Group[];
+  pile?: StockPile;
 }
 
 /** Each display corresponds directly to a simulation shelf, plot, or machine. */
@@ -118,6 +123,7 @@ export class StoreDisplays {
   ): Vector3[] {
     const plot = this.products.get(product)?.plots[plotIndex];
     if (!plot) return [];
+    if (plot.pile) return plot.pile.harvest(remaining, time, Math.min(amount, budget));
     const before = Math.min(
       plot.products.length,
       remaining + amount,
@@ -132,7 +138,14 @@ export class StoreDisplays {
       .map((item) => item.getWorldPosition(new Vector3()));
   }
 
-  update(state: GameState, time: number, tomatoStand = false, tomatoServiceCue = false): void {
+  update(
+    state: GameState,
+    time: number,
+    tomatoStand = false,
+    tomatoServiceCue = false,
+    reducedMotion = false,
+  ): void {
+    const arcade = ap1Enabled(state);
     const playerHasRoom = itemCount(state.inventory) < state.inventoryCapacity;
     this.yards.forEach(({ floor, product }) => {
       floor.visible = shelfBuilt(state, product);
@@ -160,16 +173,29 @@ export class StoreDisplays {
         GAME_CONFIG.interactionRadius,
       );
       visual.items.forEach((item, index) => {
-        item.visible = unlocked && index < state.shelves[product.id];
+        item.visible = !arcade && unlocked && index < state.shelves[product.id];
       });
       if (visual.stock)
-        visual.stock.count = unlocked
-          ? Math.min(visual.rowCount * SHELF_COLUMNS, state.shelves[product.id])
-          : 0;
+        visual.stock.count =
+          unlocked && !arcade
+            ? Math.min(visual.rowCount * SHELF_COLUMNS, state.shelves[product.id])
+            : 0;
+      if (arcade && visual.shelf.visible) {
+        const pile = (visual.pile ??= new StockPile(
+          visual.shelf,
+          product.id,
+          `stock:shelf:${product.id}`,
+          -0.42,
+          0.33,
+          0.39,
+        ));
+        pile.update(unlocked ? state.shelves[product.id] : 0, time, state.lowPower, reducedMotion);
+      }
+      const shelfFull = arcade && state.shelves[product.id] >= state.shelfCapacities[product.id];
       visual.count.setText(
         unlocked ? `${state.shelves[product.id]}/${state.shelfCapacities[product.id]}` : 'LOCKED',
-        unlocked ? '#ffffff' : '#59675e',
-        unlocked ? '#168a65' : '#f0f2e6',
+        shelfFull ? '#634008' : unlocked ? '#ffffff' : '#59675e',
+        shelfFull ? '#ffda72' : unlocked ? '#168a65' : '#f0f2e6',
       );
       if (visual.farmSign) visual.farmSign.visible = areaOpen && !this.compactLabels;
       const owned = plotCount(state, product.id);
@@ -190,10 +216,30 @@ export class StoreDisplays {
         if (plot.picked && time >= plot.picked.until) plot.picked = undefined;
         const visible = Math.min(ready, plot.picked?.visible ?? Infinity);
         plot.products.forEach((item, itemIndex) => {
-          item.visible = itemIndex < visible;
+          item.visible = !arcade && itemIndex < visible;
         });
         plot.ready.object.visible = active && ready > 0;
-        if (ready) plot.ready.setText(String(ready), '#18754f', '#fffbe9');
+        if (arcade && active) {
+          const altitude =
+            product.id === 'egg' || product.id === 'milk' || product.id === 'carrot' ? 0.22 : 0.34;
+          const pile = (plot.pile ??= new StockPile(
+            plot.live,
+            product.id,
+            `stock:plot:${product.id}:${index}`,
+            -0.14,
+            altitude,
+            0.21,
+          ));
+          pile.update(ready, time, state.lowPower, reducedMotion);
+        }
+        if (ready) {
+          const full = arcade && ready >= GAME_CONFIG.farmCapacity;
+          plot.ready.setText(
+            String(ready),
+            full ? '#634008' : '#18754f',
+            full ? '#ffda72' : '#fffbe9',
+          );
+        }
         const progress =
           ready >= GAME_CONFIG.farmCapacity ? 1 : (data?.elapsed ?? 0) / product.productionTime;
         plot.progress.scale.x = Math.max(0.003, Math.min(1, progress) * 0.35);
@@ -227,26 +273,40 @@ export class StoreDisplays {
         '#ffffff',
         machine.id === 'paste' ? '#cc765e' : machine.id === 'coffee' ? '#8b654b' : '#6daeb9',
       );
+      const outputFull = arcade && data.output >= machine.bufferCapacity;
       visual.status.setText(
-        data.processing
-          ? `MAKING ${data.processing}`
-          : data.output
-            ? `${data.output} READY`
-            : `ADD ${machine.input.toUpperCase()}`,
-        '#1d6e51',
-        '#fff9e9',
+        outputFull
+          ? `${data.output}/${machine.bufferCapacity}`
+          : data.processing
+            ? `MAKING ${data.processing}`
+            : data.output
+              ? `${data.output} READY`
+              : `ADD ${machine.input.toUpperCase()}`,
+        outputFull ? '#634008' : '#1d6e51',
+        outputFull ? '#ffda72' : '#fff9e9',
       );
       visual.progress.visible = data.processing > 0;
       visual.progress.geometry.setDrawRange(
         0,
         Math.floor(Math.min(1, data.elapsed / machineDuration(state, machine)) * 64) * 6,
       );
-      if (data.processing) visual.rotor.rotation.z = time / 250;
+      if (data.processing && (!arcade || !reducedMotion)) visual.rotor.rotation.z = time / 250;
+      if (arcade && level > 0) {
+        const pile = (visual.pile ??= new StockPile(
+          visual.body,
+          machine.output,
+          `stock:machine:${machine.id}`,
+          0.91,
+          0.29,
+          0.12,
+        ));
+        pile.update(data.output, time, state.lowPower, reducedMotion);
+      }
       visual.input.forEach((item, index) => {
         item.visible = index < data.input;
       });
       visual.output.forEach((item, index) => {
-        item.visible = index < data.output;
+        item.visible = !arcade && index < data.output;
       });
     });
   }

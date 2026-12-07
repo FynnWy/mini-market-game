@@ -5,10 +5,10 @@ import {
   departmentCopy,
   type DepartmentLocale,
 } from '../../ui/DepartmentPresentation';
-import { createCharacter, createProduce, type CharacterModel } from '../Models';
+import { createCharacter, type CharacterModel } from '../Models';
+import { StockPile } from './StockPile';
 import { block, label, material, PALETTE as C, ring, type WorldLabel } from './WorldKit';
 
-const STOCK_MODELS = 6;
 const SELLER_MODELS = 3;
 const STAGE_COLORS = [0x328768, 0x275f82, 0x815eab, 0xb8762f] as const;
 type Point = DepartmentView['position'];
@@ -25,7 +25,8 @@ interface Stand {
   service: Group;
   trim: Mesh;
   extensions: Group[];
-  stock: Group[];
+  stock: StockPile;
+  stockCount: WorldLabel;
   staff: CharacterModel[];
   heading: WorldLabel;
   queue: WorldLabel;
@@ -73,14 +74,15 @@ export class DepartmentDisplays {
     stand.trim.scale.y =
       !options.reducedMotion && age < 1 ? 0.12 + Math.sin(age * Math.PI) * 0.035 : 0.12;
 
-    const stockLimit = options.lowPower ? 3 : STOCK_MODELS;
-    const shown = Math.min(
-      stockLimit,
-      Math.ceil((view.stock / Math.max(1, view.stockCapacity)) * stockLimit),
-    );
-    stand.stock.forEach((product, index) => {
-      product.visible = index < shown;
-    });
+    stand.stock.update(view.stock, time, options.lowPower, options.reducedMotion);
+    stand.stockCount.object.visible = view.stock > 0;
+    const full = view.stock >= view.stockCapacity;
+    if (view.stock)
+      stand.stockCount.setText(
+        `${view.stock}/${view.stockCapacity}`,
+        full ? '#634008' : '#154e37',
+        full ? '#ffda72' : '#fff6db',
+      );
 
     const sellers = Math.min(view.staffCount, options.lowPower ? 2 : SELLER_MODELS);
     for (let index = stand.staff.length; index < sellers; index++) {
@@ -140,9 +142,16 @@ export class DepartmentDisplays {
   dispose(): void {
     const stand = this.stand;
     if (!stand) return;
+    stand.stock.dispose();
     stand.root.removeFromParent();
     stand.service.removeFromParent();
-    for (const { object } of [stand.heading, stand.queue, stand.staffCount, stand.prompt]) {
+    for (const { object } of [
+      stand.heading,
+      stand.queue,
+      stand.staffCount,
+      stand.stockCount,
+      stand.prompt,
+    ]) {
       const surface = object.material as MeshBasicMaterial;
       surface.map?.dispose();
       surface.dispose();
@@ -173,19 +182,13 @@ export class DepartmentDisplays {
     block(raisedDisplay, 0, 0.7, -0.31, 0.84, 0.1, 0.06, STAGE_COLORS[2]);
     for (const x of [-0.48, 0, 0.48])
       block(counterPanels, x, 0.22, 0.363, 0.37, 0.23, 0.04, STAGE_COLORS[3]);
-    const stock = Array.from({ length: STOCK_MODELS }, (_, index) => {
-      const item = createProduce('tomato');
-      item.name = 'department-stock-item';
-      const column = index % 3;
-      item.position.set(
-        (column - 1) * 0.28,
-        0.62 + Number(index >= 3) * 0.09,
-        index < 3 ? 0.15 : -0.14,
-      );
-      item.scale.setScalar(1.05);
-      root.add(item);
-      return item;
+    const stock = new StockPile(root, 'tomato', 'stock:department:tomato', -0.47, 0.55, 0.11);
+    const stockCount = label(root, '', 0.41, 0.155, {
+      id: 'department:tomato:stock',
+      kind: 'status',
+      mount: 'billboard',
     });
+    stockCount.object.position.set(-0.49, 0.45, 0.43);
     const heading = label(root, this.copy.title, 1.45, 0.22, {
       id: 'department:tomato:heading',
       kind: 'object',
@@ -224,6 +227,7 @@ export class DepartmentDisplays {
       trim,
       extensions,
       stock,
+      stockCount,
       staff: [],
       heading,
       queue,

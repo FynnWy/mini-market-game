@@ -60,7 +60,7 @@ export class GameRuntime {
     host: HTMLElement,
     private readonly services: RuntimeServices,
   ) {
-    this.world = new WorldRenderer(host);
+    this.world = new WorldRenderer(host, Boolean(services.departmentDialog));
     this.controls = new MobileControls(
       document.querySelector('#joystick')!,
       host,
@@ -398,18 +398,21 @@ export class GameRuntime {
   private updateGuide(): void {
     const guide = this.guide;
     const target = guidanceTarget(this.services.engine.state);
-    guide.hidden = !target || this.controlsBlocked;
-    if (!target || this.controlsBlocked) return;
+    guide.hidden = !target || this.controlsBlocked || this.services.hud.hasContextHint;
+    if (!target || guide.hidden) return;
     const projected = this.world.screenPosition(target.position.x, target.position.y, 0.15);
     // Use logical render dimensions without triggering DOM layout every frame.
     const { x: width, y: height } = this.world.renderer.getSize(this.guideViewport);
     const x = Math.max(45, Math.min(width - 45, projected.x));
     // Portrait phones show the goal card 135 px above the bottom; keep the pointer above it.
-    const bottom = width < 700 && height > width ? 240 : 175;
+    const arcade = Boolean(this.departmentPanel);
+    const bottom = width < 700 && height > width ? (arcade ? 190 : 240) : 175;
     const y = Math.max(145, Math.min(height - bottom, projected.y));
     guide.style.left = `${x}px`;
     guide.style.top = `${y}px`;
-    const angle = projected.visible
+    const atMarker =
+      projected.visible && (!arcade || Math.hypot(projected.x - x, projected.y - y) < 10);
+    const angle = atMarker
       ? 90
       : (Math.atan2(projected.y - height / 2, projected.x - width / 2) * 180) / Math.PI;
     this.guideArrow.style.transform = `rotate(${angle}deg)`;
