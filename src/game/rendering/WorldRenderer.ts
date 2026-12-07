@@ -1,3 +1,4 @@
+import { orderedQueue } from '../systems/CustomerSystem';
 import { OfficeDisplays } from './world/OfficeDisplays';
 import { OFFICE } from '../data/office';
 import { t } from '../../i18n';
@@ -216,6 +217,9 @@ export class WorldRenderer {
   private lastState: GameState | null = null;
   private storeDoorOpen = 0;
   private lowPower = false;
+  private queueSlots?: InstancedMesh;
+  private queueAppearance = '';
+  private readonly queueColor = new Color();
   private brand?: WorldLabel;
   private growingMarket?: GrowingMarket;
 
@@ -742,6 +746,21 @@ export class WorldRenderer {
     const queue = state.customers.filter(
       (customer) => customer.state === 'QUEUEING' || customer.state === 'PAYING',
     );
+    if (prototype && this.queueSlots) {
+      const appearances = orderedQueue(state).map(({ state }) =>
+        state === 'MOVING_TO_CHECKOUT' ? 1 : 2,
+      );
+      const key = appearances.join('');
+      if (key !== this.queueAppearance || !this.queueSlots.instanceColor) {
+        this.queueAppearance = key;
+        for (let index = 0; index < this.queueSlots.count; index++) {
+          const color =
+            appearances[index] === 2 ? 0x8abc9c : appearances[index] === 1 ? 0xc5c282 : 0xf3eddf;
+          this.queueSlots.setColorAt(index, this.queueColor.setHex(color));
+        }
+        this.queueSlots.instanceColor!.needsUpdate = true;
+      }
+    }
     const paying = state.customers.some((customer) => customer.state === 'PAYING');
     this.checkoutRing.visible = queue.length > 0 && (!state.cashier || Boolean(department));
     this.checkoutRing.scale.setScalar(1 + Math.sin(timeMs / 250) * 0.04);
@@ -1474,10 +1493,20 @@ export class WorldRenderer {
     const progress = ring(spot, 0.4, C.green, 0.064);
     progress.position.y = 0.102;
     if (!second) {
-      const strip = block(new Group(), 0, 0, 0, 0.27, 0.012, 0.055, 0xd1c8ad);
+      const strip = block(
+        new Group(),
+        0,
+        0,
+        0,
+        0.27,
+        0.012,
+        0.055,
+        ap1Enabled(state) ? 0xffffff : 0xd1c8ad,
+      );
       const slots = new InstancedMesh(strip.geometry, strip.material, GAME_CONFIG.customerMax);
       const matrix = new Matrix4().makeScale(0.27, 0.012, 0.055);
       slots.name = 'checkout-queue-slots';
+      this.queueSlots = slots;
       for (let index = 0; index < slots.count; index++)
         slots.setMatrixAt(index, matrix.setPosition(toWorld(queueSlot(state, index), 0.077)));
       this.scene.add(slots);

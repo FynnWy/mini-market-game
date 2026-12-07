@@ -113,3 +113,44 @@
   outline: 2px solid #1461a5;
   outline-offset: 3px;
 }
+
+.department-panel-v2 {
+  padding: 18px;
+}
+.ap2-overview,
+.ap2-stage {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #eaf3e3;
+}
+.ap2-stage progress {
+  display: block;
+  width: 100%;
+  accent-color: #1b6850;
+}
+.ap2-modes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-top: 14px;
+}
+.ap2-modes button[aria-pressed='false'] {
+  background: #e8eee1;
+  color: #233d31;
+}
+.department-panel-v2 li {
+  min-height: 64px;
+}
+.ap2-income {
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: #28664f;
+}
+.ap2-income:not([hidden]) {
+  display: block;
+}
+.department-panel-v2 li button {
+  max-width: 154px;
+  overflow-wrap: anywhere;
+}
