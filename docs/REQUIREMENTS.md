@@ -46,3 +46,6 @@ Status: AP1 approved to implement; later requirements are backlog, not release a
 
 ## AP1 release gate
 One integrated tomato prototype. Tests: no-stock, no-staff, manual service, hire/speed/quality, concurrent sellers, checkout/withdrawal, customer walkout, save during service and restore, old save compatibility, existing non-prototype customers and cash feedback. Use headless tests for logic and targeted iPhone/WebKit tests for UI. Verify first earnings and first seller attainable; compare baseline progression rather than arbitrarily retuning the economy. No broad content expansion or release until coordinator review and owner playtest.
+
+## Mandatory AP1 engagement amendment
+See [AP1_ACTIVE_DEMAND.md](AP1_ACTIVE_DEMAND.md) for ENG-01–05. These requirements extend the AP1 release gate following the owner's flight playtest; demand and meaningful active assistance must be addressed in AP1, not deferred.
