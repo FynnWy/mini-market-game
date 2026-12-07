@@ -1,8 +1,14 @@
-import { shelfStandSpot } from '../data/standSpots';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { AP1_ENGAGEMENT, ap1Enabled } from '../data/departments';
 import { MACHINES } from '../data/machines';
-import { FARM_PRODUCTS, plotCount, plotPosition, productById } from '../data/products';
+import { FARM_PRODUCTS, plotCount, productById } from '../data/products';
+import {
+  machineLoadingSpot,
+  machinePosition,
+  plotAt,
+  shelfPosition,
+  standSpot,
+} from '../data/layout';
 import type { GameEvent, GameState, MachineId, ProductId, Vec2, WorkerData } from '../types';
 import { InventorySystem, itemCount } from './InventorySystem';
 import { MachineSystem } from './MachineSystem';
@@ -107,7 +113,7 @@ export class WorkerSystem {
         task: 'harvest',
         product: id,
         plotIndex: index,
-        target: plotPosition(id, index),
+        target: plotAt(this.state, id, index),
         machine,
       };
     }
@@ -134,7 +140,7 @@ export class WorkerSystem {
       task: 'collect',
       product: definition.output,
       machine: id,
-      target: { x: definition.position.x, y: definition.position.y + 65 },
+      target: machineLoadingSpot(this.state, definition),
     };
   }
 
@@ -152,7 +158,7 @@ export class WorkerSystem {
         task: 'supply',
         product: preferred.input,
         machine: preferred.id,
-        target: { x: preferred.position.x, y: preferred.position.y + 65 },
+        target: machineLoadingSpot(this.state, preferred),
       };
     for (const id of this.state.unlockedProducts) {
       if (!worker.basket[id]) continue;
@@ -161,7 +167,7 @@ export class WorkerSystem {
         return {
           task: 'stock',
           product: id,
-          target: shelfStandSpot(product, 65),
+          target: standSpot(this.state, product, 65),
         };
       const machine = MACHINES.find((entry) => entry.input === id && canSupply(entry.id));
       if (machine)
@@ -169,7 +175,7 @@ export class WorkerSystem {
           task: 'supply',
           product: id,
           machine: machine.id,
-          target: { x: machine.position.x, y: machine.position.y + 65 },
+          target: machineLoadingSpot(this.state, machine),
         };
     }
     return null;
@@ -305,10 +311,10 @@ export class WorkerSystem {
           action: task === 'harvest' || task === 'collect' ? 'take' : 'place',
           station:
             task === 'harvest'
-              ? plotPosition(product, worker.plotIndex ?? 0)
+              ? plotAt(this.state, product, worker.plotIndex ?? 0)
               : task === 'stock'
-                ? productById(product)?.shelf
-                : MACHINES.find((m) => m.id === worker.machine)?.position,
+                ? shelfPosition(this.state, product)
+                : worker.machine && machinePosition(this.state, worker.machine),
         },
         x: worker.x,
         y: worker.y,

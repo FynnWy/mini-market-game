@@ -10,7 +10,7 @@ import { GAME_CONFIG } from '../../src/game/data/gameConfig';
 import { MACHINES } from '../../src/game/data/machines';
 import { OFFICE } from '../../src/game/data/office';
 import { PRODUCTS, plotCount } from '../../src/game/data/products';
-import { farmStandSpot, machineStandSpot, shelfStandSpot } from '../../src/game/data/standSpots';
+import { farmSpot, machineSpot, standSpot, trashPosition } from '../../src/game/data/layout';
 import {
   UPGRADES,
   cartCapacity,
@@ -246,15 +246,15 @@ export function playMarket({
         needs(m.output) > 0,
     );
     // Walking through crops fills the basket; with nothing stockable, empty it at the bin.
-    if (!carried && !roomLeft) return GAME_CONFIG.trash;
+    if (!carried && !roomLeft) return trashPosition(state);
     if (!carried) harvesting = true;
     if ((!crop && !output) || !roomLeft) harvesting = false;
-    if (harvesting && output) return machineStandSpot(output);
+    if (harvesting && output) return machineSpot(state, output);
     if (harvesting && crop) {
       const plot = state.farms[crop.id].plots.findIndex((entry) => entry.ready > 0);
-      return farmStandSpot(crop.id, plot);
+      return farmSpot(state, crop.id, plot);
     }
-    if (carried) return shelfStandSpot(carried);
+    if (carried) return standSpot(state, carried);
     for (const point of CASH_POINTS)
       if (collectable(point.id) && state.cashStacks[point.id].amount > 0) return point.position;
     if (ap1 && department.staff && standLoad() > tillLoad()) return departmentServicePosition();

@@ -1,13 +1,7 @@
 import { emptyItems, PRODUCTS } from './products';
 import { MACHINES } from './machines';
 import type { CareerState, GameState, ShopStyle, UpgradeId, Vec2 } from '../types';
-import {
-  CASHIER_PAD,
-  COOP_GATE,
-  HELPER_PAD,
-  PRODUCTION_GATE,
-  purchasePadPosition,
-} from './purchasePads';
+import { purchasePadPosition } from './purchasePads';
 import { ADVANCED_MILESTONES, laterGoal } from './laterGoals';
 
 export const CHAPTERS = [
@@ -256,28 +250,28 @@ export function nextBusinessGoal(state: GameState): {
       detail:
         'Let checkout run while you harvest. Hire on the cashier pad beside checkout, or in Manage → Staff.',
       upgrade: 'cashier',
-      target: CASHIER_PAD,
+      target: purchasePadPosition(state, 'cashier'),
     };
   if (!state.upgrades.eggPlots)
     return {
       title: 'Open the chicken coop',
       detail: 'Eggs sell for $7. Open the coop on its gate pad, or in Manage → Farms.',
       upgrade: 'eggPlots',
-      target: COOP_GATE,
+      target: purchasePadPosition(state, 'chickenCoop'),
     };
   if (!state.upgrades.helpers)
     return {
       title: 'Build your first team',
       detail: 'Hire a harvest helper on the pad outside the entrance, or in Manage → Staff.',
       upgrade: 'helpers',
-      target: HELPER_PAD,
+      target: purchasePadPosition(state, 'helper'),
     };
   if (!state.upgrades.expansion)
     return {
       title: 'Open your production department',
       detail: `${Math.min(20, state.totalServed)}/20 orders · reach player level 3, then open the department on its pad or in Manage → Store.`,
       upgrade: 'expansion',
-      target: PRODUCTION_GATE,
+      target: purchasePadPosition(state, 'expansion'),
     };
   if (!state.upgrades.pasteMachine)
     return {

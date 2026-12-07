@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import { MACHINES } from '../src/game/data/machines';
-import { worldSolids, crossesRect } from '../src/game/data/worldLayout';
+import { crossesRect } from '../src/game/data/worldLayout';
+import { layoutSolids as worldSolids } from '../src/game/data/layout';
 import { FARM_PRODUCTS, PRODUCTS, emptyItems, plotCount } from '../src/game/data/products';
 import { upgradeCost } from '../src/game/data/upgrades';
 import { EconomySystem } from '../src/game/systems/EconomySystem';

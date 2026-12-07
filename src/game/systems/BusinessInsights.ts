@@ -1,8 +1,8 @@
 import { ap1Enabled, departmentServicePosition } from '../data/departments';
 import { OFFICE } from '../data/office';
-import { shelfStandSpot } from '../data/standSpots';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { PRODUCTS, plotPosition } from '../data/products';
+import { PRODUCTS } from '../data/products';
+import { plotAt, standSpot } from '../data/layout';
 import { BUSINESS_MILESTONES, nextBusinessGoal } from '../data/career';
 import { cartCapacity, UPGRADES, upgradeAvailable } from '../data/upgrades';
 import { itemCount } from './InventorySystem';
@@ -74,11 +74,11 @@ export function recommendedUpgrades(state: GameState): UpgradeId[] {
 }
 
 export function guidanceTarget(state: GameState): { position: Vec2; label: string } | null {
-  if (state.tutorialStep < 2) return { position: plotPosition('tomato', 0), label: 'Tomatoes' };
+  if (state.tutorialStep < 2) return { position: plotAt(state, 'tomato', 0), label: 'Tomatoes' };
   if (state.tutorialStep === 2) {
     const item = PRODUCTS.find((p) => state.inventory[p.id] > 0);
-    if (item) return { position: shelfStandSpot(item, 65), label: 'Stock shelf' };
-    return { position: plotPosition('tomato', 0), label: 'Harvest' };
+    if (item) return { position: standSpot(state, item, 65), label: 'Stock shelf' };
+    return { position: plotAt(state, 'tomato', 0), label: 'Harvest' };
   }
   if (
     state.tutorialStep < 5 ||
@@ -101,12 +101,12 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
     ) {
       const nearby = state.farms[carried.id].plots.findIndex((plot, i) => {
         if (!plot.ready) return false;
-        const p = plotPosition(carried.id, i);
+        const p = plotAt(state, carried.id, i);
         return Math.hypot(state.player.x - p.x, state.player.y - p.y) <= 55;
       });
-      if (nearby >= 0) return { position: plotPosition(carried.id, nearby), label: 'Harvest' };
+      if (nearby >= 0) return { position: plotAt(state, carried.id, nearby), label: 'Harvest' };
     }
-    if (carried) return { position: shelfStandSpot(carried, 65), label: 'Stock shelf' };
+    if (carried) return { position: standSpot(state, carried, 65), label: 'Stock shelf' };
     if (itemCount(state.inventory) >= state.inventoryCapacity) return null;
     const crop = PRODUCTS.find(
       (p) =>
@@ -117,7 +117,7 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
     );
     const readyPlot = crop ? state.farms[crop.id].plots.findIndex((p) => p.ready > 0) : -1;
     return crop && readyPlot >= 0
-      ? { position: plotPosition(crop.id, readyPlot), label: 'Harvest' }
+      ? { position: plotAt(state, crop.id, readyPlot), label: 'Harvest' }
       : null;
   }
   if (state.office.vault > 0) return { position: OFFICE.vaultCollect, label: 'Collect vault cash' };

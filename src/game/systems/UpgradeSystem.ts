@@ -1,6 +1,7 @@
 import { GAME_CONFIG } from '../data/gameConfig';
 import { departmentExtraStock } from '../data/departments';
 import { PRODUCTS, emptyItems } from '../data/products';
+import { helperHubPosition, upgradeFeedbackPosition } from '../data/layout';
 import {
   UPGRADES,
   upgradeById,
@@ -15,10 +16,10 @@ import type { GameEvent, GameState, UpgradeId, Vec2, WorkerData } from '../types
 import { EconomySystem } from './EconomySystem';
 import { refreshFarmTotals } from './FarmingSystem';
 
-export function createWorker(id: number): WorkerData {
+export function createWorker(id: number, hub: Vec2 = GAME_CONFIG.helperHub): WorkerData {
   const position = {
-    x: GAME_CONFIG.helperHub.x + (((id - 1) % 4) - 1.5) * 25,
-    y: GAME_CONFIG.helperHub.y + Math.floor((id - 1) / 4) * 25,
+    x: hub.x + (((id - 1) % 4) - 1.5) * 25,
+    y: hub.y + Math.floor((id - 1) / 4) * 25,
   };
   return {
     id,
@@ -38,7 +39,7 @@ export function syncWorkers(state: GameState): void {
   const desired = Math.min(upgradeById('helpers').maxLevel, state.upgrades.helpers);
   while (state.workers.length < desired) {
     const id = Math.max(0, ...state.workers.map((worker) => worker.id)) + 1;
-    state.workers.push(createWorker(id));
+    state.workers.push(createWorker(id, helperHubPosition(state)));
   }
 }
 
@@ -70,7 +71,7 @@ export class UpgradeSystem {
   purchase(id: UpgradeId, at?: Vec2): boolean {
     const upgrade = UPGRADES.find((entry) => entry.id === id);
     if (!upgrade || this.state.upgrades[id] >= upgrade.maxLevel) return false;
-    const { x, y } = at ?? upgrade.position;
+    const { x, y } = at ?? upgradeFeedbackPosition(this.state, id, upgrade.position);
     if (!upgradeAvailable(this.state, id)) {
       this.emit({
         type: 'notice',

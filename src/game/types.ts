@@ -254,7 +254,8 @@ export interface OfficeState {
 }
 export interface GameState {
   version: 2;
-  layoutVersion: 6;
+  /** 6: Flight Edition and AP1C map. 7: AP1 compact growth map (see data/layout.ts). */
+  layoutVersion: 6 | 7;
   money: number;
   inventory: ItemCounts;
   inventoryCapacity: number;

@@ -1,7 +1,7 @@
 import { VAULT_DOOR, VAULT_RESTRICTED, type VaultAccess } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { MACHINES } from '../data/machines';
-import { crossesRect, worldSolids } from '../data/worldLayout';
+import { geometryKey, layoutSolids } from '../data/layout';
+import { crossesRect } from '../data/worldLayout';
 import type { Rect } from '../data/worldLayout';
 import type { GameState, Vec2 } from '../types';
 
@@ -10,14 +10,9 @@ type Graph = { solids: Rect[]; nodes: Vec2[]; edges: number[][] };
 let topologyKey = '';
 const cached = new Map<boolean, Graph>();
 function graph(state: GameState, access: VaultAccess) {
-  const key = [
-    state.upgrades.expansion,
-    state.upgrades.secondCashier,
-    state.upgrades.driveThrough,
-    state.upgrades.strawberryBeds > 0,
-    state.upgrades.wheatPlots > 0,
-    ...MACHINES.map(({ upgrade }) => state.upgrades[upgrade] > 0),
-  ].join(':');
+  // Every geometry input, the layout version included: Flight and AP1 engines can share
+  // this module, and a stand or wall that appears must never be missing from the graph.
+  const key = geometryKey(state);
   if (key !== topologyKey) {
     cached.clear();
     topologyKey = key;
@@ -25,7 +20,7 @@ function graph(state: GameState, access: VaultAccess) {
   const authorized = access !== 'public';
   const previous = cached.get(authorized);
   if (previous) return previous;
-  const solids = [...worldSolids(state), ...(authorized ? [] : [VAULT_RESTRICTED])];
+  const solids = [...layoutSolids(state), ...(authorized ? [] : [VAULT_RESTRICTED])];
   const nodes = solids
     .flatMap((r) => [
       { x: r.left - 10, y: r.top - 10 },

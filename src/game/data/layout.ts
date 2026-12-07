@@ -1,0 +1,513 @@
+/**
+ * The one authoritative world layout for engine, navigation, purchase pads, saves and the
+ * simulation bot.
+ *
+ * - Layout 6 is the Flight Edition map. AP1C used it too. Its values are the static
+ *   positions in products.ts, machines.ts, gameConfig.ts and worldLayout.ts, which stay as
+ *   they are for Flight and for renderer code that does not read this module yet.
+ * - Layout 7 is the AP1 compact growth map from docs/AP1D_LAYOUT_CONTRACT.md: a compact
+ *   starter shop plus six fixed zones that open with existing purchases.
+ *
+ * Every function takes the state, so one call site serves both layouts. `geometryKey` lists
+ * every input that changes what blocks walking; navigation caches by it.
+ */
+import { GAME_CONFIG } from './gameConfig';
+import { MACHINES } from './machines';
+import { OFFICE_FURNITURE, OFFICE_WALLS } from './office';
+import { PRODUCTS, productById, shelfBuilt } from './products';
+import { STORE_WALLS, rectangle, type Rect } from './worldLayout';
+import type {
+  GameState,
+  MachineDefinition,
+  MachineId,
+  ProductDefinition,
+  ProductId,
+  UpgradeId,
+  Vec2,
+} from '../types';
+
+export type LayoutVersion = 6 | 7;
+/** Flight Edition and AP1C map. */
+export const FLIGHT_LAYOUT = 6 as const;
+/** AP1 compact growth map (AP1D). */
+export const COMPACT_LAYOUT = 7 as const;
+
+type LayoutState = Pick<GameState, 'layoutVersion' | 'upgrades' | 'unlockedProducts'>;
+
+export const layoutVersionOf = (state: Pick<GameState, 'layoutVersion'>): LayoutVersion =>
+  state.layoutVersion === COMPACT_LAYOUT ? COMPACT_LAYOUT : FLIGHT_LAYOUT;
+export const compactLayout = (state: Pick<GameState, 'layoutVersion'>): boolean =>
+  layoutVersionOf(state) === COMPACT_LAYOUT;
+
+// ---------------------------------------------------------------------------------------------
+// Layout 7 data (approved contract, docs/AP1D_LAYOUT_CONTRACT.md sections 2–3).
+
+export type ZoneId = 'shop' | 'market' | 'production' | 'coffee' | 'garden' | 'dairy';
+export interface LayoutZone {
+  id: ZoneId;
+  /** Floor while open; lawn (outdoors) while closed. */
+  rects: readonly Rect[];
+  /** Existing purchases only: no zone has a price or gate of its own. */
+  open: (state: Pick<GameState, 'upgrades'>) => boolean;
+}
+
+/** Final store x 100–2100, y 380–1100 (2000 × 720). Zones never overlap. */
+export const COMPACT_ZONES: readonly LayoutZone[] = [
+  {
+    id: 'shop',
+    rects: [
+      { left: 1000, right: 1760, top: 760, bottom: 1100 },
+      // Room for the checkout snake: queue slots 15–49 (see compactQueueSlot).
+      { left: 1300, right: 1760, top: 580, bottom: 760 },
+    ],
+    open: () => true,
+  },
+  {
+    id: 'market',
+    rects: [{ left: 400, right: 1000, top: 760, bottom: 1100 }],
+    open: ({ upgrades }) => upgrades.eggPlots > 0 || upgrades.corn > 0,
+  },
+  {
+    id: 'production',
+    rects: [{ left: 1760, right: 2100, top: 580, bottom: 1100 }],
+    // Checkout 2 stands in this wing, so buying it opens the wing as well.
+    open: ({ upgrades }) => upgrades.expansion >= 1 || upgrades.secondCashier > 0,
+  },
+  {
+    id: 'coffee',
+    rects: [
+      { left: 1000, right: 1300, top: 580, bottom: 760 },
+      { left: 1000, right: 2100, top: 380, bottom: 580 },
+    ],
+    open: ({ upgrades }) => upgrades.expansion >= 2,
+  },
+  {
+    id: 'garden',
+    rects: [
+      { left: 100, right: 400, top: 380, bottom: 1100 },
+      { left: 400, right: 1000, top: 580, bottom: 760 },
+    ],
+    open: ({ upgrades }) => upgrades.expansion >= 3,
+  },
+  {
+    id: 'dairy',
+    rects: [{ left: 400, right: 1000, top: 380, bottom: 580 }],
+    open: ({ upgrades }) => upgrades.expansion >= 4,
+  },
+];
+
+/** Openings in the outer wall, present while their zone is open. */
+export interface LayoutDoor {
+  id: string;
+  zone: ZoneId;
+  /** Horizontal doors sit on a y line, vertical ones on an x line. */
+  axis: 'horizontal' | 'vertical';
+  line: number;
+  from: number;
+  to: number;
+}
+export const COMPACT_DOORS: readonly LayoutDoor[] = [
+  { id: 'entrance', zone: 'shop', axis: 'horizontal', line: 1100, from: 1000, to: 1200 },
+  { id: 'marketDoor', zone: 'market', axis: 'horizontal', line: 1100, from: 600, to: 680 },
+  { id: 'loadingDoor', zone: 'production', axis: 'horizontal', line: 1100, from: 1770, to: 1850 },
+  { id: 'gardenDoor', zone: 'garden', axis: 'horizontal', line: 1100, from: 110, to: 190 },
+  { id: 'officeDoor', zone: 'garden', axis: 'vertical', line: 100, from: 580, to: 700 },
+];
+
+/** Stands. All face south: stand spot y + 50, shopper pockets y + 75. */
+export const COMPACT_SHELVES: Readonly<Record<ProductId, Vec2>> = {
+  tomato: { x: 1200, y: 900 },
+  corn: { x: 560, y: 900 },
+  egg: { x: 850, y: 900 },
+  tomatoPaste: { x: 1930, y: 660 },
+  groundCoffee: { x: 1150, y: 660 },
+  coffee: { x: 1150, y: 460 },
+  jam: { x: 1470, y: 460 },
+  strawberry: { x: 1790, y: 460 },
+  bread: { x: 250, y: 900 },
+  wheat: { x: 250, y: 660 },
+  grilledCorn: { x: 250, y: 460 },
+  carrotJuice: { x: 560, y: 660 },
+  carrot: { x: 850, y: 660 },
+  milk: { x: 560, y: 460 },
+  cheese: { x: 850, y: 460 },
+};
+/** Farm centres (plot 0); further plots follow the existing plot pattern. */
+export const COMPACT_FARMS: Readonly<Partial<Record<ProductId, Vec2>>> = {
+  wheat: { x: -230, y: 1290 },
+  milk: { x: 100, y: 1290 },
+  corn: { x: 430, y: 1290 },
+  egg: { x: 770, y: 1290 },
+  tomato: { x: 1100, y: 1290 },
+  coffee: { x: 1150, y: 1530 },
+  carrot: { x: 760, y: 1740 },
+  strawberry: { x: 1840, y: 1430 },
+};
+export const COMPACT_MACHINES: Readonly<Record<MachineId, Vec2>> = {
+  paste: { x: 1620, y: 1210 },
+  kettle: { x: 1940, y: 1210 },
+  coffee: { x: 1490, y: 1530 },
+  oven: { x: -290, y: 1530 },
+  grill: { x: 190, y: 1530 },
+  dairy: { x: 610, y: 1530 },
+  press: { x: 410, y: 1690 },
+};
+/** The two stations that move: the layout-6 spots lie in the market aisle and the tomato field. */
+export const COMPACT_STATIONS = {
+  trash: { x: 1430, y: 1330 },
+  helperHub: { x: 1330, y: 1360 },
+} as const;
+/** Purchase pads that do not follow a plot or machine. */
+export const COMPACT_PADS = {
+  cashier: { x: 1700, y: 960 },
+  helper: { x: 1330, y: 1250 },
+  /** In the starter shop at the wall of the market aisle it opens. */
+  chickenCoop: { x: 1055, y: 960 },
+  secondCheckout: { x: 1830, y: 990 },
+  /** On floor (or lawn) at the wall of the zone each level opens. */
+  expansion: [
+    { x: 1700, y: 800 },
+    { x: 1075, y: 815 },
+    { x: 705, y: 805 },
+    { x: 705, y: 620 },
+  ],
+} as const;
+
+const SHELF_HALF = { x: 78, y: 44 };
+const MACHINE_HALF = { x: 118, y: 36 };
+
+const insideRect = (p: Vec2, r: Rect): boolean =>
+  p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom;
+/** The layout-7 zone a point lies in, open or closed. */
+export const zoneAt = (p: Vec2): LayoutZone | undefined =>
+  COMPACT_ZONES.find((zone) => zone.rects.some((r) => insideRect(p, r)));
+export const zoneOpen = (state: Pick<GameState, 'upgrades'>, id: ZoneId): boolean =>
+  COMPACT_ZONES.find((zone) => zone.id === id)!.open(state);
+/** Zones that are floor in this state (layout 7); layout 6 has no zones. */
+export const openZones = (state: LayoutState): ZoneId[] =>
+  compactLayout(state) ? COMPACT_ZONES.filter((z) => z.open(state)).map((z) => z.id) : [];
+/** The zone whose opening builds a layout-7 stand. */
+export const shelfZone = (id: ProductId): ZoneId => zoneAt(COMPACT_SHELVES[id])!.id;
+
+// ---------------------------------------------------------------------------------------------
+// Positions.
+
+const product = (entry: ProductDefinition | ProductId): ProductDefinition =>
+  typeof entry === 'string' ? productById(entry)! : entry;
+const machine = (entry: MachineDefinition | MachineId): MachineDefinition =>
+  typeof entry === 'string' ? MACHINES.find((m) => m.id === entry)! : entry;
+
+export const shelfPosition = (
+  state: Pick<GameState, 'layoutVersion'>,
+  entry: ProductDefinition | ProductId,
+): Vec2 => {
+  const definition = product(entry);
+  return { ...(compactLayout(state) ? COMPACT_SHELVES[definition.id] : definition.shelf) };
+};
+/** A stand exists: the existing build rule, and in layout 7 its zone is open too. */
+export const standBuilt = (state: LayoutState, entry: ProductDefinition | ProductId): boolean => {
+  const definition = product(entry);
+  return (
+    shelfBuilt(state as GameState, definition) &&
+    (!compactLayout(state) || zoneOpen(state, shelfZone(definition.id)))
+  );
+};
+export const farmPosition = (state: Pick<GameState, 'layoutVersion'>, id: ProductId): Vec2 => {
+  const definition = product(id);
+  return { ...((compactLayout(state) && COMPACT_FARMS[id]) || definition.farm) };
+};
+/** Plot centres; the pattern is the same in both layouts, around the farm centre. */
+export function plotAt(
+  state: Pick<GameState, 'layoutVersion'>,
+  id: ProductId,
+  index: number,
+): Vec2 {
+  const farm = farmPosition(state, id);
+  if (id === 'carrot')
+    return { x: farm.x + (index % 4) * 100 - 150, y: farm.y + Math.floor(index / 4) * 110 };
+  const column = [0, -1, 1][index % 3];
+  return { x: farm.x + column * 110, y: farm.y + Math.floor(index / 3) * 110 };
+}
+export const machinePosition = (
+  state: Pick<GameState, 'layoutVersion'>,
+  entry: MachineDefinition | MachineId,
+): Vec2 => {
+  const definition = machine(entry);
+  return { ...(compactLayout(state) ? COMPACT_MACHINES[definition.id] : definition.position) };
+};
+/** Where helpers stand to load and unload a processor. */
+export const machineLoadingSpot = (
+  state: Pick<GameState, 'layoutVersion'>,
+  entry: MachineDefinition | MachineId,
+): Vec2 => {
+  const at = machinePosition(state, entry);
+  return { x: at.x, y: at.y + 65 };
+};
+export const trashPosition = (state: Pick<GameState, 'layoutVersion'>): Vec2 => ({
+  ...(compactLayout(state) ? COMPACT_STATIONS.trash : GAME_CONFIG.trash),
+});
+export const helperHubPosition = (state: Pick<GameState, 'layoutVersion'>): Vec2 => ({
+  ...(compactLayout(state) ? COMPACT_STATIONS.helperHub : GAME_CONFIG.helperHub),
+});
+
+/** Same rules as standSpots.ts, on this layout's stand. */
+export const farmSpot = (
+  state: Pick<GameState, 'layoutVersion'>,
+  id: ProductId,
+  index: number,
+): Vec2 => {
+  const plot = plotAt(state, id, index);
+  return { x: plot.x, y: plot.y - 35 };
+};
+export const standSpot = (
+  state: Pick<GameState, 'layoutVersion'>,
+  entry: ProductDefinition | ProductId,
+  offset = 50,
+): Vec2 => {
+  const definition = product(entry);
+  const { x, y } = shelfPosition(state, definition);
+  const facing = compactLayout(state) ? undefined : definition.shelf.facing;
+  if (facing === 'east') return { x: x + offset, y };
+  if (facing === 'west') return { x: x - offset, y };
+  return { x, y: y + offset };
+};
+export const machineSpot = (
+  state: Pick<GameState, 'layoutVersion'>,
+  entry: MachineDefinition | MachineId,
+): Vec2 => {
+  const at = machinePosition(state, entry);
+  return { x: at.x, y: at.y + 50 };
+};
+/** Compact waiting pockets keep shoppers out of the next aisle. */
+export const shopperSpot = (
+  state: Pick<GameState, 'layoutVersion'>,
+  entry: ProductDefinition | ProductId,
+  index: number,
+): Vec2 => {
+  const at = shelfPosition(state, entry);
+  return {
+    x: at.x + [0, -25, 25, -50, 50, -75, 75, -100, 100, 125][Math.max(0, index) % 10],
+    y: at.y + 75 + Math.floor(Math.max(0, index) / 10) * 22,
+  };
+};
+
+// ---------------------------------------------------------------------------------------------
+// Checkout queue.
+
+/** Layout 6: today's snake. Slots 15+ run east through the old store's middle aisle. */
+export function flightQueueSlot(index: number): Vec2 {
+  const safe = Math.max(0, Math.min(GAME_CONFIG.customerMax - 1, index));
+  if (safe >= 15) {
+    const n = safe - 15,
+      column = Math.floor(n / 4),
+      slot = n % 4;
+    return {
+      x: GAME_CONFIG.queueStart.x - 100 + column * 72,
+      y: 725 - (column % 2 === 0 ? slot : 3 - slot) * GAME_CONFIG.queueSpacing,
+    };
+  }
+  const column = Math.floor(safe / 5),
+    slot = safe % 5;
+  return {
+    x: GAME_CONFIG.queueStart.x - column * 50,
+    y: GAME_CONFIG.queueStart.y - (column % 2 === 0 ? slot : 4 - slot) * GAME_CONFIG.queueSpacing,
+  };
+}
+
+/**
+ * Layout 7: slots 0–14 are unchanged. Slots 15–49 fill four rows of nine in the starter shop's
+ * north extension, bottom row first, as a snake: rows 0 and 2 fill west → east, rows 1 and 3
+ * east → west. All 50 slots (GAME_CONFIG.customerMax) stay in the always-open starter shop.
+ */
+export const COMPACT_QUEUE = {
+  firstBlock: 15,
+  left: 1343,
+  spacing: 48,
+  columns: 9,
+  rows: [725, 687, 649, 611],
+  /** Free walking lanes beside the snake: west of it, east of it (production open) and below. */
+  westLaneX: 1315,
+  eastLaneX: 1768,
+  frontLaneY: 960,
+  southLaneY: 792,
+  northEntryY: 585,
+} as const;
+
+export function compactQueueSlot(index: number): Vec2 {
+  const safe = Math.max(0, Math.min(GAME_CONFIG.customerMax - 1, index));
+  if (safe < COMPACT_QUEUE.firstBlock) return flightQueueSlot(safe);
+  const n = safe - COMPACT_QUEUE.firstBlock;
+  const row = Math.floor(n / COMPACT_QUEUE.columns);
+  const step = n % COMPACT_QUEUE.columns;
+  const column = row % 2 === 0 ? step : COMPACT_QUEUE.columns - 1 - step;
+  return { x: COMPACT_QUEUE.left + column * COMPACT_QUEUE.spacing, y: COMPACT_QUEUE.rows[row] };
+}
+
+export const queueSlot = (state: Pick<GameState, 'layoutVersion'>, index: number): Vec2 =>
+  compactLayout(state) ? compactQueueSlot(index) : flightQueueSlot(index);
+
+/**
+ * Waypoints a shopper follows to reach queue slot `index`, after a normal route to the first
+ * one. Each lane passes only free slots: a new shopper always takes the first free slot, and
+ * every later slot is still empty.
+ */
+export function queueApproach(state: GameState, from: Vec2, index: number): Vec2[] {
+  const target = queueSlot(state, index);
+  if (!compactLayout(state)) {
+    // Flight edition: starter-stand shoppers join through the aisle below the snake.
+    const fromFront = from.y > GAME_CONFIG.queueStart.y + 20 && index < 15;
+    const approach = { x: target.x - 30, y: fromFront ? GAME_CONFIG.queueStart.y + 45 : 610 };
+    return [approach, { x: approach.x, y: target.y }, target];
+  }
+  const q = COMPACT_QUEUE;
+  // Production wing (east of the shop), and the coffee hall north of the snake.
+  const east = from.x >= 1760 && zoneOpen(state, 'production');
+  const north = !east && from.y < q.rows[3] && from.x > q.westLaneX;
+  const toWestLane: Vec2[] = east
+    ? [
+        { x: q.eastLaneX, y: q.southLaneY },
+        { x: q.westLaneX, y: q.southLaneY },
+      ]
+    : north
+      ? [{ x: q.westLaneX, y: q.northEntryY }]
+      : [];
+  if (index < q.firstBlock) {
+    // The first block fills column by column from the counter; its lane runs below it.
+    const lane = { x: target.x - 30, y: q.frontLaneY };
+    const toFront: Vec2[] = east
+      ? [{ x: q.eastLaneX, y: q.frontLaneY }]
+      : north
+        ? [...toWestLane, { x: q.westLaneX, y: q.frontLaneY }]
+        : [];
+    return [...toFront, lane, { x: lane.x, y: target.y }, target];
+  }
+  const row = Math.floor((Math.min(index, GAME_CONFIG.customerMax - 1) - q.firstBlock) / q.columns);
+  const freeEnd = row % 2 === 0 ? 'east' : 'west';
+  if (east && row < q.rows.length - 1) {
+    // From the production wing: along the own row from its free east end, or along the
+    // still empty next row.
+    if (freeEnd === 'east') return [{ x: q.eastLaneX, y: target.y }, target];
+    const laneY = q.rows[row + 1];
+    return [{ x: q.eastLaneX, y: laneY }, { x: target.x, y: laneY }, target];
+  }
+  if (freeEnd === 'west') return [...toWestLane, { x: q.westLaneX, y: target.y }, target];
+  const laneY = q.rows[row + 1];
+  return [...toWestLane, { x: q.westLaneX, y: laneY }, { x: target.x, y: laneY }, target];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Walls and solids.
+
+const wallCache = new Map<string, Rect[]>();
+/** Outer walls of the open floor: every zone edge without open floor on its other side. */
+function compactWalls(open: readonly ZoneId[]): Rect[] {
+  const key = open.join(',');
+  const cached = wallCache.get(key);
+  if (cached) return cached;
+  const zones = COMPACT_ZONES.filter((zone) => open.includes(zone.id));
+  const rects = zones.flatMap((zone) => zone.rects);
+  const inside = (x: number, y: number) => rects.some((r) => insideRect({ x, y }, r));
+  const doors = COMPACT_DOORS.filter((door) => open.includes(door.zone));
+  const result: Rect[] = [];
+  const step = 10;
+  for (const r of rects) {
+    const edges = [
+      { axis: 'horizontal', line: r.top, from: r.left, to: r.right },
+      { axis: 'horizontal', line: r.bottom, from: r.left, to: r.right },
+      { axis: 'vertical', line: r.left, from: r.top, to: r.bottom },
+      { axis: 'vertical', line: r.right, from: r.top, to: r.bottom },
+    ] as const;
+    for (const edge of edges) {
+      let start: number | null = null;
+      const flush = (end: number) => {
+        if (start === null) return;
+        result.push(
+          edge.axis === 'horizontal'
+            ? { left: start - 10, right: end + 10, top: edge.line - 10, bottom: edge.line + 10 }
+            : { left: edge.line - 10, right: edge.line + 10, top: start - 10, bottom: end + 10 },
+        );
+        start = null;
+      };
+      // 10 px cells; a cell is wall where exactly one side is open floor and no door is open.
+      for (let at = edge.from; at < edge.to; at += step) {
+        const mid = at + step / 2;
+        const [a, b] =
+          edge.axis === 'horizontal'
+            ? [inside(mid, edge.line - 1), inside(mid, edge.line + 1)]
+            : [inside(edge.line - 1, mid), inside(edge.line + 1, mid)];
+        const door = doors.some(
+          (d) => d.axis === edge.axis && d.line === edge.line && mid > d.from && mid < d.to,
+        );
+        if (a !== b && !door) start ??= at;
+        else flush(at);
+      }
+      flush(edge.to);
+    }
+  }
+  wallCache.set(key, result);
+  return result;
+}
+
+/** Store walls in this state: fixed in layout 6, growing with the open zones in layout 7. */
+export const storeWalls = (state: LayoutState): Rect[] =>
+  compactLayout(state) ? compactWalls(openZones(state)) : STORE_WALLS;
+
+/** Everything that blocks walking. Navigation caches its graph by geometryKey(state). */
+export function layoutSolids(state: LayoutState): Rect[] {
+  const solids = [...storeWalls(state), ...OFFICE_WALLS, ...OFFICE_FURNITURE];
+  const compact = compactLayout(state);
+  for (const definition of PRODUCTS)
+    if (standBuilt(state, definition)) {
+      const at = shelfPosition(state, definition);
+      const side = !compact && Boolean(definition.shelf.facing);
+      solids.push(
+        rectangle(at, side ? SHELF_HALF.y : SHELF_HALF.x, side ? SHELF_HALF.x : SHELF_HALF.y),
+      );
+    }
+  for (const entry of MACHINES)
+    if (state.upgrades[entry.upgrade])
+      solids.push(rectangle(machinePosition(state, entry), MACHINE_HALF.x, MACHINE_HALF.y));
+  for (const counter of [
+    GAME_CONFIG.checkout,
+    ...(state.upgrades.secondCashier ? [GAME_CONFIG.secondCheckout] : []),
+  ])
+    solids.push({
+      left: counter.x - 37,
+      right: counter.x + 37,
+      top: counter.y - 53,
+      bottom: counter.y + 35,
+    });
+  if (state.upgrades.driveThrough) solids.push(rectangle(GAME_CONFIG.driveThroughWindow, 36, 45));
+  solids.push(rectangle(trashPosition(state), 32, 32));
+  return solids;
+}
+
+/**
+ * Every input of layoutSolids: layout version, open zones, built stands, built machines, the
+ * second checkout and the drive-through window. Equal keys mean equal geometry.
+ */
+export function geometryKey(state: LayoutState): string {
+  return [
+    layoutVersionOf(state),
+    openZones(state).join(','),
+    PRODUCTS.map((definition) => (standBuilt(state, definition) ? 1 : 0)).join(''),
+    MACHINES.map(({ upgrade }) => (state.upgrades[upgrade] > 0 ? 1 : 0)).join(''),
+    state.upgrades.secondCashier > 0 ? 1 : 0,
+    state.upgrades.driveThrough > 0 ? 1 : 0,
+  ].join('|');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Feedback positions.
+
+/** Where purchase feedback from Manage appears: the place the upgrade changes. */
+export function upgradeFeedbackPosition(state: GameState, id: UpgradeId, fallback: Vec2): Vec2 {
+  if (!compactLayout(state)) return fallback;
+  const farm = PRODUCTS.find(
+    (p) => p.kind === 'farm' && (p.plotUpgrade === id || p.unlockUpgrade === id),
+  );
+  if (farm) return farmSpot(state, farm.id, 0);
+  const processor = MACHINES.find((m) => m.upgrade === id);
+  if (processor) return machineSpot(state, processor);
+  return fallback;
+}

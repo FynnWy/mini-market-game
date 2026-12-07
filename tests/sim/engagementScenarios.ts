@@ -7,6 +7,7 @@ import { applyUpgradeEffects } from '../../src/game/systems/UpgradeSystem';
 import { GameEngine } from '../../src/game/systems/GameEngine';
 import { createInitialState } from '../../src/game/systems/SaveSystem';
 import type { GameState } from '../../src/game/types';
+import type { LayoutVersion } from '../../src/game/data/layout';
 import {
   EngagementCollector,
   departmentAffordable,
@@ -28,8 +29,8 @@ export interface Prepared {
 }
 
 /** Play a new market with the automation bot for `minutes`, then freeze it. */
-export function prepareMarket(ap1: boolean, minutes: number): Prepared {
-  const engine = new GameEngine(createInitialState(), { ap1 });
+export function prepareMarket(ap1: boolean, minutes: number, layout?: LayoutVersion): Prepared {
+  const engine = new GameEngine(createInitialState(), { ap1, layout });
   const report = playMarket({
     durationMs: minutes * 60_000,
     engine,
@@ -50,11 +51,13 @@ export function runBranch(
     policy: 'idle' | 'active';
     minutes: number;
     adjust?: (state: GameState) => void;
+    /** AP1 world layout (default 7); 6 replays the AP1C map. */
+    layout?: LayoutVersion;
   },
 ): BranchResult {
   const state = structuredClone(frozen);
   options.adjust?.(state);
-  const engine = new GameEngine(state, { ap1: options.ap1 });
+  const engine = new GameEngine(state, { ap1: options.ap1, layout: options.layout });
   // Thieves are random in timing relative to cash; keep branches comparable.
   engine.securityProtected = true;
   const served = state.totalServed;
