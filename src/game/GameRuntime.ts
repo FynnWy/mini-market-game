@@ -3,7 +3,7 @@ import { t } from '../i18n';
 import { Vector2 } from 'three';
 import { DepartmentPanel } from './ui/DepartmentPanel';
 import { DepartmentTrigger } from './ui/DepartmentTrigger';
-import type { DepartmentView } from './data/departments';
+import { departmentPosition, type DepartmentView } from './data/departments';
 import { GAME_CONFIG } from './data/gameConfig';
 import type { AudioManager } from './managers/AudioManager';
 import { WorldRenderer } from './rendering/WorldRenderer';
@@ -14,6 +14,7 @@ import { FloatingText } from './ui/FloatingText';
 import type { Hud } from './ui/Hud';
 import { MobileControls } from './ui/MobileControls';
 import { guidanceTarget } from './systems/BusinessInsights';
+import type { GameEvent } from './types';
 
 interface RuntimeServices {
   engine: GameEngine;
@@ -257,7 +258,7 @@ export class GameRuntime {
       let important = false;
       let purchased = false;
       for (const event of events) {
-        this.floating.show(event, this.animationTime);
+        if (this.showFloatingText(event)) this.floating.show(event, this.animationTime);
         const inFlight = this.world.showEvent(
           event,
           this.animationTime,
@@ -323,6 +324,21 @@ export class GameRuntime {
     const snapshot = this.services.engine.snapshot();
     delete snapshot.features;
     this.services.hud.setSaved(this.services.save.save(snapshot));
+  }
+
+  private showFloatingText(event: GameEvent): boolean {
+    if (!this.departmentPanel) return true;
+    if (event.department) return event.department.newStage > event.department.oldStage;
+    if (
+      event.type !== 'stock' ||
+      event.handoff?.product !== 'tomato' ||
+      event.handoff.action !== 'place'
+    )
+      return true;
+    const stand = departmentPosition();
+    const destination = event.handoff.station ?? event;
+    // At the prototype counter, flying goods and visible stock already confirm restocking.
+    return destination.x !== stand.x || destination.y !== stand.y;
   }
 
   private render(): void {

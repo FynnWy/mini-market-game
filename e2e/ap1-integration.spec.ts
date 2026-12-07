@@ -203,6 +203,8 @@ test('AP1 build: earn the first seller, improve the stand, assist and reopen off
     expect(await page.evaluate(() => window.__MARKET__.engine.state.money)).toBe(
       beforeWallet - beforeStaff,
     );
+    if (process.env.AP1_SCREENSHOTS === '1')
+      await page.screenshot({ path: testInfo.outputPath('ap1-upgrades.png') });
     await closeUpgrades(page);
 
     // Accelerate later milestones with a funded test market. All upgrades and service
@@ -220,8 +222,6 @@ test('AP1 build: earn the first seller, improve the stand, assist and reopen off
     await expect.poll(async () => (await view(page)).staffCount).toBe(2);
     expect((await view(page)).serviceDurationMs).toBeLessThan(beforeSpeed);
     expect((await view(page)).qualityLevel).toBe(2);
-    if (process.env.AP1_SCREENSHOTS === '1')
-      await page.screenshot({ path: testInfo.outputPath('ap1-upgrades.png') });
     await closeUpgrades(page);
 
     const stages = [await visualStage(page)];
