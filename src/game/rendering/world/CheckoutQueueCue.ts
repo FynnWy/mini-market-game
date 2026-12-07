@@ -12,7 +12,7 @@ export class CheckoutQueueCue {
     private readonly locale: DepartmentLocale = 'en',
   ) {}
 
-  update(customers: readonly CustomerData[], enabled: boolean): void {
+  update(customers: readonly CustomerData[], enabled: boolean, atStaffedTill = false): void {
     let waiting = 0;
     let serving = false;
     if (enabled) {
@@ -21,7 +21,7 @@ export class CheckoutQueueCue {
         if (customer.state === 'PAYING') serving = true;
       }
     }
-    if (!waiting) {
+    if (!waiting && !serving) {
       if (this.sign) this.sign.object.visible = false;
       return;
     }
@@ -35,9 +35,17 @@ export class CheckoutQueueCue {
     }
     const copy = departmentCopy[this.locale];
     this.sign.object.visible = true;
-    const message = this.locale === 'de' ? 'An der Kasse helfen' : 'Help at checkout';
+    const assisting = atStaffedTill && serving;
+    const message =
+      this.locale === 'de'
+        ? assisting
+          ? 'Du hilfst an der Kasse'
+          : 'An der Kasse helfen'
+        : assisting
+          ? 'Helping at checkout'
+          : 'Help at checkout';
     this.sign.setText(
-      `${copy.waiting(waiting)} · ${message}`,
+      waiting ? `${copy.waiting(waiting)} · ${message}` : message,
       '#fffcf4',
       serving ? '#27614c' : '#71460f',
     );

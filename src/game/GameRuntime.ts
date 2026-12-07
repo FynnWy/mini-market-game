@@ -1,6 +1,9 @@
 import { heldAction, CONTROL_ACTIONS } from './data/movement';
 import { t } from '../i18n';
 import { Vector2 } from 'three';
+import { DepartmentPanel } from './ui/DepartmentPanel';
+import { DepartmentTrigger } from './ui/DepartmentTrigger';
+import type { DepartmentView } from './data/departments';
 import { GAME_CONFIG } from './data/gameConfig';
 import type { AudioManager } from './managers/AudioManager';
 import { WorldRenderer } from './rendering/WorldRenderer';
@@ -18,6 +21,7 @@ interface RuntimeServices {
   audio: AudioManager;
   hud: Hud;
   refreshMenus?(): void;
+  departmentDialog?: { opened(): boolean; closed(): void };
 }
 
 /** Rendering and lifecycle adapter; game rules and save format are renderer-independent. */
@@ -25,6 +29,9 @@ export class GameRuntime {
   readonly world: WorldRenderer;
   private readonly controls: MobileControls;
   private readonly floating: FloatingText;
+  private readonly departmentPanel?: DepartmentPanel;
+  private readonly departmentTrigger?: DepartmentTrigger;
+  private readonly departmentViewport = new Vector2();
   private readonly guide = document.querySelector<HTMLElement>('#goal-guide')!;
   private readonly guideArrow = this.guide.querySelector<HTMLElement>('span')!;
   private readonly guideLabel = this.guide.querySelector('small')!;
@@ -64,6 +71,23 @@ export class GameRuntime {
     this.resizeObserver = new ResizeObserver(() => this.world.resize());
     this.resizeObserver.observe(host);
     const options = { signal: this.events.signal };
+    const { departmentDialog, engine, hud } = services;
+    if (departmentDialog) {
+      // Keep native taps and dialog scrolling outside the world's drag surface.
+      const overlay = host.parentElement!;
+      const panel = new DepartmentPanel(overlay, (id, kind) => {
+        const result = engine.purchaseDepartmentUpgrade(id, kind);
+        if (result.ok) {
+          this.persist();
+          hud.update(engine.state);
+        }
+        panel.update(engine.getDepartmentViews()[0]);
+        return result;
+      });
+      panel.element.addEventListener('close', departmentDialog.closed, options);
+      this.departmentPanel = panel;
+      this.departmentTrigger = new DepartmentTrigger(overlay, panel, 'en', departmentDialog.opened);
+    }
     const { sprintButton } = this;
     sprintButton.addEventListener(
       'pointerdown',
@@ -171,7 +195,7 @@ export class GameRuntime {
       options,
     );
     document.querySelector<HTMLElement>('#debug-panel')!.hidden = !this.debug;
-    this.world.update(services.engine.state, 0, 0);
+    this.render();
     this.updateGuide();
     services.hud.update(services.engine.state);
     services.hud.updateCash(services.engine.state.money, 0);
@@ -270,13 +294,7 @@ export class GameRuntime {
       !document.hidden &&
       (!engine.state.lowPower || this.renderTimer >= 1000 / 30 - 0.5)
     ) {
-      this.world.update(
-        engine.state,
-        this.animationTime,
-        this.renderTimer,
-        engine.trashProgress,
-        engine.pads.views(),
-      );
+      this.render();
       // Project against the camera just rendered, including low-power frames.
       // The slower HUD cadence makes this world-anchored marker visibly jump.
       this.updateGuide();
@@ -290,6 +308,8 @@ export class GameRuntime {
       this.hudTimer = 0;
       hud.update(engine.state);
       this.services.refreshMenus?.();
+      if (this.departmentPanel?.element.open)
+        this.departmentPanel.update(engine.getDepartmentViews()[0]);
       if (this.debug) {
         document.querySelector('#debug-panel')!.textContent =
           `3D · ${Math.round(this.fps)} FPS · ${this.world.renderer.info.render.calls} draw calls\nPlayer ${Math.round(engine.state.player.x)}, ${Math.round(engine.state.player.y)}\nBasket ${JSON.stringify(engine.state.inventory)}\n${engine.state.customers.map((customer) => `${customer.id}:${customer.state}`).join(' ')}\nSales ${engine.state.totalServed} · Tutorial ${engine.state.tutorialStep}`;
@@ -300,7 +320,53 @@ export class GameRuntime {
 
   persist(): void {
     this.saveTimer = 0;
-    this.services.hud.setSaved(this.services.save.save(this.services.engine.snapshot()));
+    const snapshot = this.services.engine.snapshot();
+    delete snapshot.features;
+    this.services.hud.setSaved(this.services.save.save(snapshot));
+  }
+
+  private render(): void {
+    const { engine } = this.services;
+    const views = this.departmentPanel ? engine.getDepartmentViews() : [];
+    this.world.setDepartmentViews(views, this.reducedMotion.matches);
+    this.world.update(
+      engine.state,
+      this.animationTime,
+      this.renderTimer,
+      engine.trashProgress,
+      engine.pads.views(),
+    );
+    this.updateDepartmentTrigger(views[0]);
+  }
+
+  private updateDepartmentTrigger(view?: DepartmentView): void {
+    const trigger = this.departmentTrigger;
+    if (!trigger) return;
+    const player = this.services.engine.state.player;
+    if (
+      !view ||
+      this.controlsBlocked ||
+      Math.hypot(player.x - view.position.x, player.y - view.position.y) > 180
+    ) {
+      trigger.update(undefined, undefined);
+      return;
+    }
+    const { x, y } = view.position;
+    const size = this.world.renderer.getSize(this.departmentViewport);
+    for (const offset of [105, -105]) {
+      const anchor = this.world.screenPosition(x + offset, y - 5, 0.93);
+      if (
+        anchor.visible &&
+        anchor.x >= 52 &&
+        anchor.x <= size.x - 52 &&
+        anchor.y >= 125 &&
+        anchor.y <= size.y - 150
+      ) {
+        trigger.update(view, anchor);
+        return;
+      }
+    }
+    trigger.update(undefined, undefined);
   }
 
   private updateGuide(): void {
@@ -333,6 +399,8 @@ export class GameRuntime {
     this.controls.dispose();
     this.services.audio.dispose();
     this.floating.dispose();
+    this.departmentTrigger?.dispose();
+    this.departmentPanel?.dispose();
     this.world.dispose();
   }
 }

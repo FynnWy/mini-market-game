@@ -20,6 +20,10 @@ import {
 } from 'three';
 import type { BufferGeometry, Material, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { DEPARTMENT_SERVICE_RADIUS, type DepartmentView } from '../data/departments';
+import { guidanceTarget } from '../systems/BusinessInsights';
+import { DepartmentDisplays } from './world/DepartmentDisplays';
+import { CheckoutQueueCue } from './world/CheckoutQueueCue';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { REGULARS, SHOP_STYLES } from '../data/career';
 import { CAMERA_ZOOM, clampCameraZoom } from '../data/cameraConfig';
@@ -51,6 +55,8 @@ interface CustomerVisual {
   cart: ShoppingCartVisual;
   id: number;
   previous: Vec2;
+  previousTomatoes?: number;
+  atTomatoStand?: boolean;
   bubble: Group;
   item: Record<ProductId, Group>;
   quantity: WorldLabel;
@@ -147,6 +153,13 @@ export class WorldRenderer {
   private readonly playerTray: ReturnType<Group['getObjectByName']>;
   private readonly cashier: CharacterModel;
   private readonly customers: CustomerVisual[] = [];
+  private departmentViews: readonly DepartmentView[] = [];
+  private readonly departmentDisplays = new DepartmentDisplays(this.scene, toWorld);
+  private readonly checkoutCue = new CheckoutQueueCue(
+    this.scene,
+    toWorld(GAME_CONFIG.cashierSpot, 0.23),
+  );
+  private departmentReducedMotion = false;
   private readonly regularGreetings = new Map<number, number>();
   private readonly displays: StoreDisplays;
   private readonly cashDisplays: CashSecurityDisplays;
@@ -373,6 +386,11 @@ export class WorldRenderer {
     };
   }
 
+  setDepartmentViews(views: readonly DepartmentView[], reducedMotion: boolean): void {
+    this.departmentViews = views;
+    this.departmentReducedMotion = reducedMotion;
+  }
+
   update(
     state: GameState,
     timeMs: number,
@@ -381,6 +399,34 @@ export class WorldRenderer {
     pads: readonly PurchasePadView[] = purchasePadViews(state),
   ): void {
     this.lastState = state;
+    const department = this.departmentViews[0];
+    const pendingService = Boolean(department && state.departments.tomato.services.length);
+    const serviceCue = Boolean(
+      department?.stock &&
+      (department.waitingCustomers || department.activeServices || pendingService),
+    );
+    const atService = Boolean(
+      department &&
+      Math.hypot(
+        state.player.x - department.servicePosition.x,
+        state.player.y - department.servicePosition.y,
+      ) <= DEPARTMENT_SERVICE_RADIUS,
+    );
+    this.departmentDisplays.update(this.departmentViews, timeMs, {
+      lowPower: state.lowPower,
+      reducedMotion: this.departmentReducedMotion,
+      pendingService,
+      atService,
+    });
+    this.checkoutCue.update(
+      state.customers,
+      Boolean(department),
+      state.cashier &&
+        Math.hypot(
+          state.player.x - GAME_CONFIG.cashierSpot.x,
+          state.player.y - GAME_CONFIG.cashierSpot.y,
+        ) <= GAME_CONFIG.interactionRadius,
+    );
     if (this.lowPower !== state.lowPower) {
       this.lowPower = state.lowPower;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, state.lowPower ? 1 : 1.5));
@@ -441,6 +487,8 @@ export class WorldRenderer {
         : undefined;
       if (visual.id !== customer.id) {
         visual.id = customer.id;
+        visual.previousTomatoes = undefined;
+        visual.atTomatoStand = false;
         visual.walk.reset();
         visual.previous = { x: customer.x, y: customer.y };
         visual.model.setColor(customer.color);
@@ -459,6 +507,21 @@ export class WorldRenderer {
       visual.walk.step(Math.hypot(customerDx, customerDy) / 100, deltaMs);
       visual.model.animate(timeMs + customer.id * 131, customerMoving, visual.walk.usingClip);
       visual.previous = { x: customer.x, y: customer.y };
+      const atTomatoStand = Boolean(
+        department &&
+        customer.targetProduct === 'tomato' &&
+        customer.state === 'WAITING_FOR_PRODUCT',
+      );
+      if (
+        department &&
+        (atTomatoStand || visual.atTomatoStand) &&
+        visual.previousTomatoes !== undefined &&
+        customer.basket.tomato > visual.previousTomatoes
+      ) {
+        this.showDepartmentHandoff(department, visual, timeMs, state.lowPower);
+      }
+      visual.previousTomatoes = customer.basket.tomato;
+      visual.atTomatoStand = atTomatoStand;
       if (regular) {
         if (
           !this.regularGreetings.has(customer.id) &&
@@ -484,7 +547,10 @@ export class WorldRenderer {
       visual.mood.object.position.copy(toWorld(customer, 0.91));
       visual.mood.object.scale.set(0.14, 0.14, 1);
       visual.mood.setText(emoji);
-      if (['ENTERING', 'MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(customer.state)) {
+      if (
+        !atTomatoStand &&
+        ['ENTERING', 'MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(customer.state)
+      ) {
         visual.bubble.visible = true;
         visual.bubble.position.copy(toWorld(customer, 1.18 + Math.sin(timeMs / 500) * 0.025));
         visual.bubble.quaternion.copy(this.camera.quaternion);
@@ -537,7 +603,7 @@ export class WorldRenderer {
       (1 - Math.exp(-Math.min(100, Math.max(0, deltaMs)) / 120));
     this.storeDoorLeft.position.x = -0.34 - this.storeDoorOpen * 0.62;
     this.storeDoorRight.position.x = 0.34 + this.storeDoorOpen * 0.62;
-    this.displays.update(state, timeMs);
+    this.displays.update(state, timeMs, Boolean(department), serviceCue);
     this.purchasePads.update(state, pads, deltaMs);
     while (this.workers.length < state.workers.length) {
       const model = createCharacter(
@@ -632,7 +698,7 @@ export class WorldRenderer {
       (customer) => customer.state === 'QUEUEING' || customer.state === 'PAYING',
     );
     const paying = state.customers.some((customer) => customer.state === 'PAYING');
-    this.checkoutRing.visible = queue.length > 0 && !state.cashier;
+    this.checkoutRing.visible = queue.length > 0 && (!state.cashier || Boolean(department));
     this.checkoutRing.scale.setScalar(1 + Math.sin(timeMs / 250) * 0.04);
     this.checkoutProgress.visible = paying;
     this.checkoutProgress.geometry.setDrawRange(
@@ -655,6 +721,23 @@ export class WorldRenderer {
     this.updateObjective(state, timeMs);
     this.updateCamera(deltaMs);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private showDepartmentHandoff(
+    view: DepartmentView,
+    customer: CustomerVisual,
+    time: number,
+    lowPower: boolean,
+  ): void {
+    if (this.departmentReducedMotion || this.transfers.length >= (lowPower ? 4 : 8)) return;
+    const from = toWorld(view.position, 0.63);
+    const to = customer.cart.group.getWorldPosition(new Vector3());
+    to.y += 0.28;
+    const group = createProduce(view.productId);
+    group.name = 'department-handoff';
+    group.position.copy(from);
+    this.scene.add(group);
+    this.transfers.push({ group, from, to, started: time });
   }
 
   showEvent(event: GameEvent, time: number, lowPower: boolean, reducedMotion: boolean): boolean {
@@ -739,6 +822,8 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    this.departmentDisplays.dispose();
+    this.checkoutCue.dispose();
     this.player.dispose?.();
     this.customers.forEach(({ walk }) => walk.dispose());
     const geometries = new Set<BufferGeometry>();
@@ -848,7 +933,10 @@ export class WorldRenderer {
     let destination: Vec2 | undefined;
     if (state.tutorialStep <= 1) destination = PRODUCTS[0].farm;
     else if (state.tutorialStep === 2) destination = shelfStandSpot(PRODUCTS[0], 61);
-    else if (state.tutorialStep <= 4) destination = GAME_CONFIG.cashierSpot;
+    else if (state.tutorialStep <= 4)
+      destination = this.departmentViews.length
+        ? guidanceTarget(state)?.position
+        : GAME_CONFIG.cashierSpot;
     const uncollected = CASH_POINTS.find(({ id }) => state.cashStacks[id].amount > 0);
     if (uncollected && state.tutorialStep >= 5) destination = uncollected.position;
     if (state.office.vault > 0) destination = OFFICE.vaultCollect;
