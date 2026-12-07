@@ -41,13 +41,15 @@ import { PRODUCTS, emptyItems, plotCount } from '../src/game/data/products';
 import { ACCOUNTANT_PAD, PURCHASE_PAD, purchasePadViews } from '../src/game/data/purchasePads';
 import { cartCapacity, upgradeById } from '../src/game/data/upgrades';
 import { orderedQueue } from '../src/game/systems/CustomerSystem';
+import { itemCount } from '../src/game/systems/InventorySystem';
 import { GameEngine } from '../src/game/systems/GameEngine';
 import { canStand, clearWalk, walkRoute } from '../src/game/systems/Navigation';
-import { createInitialState, validateSave } from '../src/game/systems/SaveSystem';
+import { SaveSystem, createInitialState, validateSave } from '../src/game/systems/SaveSystem';
 import { applyUpgradeEffects } from '../src/game/systems/UpgradeSystem';
 import type {
   CustomerData,
   GameState,
+  SaveRepository,
   MachineId,
   ProductId,
   UpgradeId,
@@ -418,13 +420,15 @@ describe('AP1D layout 7: source of truth', () => {
     expect(queueSlot(compact, 0)).toEqual(GAME_CONFIG.queueStart);
   });
 
-  it('runs Flight engines on layout 6 and AP1 engines on layout 7 unless told otherwise', () => {
-    expect(new GameEngine(createInitialState()).state.layoutVersion).toBe(FLIGHT_LAYOUT);
-    expect(new GameEngine(createInitialState(), { layout: 7 }).state.layoutVersion).toBe(6);
-    expect(new GameEngine(createInitialState(), { ap1: true }).state.layoutVersion).toBe(7);
-    expect(new GameEngine(createInitialState(), { ap1: true, layout: 6 }).state.layoutVersion).toBe(
-      6,
-    );
+  it('runs layout 7 only for an AP1 engine that asks for it explicitly (B4)', () => {
+    const layoutOf = (options?: ConstructorParameters<typeof GameEngine>[1]) =>
+      new GameEngine(createInitialState(), options).state.layoutVersion;
+    expect(layoutOf()).toBe(FLIGHT_LAYOUT);
+    expect(layoutOf({ layout: 7 })).toBe(FLIGHT_LAYOUT);
+    // The renderer still draws layout 6, so AP1 defaults to it.
+    expect(layoutOf({ ap1: true })).toBe(FLIGHT_LAYOUT);
+    expect(layoutOf({ ap1: true, layout: 6 })).toBe(FLIGHT_LAYOUT);
+    expect(layoutOf({ ap1: true, layout: 7 })).toBe(COMPACT_LAYOUT);
   });
 
   it('gives every geometry its own navigation key, across layouts and engines', () => {
@@ -545,7 +549,7 @@ describe('AP1D layout 7: B1 checkout queue for 50 customers', () => {
         state.customers.push(customer);
       }
       // Nobody serves for a minute: the snake fills completely.
-      const run = new GameEngine(state, { ap1: true });
+      const run = new GameEngine(state, { ap1: true, layout: COMPACT_LAYOUT });
       run.securityProtected = true;
       const misplaced: string[] = [];
       for (let t = 0; t < 60_000; t += 50) {
@@ -1003,7 +1007,7 @@ describe('AP1D layout 7: saves and transitions', () => {
     const raw = JSON.parse(JSON.stringify(saved)) as unknown;
     const loaded = validateSave(raw)!;
     expect(loaded.layoutVersion).toBe(6);
-    const engine = new GameEngine(loaded, { ap1: true });
+    const engine = new GameEngine(loaded, { ap1: true, layout: COMPACT_LAYOUT });
     engine.securityProtected = true;
     const { state } = engine;
     expect(state.layoutVersion).toBe(7);
@@ -1074,11 +1078,11 @@ describe('AP1D layout 7: saves and transitions', () => {
     expect(state.totalServed).toBeGreaterThan(served + 10);
   }, 120_000);
 
-  it('moves layout 7 back to layout 6 for comparison runs and Flight imports, losslessly', () => {
+  it('moves layout 7 back to layout 6 for default AP1 engines and Flight imports, losslessly', () => {
     const engine = market({ eggPlots: 1, corn: 1, expansion: 1, pasteMachine: 1, helpers: 2 });
     for (let t = 0; t < 60_000; t += 50) engine.update(50);
     const saved = engine.snapshot();
-    for (const options of [{ ap1: true, layout: 6 as const }, {}]) {
+    for (const options of [{ ap1: true }, { ap1: true, layout: 6 as const }, {}]) {
       const state = validateSave(JSON.parse(JSON.stringify(saved)))!;
       const back = new GameEngine(state, options).state;
       expect(back.layoutVersion).toBe(6);
@@ -1089,12 +1093,12 @@ describe('AP1D layout 7: saves and transitions', () => {
     }
   });
 
-  it('starts new and legacy AP1 markets on layout 7', () => {
+  it('starts new and legacy AP1 markets on layout 7 when the engine asks for it', () => {
     const legacy = { ...createInitialState(), layoutVersion: 5 } as unknown;
     const state = validateSave(JSON.parse(JSON.stringify(legacy)))!;
     expect(state.layoutVersion).toBe(6);
     expect(state.upgrades.eggPlots).toBe(1);
-    const engine = new GameEngine(state, { ap1: true });
+    const engine = new GameEngine(state, { ap1: true, layout: COMPACT_LAYOUT });
     expect(engine.state.layoutVersion).toBe(7);
     expect(canStand(engine.state, engine.state.player, 'manager')).toBe(true);
     expect(JSON.parse(JSON.stringify(engine.snapshot())).layoutVersion).toBe(7);
@@ -1136,4 +1140,184 @@ describe('AP1D layout 7: saves and transitions', () => {
       }
     }
   }, 60_000);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The real save and load chain: SaveSystem → GameEngine, as src/main.ts wires it.
+
+type EngineOptions = NonNullable<ConstructorParameters<typeof GameEngine>[1]>;
+/** localStorage stand-in with the same keys main.ts uses. */
+function memoryStore(): SaveRepository & { values: Map<string, string> } {
+  const values = new Map<string, string>();
+  return {
+    values,
+    read: () => values.get('save') ?? null,
+    write: (value) => void values.set('save', value),
+    clear: () => void values.delete('save'),
+    backup: (value) => void values.set('backup', value),
+    readBackup: () => values.get('backup') ?? null,
+    backupRecovery: (value) => void values.set('recovery', value),
+    readRecovery: () => values.get('recovery') ?? null,
+  };
+}
+/** One page load: `new GameEngine(save.load(), options)`, the only construction in main.ts. */
+function boot(store: SaveRepository, options: EngineOptions) {
+  const save = new SaveSystem(store);
+  const engine = new GameEngine(save.load(), options);
+  engine.securityProtected = true;
+  return { save, engine };
+}
+const places = (state: GameState) => ({
+  player: { ...state.player },
+  customers: state.customers.map((c) => [c.id, c.state, Math.round(c.x), Math.round(c.y)]),
+  workers: state.workers.map((w) => [w.id, w.task, w.product, Math.round(w.x), Math.round(w.y)]),
+});
+/** Goods and progress a layout change must never touch. */
+const GOODS = [
+  'money',
+  'xp',
+  'totalServed',
+  'totalEarned',
+  'totalWalkouts',
+  'upgrades',
+  'inventory',
+  'shelves',
+  'farms',
+  'machines',
+  'cashStacks',
+  'checkoutProgress',
+  'driveThroughOrders',
+  'departments',
+  'career',
+] as const;
+/** Goods are kept exactly; walking paths may be planned anew. */
+function expectSameGoods(actual: GameState, expected: GameState): void {
+  for (const key of GOODS) expect(actual[key], key).toEqual(expected[key]);
+  const office = (s: GameState) => ({
+    vault: s.office.vault,
+    carrying: s.office.accountant.carrying,
+    phase: s.office.accountant.phase,
+    target: s.office.accountant.target,
+  });
+  expect(office(actual), 'office').toEqual(office(expected));
+}
+/** Where a helper's job takes place, as WorkerSystem walks to it. */
+function jobSpot(state: GameState, worker: GameState['workers'][number]): Vec2 | null {
+  if (worker.task === 'idle' || !worker.product) return null;
+  if (worker.task === 'harvest') return plotAt(state, worker.product, worker.plotIndex ?? 0);
+  if (worker.task === 'stock') return standSpot(state, worker.product, 65);
+  return worker.machine ? machineLoadingSpot(state, worker.machine) : null;
+}
+
+describe('AP1D layouts: the save and load chain of main.ts', () => {
+  it('keeps existing Flight and AP1 saves on layout 6, unchanged, in default engines (B4)', () => {
+    for (const options of [{}, { ap1: true }] as EngineOptions[]) {
+      const store = memoryStore();
+      const first = boot(store, options);
+      Object.assign(first.engine.state.upgrades, { eggPlots: 1, cashier: 1, helpers: 2, carts: 6 });
+      applyUpgradeEffects(first.engine.state);
+      if (options.ap1) first.engine.state.departments.tomato.staff = 1;
+      for (let t = 0; t < 90_000; t += 50) first.engine.update(50);
+      expect(first.save.save(first.engine.snapshot())).toBe(true);
+      const stored = store.read()!;
+      expect(JSON.parse(stored).layoutVersion).toBe(6);
+      const loaded = validateSave(JSON.parse(stored))!;
+      // Reload: same layout, nobody moved, nothing converted.
+      const second = boot(store, options);
+      expect(second.save.status).toBe('loaded');
+      expect(second.engine.state.layoutVersion).toBe(6);
+      expect(places(second.engine.state)).toEqual(places(loaded));
+      expectSameGoods(second.engine.state, loaded);
+      // The next autosave loads to the same state again (the chain is stable).
+      expect(second.save.save(second.engine.snapshot())).toBe(true);
+      expect(validateSave(JSON.parse(store.read()!))).toEqual(loaded);
+    }
+  });
+
+  it('moves an AP1C save to layout 7 once when the engine opts in: goods kept, helper jobs planned anew', () => {
+    const store = memoryStore();
+    expect(new SaveSystem(store).save(busyAp1cMarket().snapshot())).toBe(true);
+    const saved = validateSave(JSON.parse(store.read()!))!;
+    expect(saved.layoutVersion).toBe(6);
+    const { save, engine } = boot(store, { ap1: true, layout: COMPACT_LAYOUT });
+    const { state } = engine;
+    expect(state.layoutVersion).toBe(7);
+    // Kept exactly: money, goods, progress, services and orders.
+    expectSameGoods(state, saved);
+    expect(state.customers.map((c) => [c.id, c.state, c.basket])).toEqual(
+      saved.customers.map((c) => [c.id, c.state, c.basket]),
+    );
+    // Helpers keep every carried item. Jobs are not part of a save: validateSave restarts every
+    // helper idle (as for layout 6), and WorkerSystem plans new jobs on the new map.
+    expect(saved.workers.length).toBeGreaterThan(0);
+    for (const worker of state.workers) {
+      const before = saved.workers.find((w) => w.id === worker.id)!;
+      expect(worker.basket, `helper ${worker.id} goods`).toEqual(before.basket);
+      expect(worker.task, `helper ${worker.id} job`).toBe('idle');
+      expect(canStand(state, worker), `helper ${worker.id}`).toBe(true);
+    }
+    expect(saved.workers.some((w) => itemCount(w.basket) > 0)).toBe(true);
+    const working = new GameEngine(structuredClone(state), { ap1: true, layout: COMPACT_LAYOUT });
+    working.securityProtected = true;
+    for (let t = 0; t < 5_000; t += 50) working.update(50);
+    const jobs = working.state.workers.filter((w) => w.task !== 'idle');
+    expect(jobs.length).toBeGreaterThan(0);
+    for (const worker of jobs) {
+      const spot = jobSpot(working.state, worker);
+      if (spot) expect(worker.target, `helper ${worker.id} new job`).toEqual(spot);
+    }
+    // Autosave, then a page reload with the same options: no second conversion.
+    expect(save.save(engine.snapshot())).toBe(true);
+    expect(JSON.parse(store.read()!).layoutVersion).toBe(7);
+    const reloaded = boot(store, { ap1: true, layout: COMPACT_LAYOUT });
+    expect(reloaded.engine.state.layoutVersion).toBe(7);
+    expect(places(reloaded.engine.state)).toEqual(places(state));
+    // Play on after the reload: nothing bought by itself, orders keep being paid.
+    const upgrades = { ...reloaded.engine.state.upgrades };
+    const served = reloaded.engine.state.totalServed;
+    for (let t = 0; t < 60_000; t += 50) {
+      reloaded.engine.update(50);
+      const events = reloaded.engine.drainEvents();
+      expect(events.some((e) => e.type === 'upgrade' || e.padPurchase)).toBe(false);
+    }
+    expect(reloaded.engine.state.upgrades).toEqual(upgrades);
+    expect(reloaded.engine.state.totalServed).toBeGreaterThan(served + 5);
+    // A default AP1 engine (layout 7 not enabled) takes the save back to layout 6, losslessly.
+    expect(reloaded.save.save(reloaded.engine.snapshot())).toBe(true);
+    const lastSave = validateSave(JSON.parse(store.read()!))!;
+    const back = boot(store, { ap1: true }).engine.state;
+    expect(back.layoutVersion).toBe(6);
+    expectSameGoods(back, lastSave);
+    for (const actor of [back.player, ...back.customers, ...back.workers])
+      expect(canStand(back, actor, 'manager')).toBe(true);
+  }, 120_000);
+
+  it('uses the engine option for imports, restores and resets as well', () => {
+    const source = boot(memoryStore(), { ap1: true, layout: COMPACT_LAYOUT });
+    for (let t = 0; t < 30_000; t += 50) source.engine.update(50);
+    const backup = source.save.export(source.engine.snapshot());
+    // Another market imports the backup: restore writes the validated save, then main.ts reloads.
+    const store = memoryStore();
+    const target = boot(store, { ap1: true });
+    expect(target.save.save(target.engine.snapshot())).toBe(true);
+    const ownSave = store.read();
+    expect(target.save.previewImport(backup).layoutVersion).toBe(7);
+    expect(target.save.restore(backup)).toBe(true);
+    expect(target.save.previousBackup()).toBe(ownSave);
+    for (const [options, layout] of [
+      [{ ap1: true, layout: COMPACT_LAYOUT }, 7],
+      [{ ap1: true }, 6],
+      [{}, 6],
+    ] as Array<[EngineOptions, number]>) {
+      const { engine } = boot(store, options);
+      expect(engine.state.layoutVersion).toBe(layout);
+      expect(engine.state.money).toBe(source.engine.state.money);
+      expect(engine.state.upgrades).toEqual(source.engine.state.upgrades);
+    }
+    // Reset (and restart): a fresh market on the engine's layout.
+    expect(target.save.reset()).toBe(true);
+    expect(boot(store, { ap1: true, layout: COMPACT_LAYOUT }).engine.state.layoutVersion).toBe(7);
+    expect(boot(store, { ap1: true }).engine.state.layoutVersion).toBe(6);
+    expect(boot(store, { ap1: true }).save.status).toBe('idle');
+  });
 });

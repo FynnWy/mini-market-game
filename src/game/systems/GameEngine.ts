@@ -62,15 +62,16 @@ export interface GameEngineOptions {
   /** AP1 department prototype with active demand (default off: Flight Edition behavior). */
   ap1?: boolean;
   /**
-   * AP1 only: the world layout, 7 (compact growth, default) or 6 (AP1C map, for comparison
-   * runs). Flight Edition engines always use layout 6. A save in the other layout is moved
-   * once, here, keeping its economy; see migrateLayout.ts.
+   * AP1 only: the world layout. 6 (the AP1C map, which the renderer draws) is the default;
+   * layout 7 (compact growth) runs only when asked for explicitly, until the renderer draws it.
+   * Flight Edition engines always use layout 6. A save in the other layout is moved once, here,
+   * keeping its economy; see migrateLayout.ts.
    */
   layout?: LayoutVersion;
 }
-/** The layout an engine with these options runs on. */
+/** The layout an engine with these options runs on: 7 only for `{ ap1: true, layout: 7 }`. */
 export const engineLayout = (options: GameEngineOptions = {}): LayoutVersion =>
-  options.ap1 ? (options.layout ?? COMPACT_LAYOUT) : FLIGHT_LAYOUT;
+  options.ap1 && options.layout === COMPACT_LAYOUT ? COMPACT_LAYOUT : FLIGHT_LAYOUT;
 type BlockedInteraction = GameEvent & { zone: string };
 
 /** The renderer owns no game rules. This headless simulation runs in browser and tests. */

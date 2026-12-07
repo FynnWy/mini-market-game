@@ -328,6 +328,8 @@ export interface WalkHarvestEvent {
 export interface GameEvent {
   walkHarvest?: WalkHarvestEvent;
   sale?: { amount: number; cashPoint: CashPointId; stackBefore: number };
+  /** Amount already debited for a successful walk-on purchase, at the event position. */
+  padPurchase?: { amount: number };
   /** Committed AP1 department upgrade, on an `upgrade` event. */
   department?: { id: DepartmentId; kind: DepartmentUpgrade; oldStage: number; newStage: number };
   cashPickup?:

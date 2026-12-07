@@ -1,6 +1,6 @@
 # AP1D-A — Layout contract, layout version 7
 
-Status: **approved and implemented (step 2).** Layout 7 is the AP1 world (`features.ap1`). The Flight Edition stays on layout 6, unchanged. Proposal baseline: `main` @ `3ff9397e0640ea63d23844c448dce24d037c5453`.
+Status: **approved and implemented (step 2).** Layout 7 is the AP1 compact world. It runs only when an AP1 engine asks for it explicitly with `{ ap1: true, layout: 7 }`. Every engine without that option, Flight and the AP1 playtest included, runs layout 6, which the renderer draws today (B4, section 12). The Flight Edition stays on layout 6, unchanged. Proposal baseline: `main` @ `3ff9397e0640ea63d23844c448dce24d037c5453`.
 
 The single source of truth is [`src/game/data/layout.ts`](../src/game/data/layout.ts). Engine, navigation, purchase pads, saves and the headless bot read every layout position from it. Three test files cover it:
 
@@ -8,13 +8,14 @@ The single source of truth is [`src/game/data/layout.ts`](../src/game/data/layou
   - the 50-slot checkout queue (B1);
   - purchase orders and reachability (B2);
   - routes between the real interaction points (B3);
-  - save migration and unlock transitions.
+  - save migration and unlock transitions;
+  - the real save and load chain, `SaveSystem` → `GameEngine`, as `main.ts` wires it (section 6).
 - [`tests/flight-layout-snapshot.test.ts`](../tests/flight-layout-snapshot.test.ts) compares layout 6 with a snapshot recorded before the module existed.
 - [`tests/ap1d-layout-sim.test.ts`](../tests/ap1d-layout-sim.test.ts) is the opt-in simulation report (section 11).
 
 ## 1. Summary
 
-- **Scope:** layout version 7 applies to the AP1 build only (`features.ap1`). The Flight Edition keeps layout version 6, unchanged (snapshot test).
+- **Scope:** layout version 7 applies to the AP1 build only, and only when the engine is built with `{ ap1: true, layout: 7 }`. Until then AP1 runs layout 6 (B4). The Flight Edition keeps layout version 6, unchanged (snapshot test).
 - **Starter:** the start is the old shop corner around the entrance, checkout and tomato stand (760 × 340 px plus the checkout snake). The tomato field moves straight south of the entrance. Every adjacent starter leg is at most 3.0 s. The core loop drops from **8.3 s to 6.3 s** by engine route, and from 8.4 s to 6.4 s when the engine walks it.
 - **Growth:** the store grows by six fixed zones. Each one opens with a purchase that already exists:
   - eggs or corn;
@@ -32,7 +33,7 @@ The single source of truth is [`src/game/data/layout.ts`](../src/game/data/layou
   - drive-through, customer spawn and exit.
 - **Unchanged rules:** no new products, costs, prices, demand, staff speeds, customer numbers or level gates. Section 9 lists the approved decisions.
 - **Results:** layout 7 serves 22–29 % more orders in the first 20 min, with no walkouts (section 11). Premium Brand arrives about 15 min earlier: a risk for AP2, which this PR does not touch (section 10).
-- **Integration:** `main.ts` needs no change, and section 12 documents the interface. The renderer still draws layout 6 until AP1D-B.
+- **Integration:** `main.ts` needs no change, and section 12 documents the interface. Today's call, `{ ap1: ap1Test }`, keeps every build on layout 6, which the renderer draws. Layout 7 is switched on later, together with the renderer (AP1D-B), by adding `layout: 7` to that call.
 
 | Start (starter shop only)          | Eggs and corn (market aisle open)  | All four expansions and the second checkout |
 | ---------------------------------- | ---------------------------------- | ------------------------------------------- |
@@ -255,28 +256,34 @@ The proposal's single `layoutFor(state)` object became a set of accessors, so co
 | Headless bot               | **Switched:** `tests/sim/marketBot.ts` reads its targets through `farmSpot`, `standSpot`, `machineSpot` and `trashPosition`. Policy and decisions are unchanged.                                                                                                                                                                                                               |
 | Renderer (AP1D-B, ChatGPT) | **Still layout 6.** These files read the static positions and must move to the accessors above: `WorldRenderer` (`STORE_WALLS`, `queuePosition`, `shelfStandSpot`), `StoreDisplays` (`product.shelf`, `plotPosition`, `machine.position`, stand-spot helpers), `PurchasePadDisplays` (`LOCKED_AREAS`), `Hud` (`GAME_CONFIG.trash`). Pads already come from `purchasePadViews`. |
 
-**Until AP1D-B lands, an AP1 build draws layout-6 walls and stands while the engine runs layout 7.** The integration developer can keep the AP1 playtest on AP1C until then (section 12).
+**Engine and renderer stay on the same map.** Layout 7 runs only with the explicit engine option `layout: 7` (B4). `main.ts` does not pass it, so every build that people play runs layout 6, the map the renderer draws. The option is switched on together with the renderer in AP1D-B (section 12).
 
 ## 6. Save migration (MAP-04)
 
-- **One conversion point.** The `GameEngine` constructor compares the state's `layoutVersion` with the layout it runs. On a mismatch it calls `relayout(state, target)` once, before any system is created:
-  - Flight engines run 6;
-  - AP1 engines run 7 unless `options.layout` says 6.
+- **One conversion point.** The `GameEngine` constructor compares the state's `layoutVersion` with the layout it runs (`engineLayout(options)`). On a mismatch it calls `relayout(state, target)` once, before any system is created:
+  - Flight engines always run 6;
+  - AP1 engines run 6 by default, and 7 only with `options.layout: 7` (B4).
 
   Every way into a game builds a new engine from a validated state: load, import, restore, reset and restart. So every path converts exactly once, and the next save records the new version.
 
-- **`validateSave`** keeps `layoutVersion` 6 and 7 as stored. Older saves (< 6) run the existing legacy migration to 6. An AP1 engine then takes them on to 7, so no save is migrated twice in one step.
-- **What `relayout` keeps:** everything except positions and walking paths:
+- **`validateSave`** keeps `layoutVersion` 6 and 7 as stored. Older saves (< 6) run the existing legacy migration to 6. An AP1 engine with `layout: 7` then takes them on to 7, so no save is migrated twice in one step.
+- **Kept exactly (goods and progress):**
   - money, vault, cash piles, goods and shelf stock;
+  - the goods each helper carries (basket), and the cash the accountant carries;
   - upgrades, levels, XP, orders and career;
   - department and service state, checkout and drive-through progress;
-  - helper baskets and jobs.
+  - shoppers' baskets and states (waiting, queueing, paying).
 
   Plot and machine state is keyed by index and id, so it carries over unchanged.
 
+- **Planned anew (staff jobs and walking paths):**
+  - **Helper jobs are not part of a save.** `validateSave` restarts every helper as `idle` on every load and keeps its basket (existing behaviour, not new in AP1D). `WorkerSystem` then gives each helper a new job on the layout the engine runs, so after a real load every job target is a layout-7 field, stocking spot or loading side.
+  - **Walking paths** of shoppers, helpers, thief, police and accountant are planned again from their current position. The player keeps its position.
+  - `relayout`'s job handling below only matters for a state that is still in memory with a job (tests, or a future caller that skips `validateSave`).
+
 - **What `relayout` moves:**
   - **Player:** stays where it is, unless unreachable, then moves to the player start.
-  - **Helpers:** keep goods and job. An unreachable helper restarts at the hub. A helper whose job target moved (plot, stocking spot or loading side) is planned again to the new target. If that target cannot be reached, the helper drops the job but keeps its goods. Every other helper repairs its walk.
+  - **Helpers:** always keep their goods. An unreachable helper restarts at the hub. For an in-memory state with a job: a helper whose job target moved (plot, stocking spot or loading side) is sent to the new target; if that target cannot be reached, it drops the job but keeps its goods. Every other helper repairs its walk.
   - **Queue:**
     - shoppers whose slot did not move only repair their walk;
     - shoppers walking to the queue get the new approach lanes;
@@ -287,13 +294,17 @@ The proposal's single `layoutFor(state)` object became a set of accessors, so co
 - **No phantom purchases.** A pad that appears under the player after a load or a move does not fire until the player steps off and back on.
 - **Tests** (`tests/ap1d-layout.test.ts`, "saves and transitions"):
   - **A busy AP1C save** after four minutes of play: queue, shoppers at stands, helpers on jobs, drive-through and accountant hired.
-    - It goes through `snapshot`, JSON and `validateSave`, then into an AP1 engine.
+    - It goes through `snapshot`, JSON and `validateSave`, then into an AP1 engine with `layout: 7`.
     - Economy, goods, progress, baskets and shopper states stay identical, and nobody stands in a solid.
     - The queue stands in its slots, a paying shopper keeps paying, and the save stays on 7.
     - After 90 s nothing has been bought and more than 10 orders are paid.
-  - **The way back:** layout 7 → 6 for comparison runs and for a Flight engine, losslessly.
-  - **Legacy saves:** they go 5 → 6 → 7, and a new AP1 market saves 7.
+  - **The way back:** layout 7 → 6 for default AP1 engines and for a Flight engine, losslessly.
+  - **Legacy saves:** they go 5 → 6 → 7 when the engine asks for 7, and a new AP1 market then saves 7.
   - **Repairs on purchase:** the player stands on a new wall, and helpers and shoppers are walking while zones open.
+- **Tests of the real chain** (`tests/ap1d-layout.test.ts`, "the save and load chain of main.ts"). These use `SaveSystem` with an in-memory store and build each engine as `new GameEngine(save.load(), options)`, like `main.ts`:
+  - **Existing saves (B4):** Flight and AP1 saves, written by default engines, load on layout 6 with every position and all goods unchanged. The next autosave stays on 6.
+  - **Opt-in to 7:** a busy AP1C save loads into `{ ap1: true, layout: 7 }` once. Goods and progress equal the stored save, and helpers keep their baskets. Helpers start idle and take new jobs whose targets are layout-7 spots. The autosave records 7, and reloading changes no position. 60 s of play buy nothing and serve orders. Loading that save into a default AP1 engine returns it to 6 with the same goods.
+  - **Import, restore and reset:** each follows the engine option, 7 with `layout: 7` and 6 without it. `restore` keeps the previous backup.
 - **Flight saves:** stay on layout 6. The Flight build never reads `.ap1` saves, and the AP1 build never writes the Flight key (the existing isolation).
 
 ## 7. Route measurements (MAP-01, MAP-06, B3)
@@ -424,7 +435,7 @@ After every purchase, and in 13 fixed building states, the tests check:
 1. **Shared geometry:**
    - `layout.ts` (section 5) is in place, and engine, navigation, pads, career targets, insights and the bot read it;
    - Flight stays on the layout-6 constants, guarded by `tests/flight-layout-snapshot.test.ts`.
-2. **Saves:** AP1 runs layout 7, with a one-time conversion in the engine constructor (section 6).
+2. **Saves:** an AP1 engine with `layout: 7` runs layout 7, with a one-time conversion in the engine constructor (section 6). Without the option every engine runs layout 6 (B4).
 3. **Transition repair** on purchase and on load, with tests:
    - first and later expansion;
    - an occupied boundary;
@@ -527,14 +538,16 @@ The two runs diverge because the bot invests what it earns, so the 20 min tables
    - reset and restart.
 2. **Options.**
    - `ap1: false` (Flight) always runs layout 6, and `layout` is ignored.
-   - `ap1: true` runs layout 7 by default. `layout: 6` keeps the AP1 build on the AP1C map, for comparison runs or until AP1D-B renders layout 7.
-   - Today's call, `{ ap1: ap1Test }`, therefore already gives Flight 6 and the AP1 playtest 7.
+   - `ap1: true` runs layout 6 by default, the AP1C map the renderer draws.
+   - `ap1: true, layout: 7` runs layout 7. This is the only way to activate it (B4). Tests and simulations pass it explicitly.
+   - Today's call, `{ ap1: ap1Test }`, therefore gives Flight 6 and the AP1 playtest 6. Existing Flight and AP1 saves load unchanged.
 3. **Saves.**
    - `validateSave` keeps the stored version (6 or 7).
    - The constructor converts once if it differs from the engine's layout. The next autosave records the new version.
+   - Goods and progress are kept exactly. Helper jobs and walking paths are planned anew on load (section 6).
    - Switching the option back converts back losslessly. Nothing else in `main.ts` needs to know the layout.
 4. **Navigation cache.** It is process-wide but keyed by `geometryKey(state)`, which starts with the layout version. Flight and AP1 engines, test runs, and states before and after any purchase never share a graph.
 
    The old key ignored the egg stand. A Flight graph built before the coop purchase could survive it, so shoppers could walk through the new egg stand. That is fixed for both layouts. The fix changes the Flight simulation slightly (one headless run: 98 → 96 orders), and the static Flight geometry is byte-identical.
 
-5. **Rendering (AP1D-B).** The renderer still draws layout-6 positions (section 5). Until it reads the `layout.ts` accessors, `main.ts` should pass `layout: 6` to AP1 builds that people play.
+5. **Rendering and activation (AP1D-B).** The renderer still draws layout-6 positions (section 5). Layout 7 is activated together with the renderer integration: the renderer reads the `layout.ts` accessors, and `main.ts` adds `layout: 7` to the AP1 call, `{ ap1: ap1Test, layout: ap1Test ? 7 : undefined }` or equivalent. Until then nothing needs to change.

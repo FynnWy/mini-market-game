@@ -51,7 +51,7 @@ export function runBranch(
     policy: 'idle' | 'active';
     minutes: number;
     adjust?: (state: GameState) => void;
-    /** AP1 world layout (default 7); 6 replays the AP1C map. */
+    /** AP1 world layout: 6 (AP1C map, the default) or 7 (compact growth). */
     layout?: LayoutVersion;
   },
 ): BranchResult {

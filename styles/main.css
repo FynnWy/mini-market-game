@@ -2712,3 +2712,51 @@ button.basket-heading > span:first-child {
     visibility: hidden;
   }
 }
+
+/* The AP1 playtest keeps the world in view. Details remain a tap away. */
+.arcade-ap1 .hud-left {
+  display: grid;
+  grid-template-columns: max-content auto;
+  align-items: start;
+  gap: 7px;
+}
+.arcade-ap1 .hud-left > [role='timer'],
+.arcade-ap1 #cash-ready {
+  grid-column: 1 / -1;
+}
+.arcade-ap1 .level-card,
+.arcade-ap1 .inventory-items,
+.arcade-ap1 .manage-button > span {
+  display: none;
+}
+.arcade-ap1 .manage-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px;
+  background: #fffdf2;
+  color: #295943;
+}
+.arcade-ap1 .basket-card {
+  min-width: 0;
+  padding: 5px 9px;
+}
+.arcade-ap1 .basket-heading {
+  min-height: 34px;
+}
+.arcade-ap1 .basket-heading > span:first-child {
+  font-size: 0;
+}
+.arcade-ap1 .basket-card.basket-empty .basket-heading[aria-expanded='false'] #basket-count {
+  display: none;
+}
+.arcade-ap1 .objective:not(.local-hint) #objective-text span {
+  display: none;
+}
+.arcade-ap1 .objective {
+  padding: 8px 12px;
+}
+.arcade-ap1 .goal-guide > span {
+  border-color: #fffdf3;
+  background: #f9cc48;
+  box-shadow: 0 2px 4px #56380035;
+}

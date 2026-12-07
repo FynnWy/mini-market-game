@@ -20,7 +20,7 @@ import {
 } from 'three';
 import type { BufferGeometry, Material, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { DEPARTMENT_SERVICE_RADIUS, type DepartmentView } from '../data/departments';
+import { ap1Enabled, DEPARTMENT_SERVICE_RADIUS, type DepartmentView } from '../data/departments';
 import { guidanceTarget } from '../systems/BusinessInsights';
 import { DepartmentDisplays } from './world/DepartmentDisplays';
 import { CheckoutQueueCue } from './world/CheckoutQueueCue';
@@ -44,6 +44,7 @@ import { PurchasePadDisplays } from './world/PurchasePadDisplays';
 import { purchasePadViews, type PurchasePadView } from '../data/purchasePads';
 import { CHECKOUT_TRAY_HEIGHT, VAULT_CASH_STACK } from './world/CashVisuals';
 import { RewardEffects } from './world/RewardEffects';
+import { PlayerCash } from './world/PlayerCash';
 import { CASH_POINTS, cashPosition } from '../data/cashPoints';
 import type { CharacterModel } from './Models';
 import { block, disc, label, material, PALETTE as C, ring, sphere } from './world/WorldKit';
@@ -150,6 +151,7 @@ export class WorldRenderer {
   readonly scene = new Scene();
   readonly camera = new OrthographicCamera();
   private readonly player: CharacterModel;
+  private playerCash?: PlayerCash;
   private readonly playerTray: ReturnType<Group['getObjectByName']>;
   private readonly cashier: CharacterModel;
   private readonly customers: CustomerVisual[] = [];
@@ -209,7 +211,10 @@ export class WorldRenderer {
   private lowPower = false;
   private brand?: WorldLabel;
 
-  constructor(private readonly host: HTMLElement) {
+  constructor(
+    private readonly host: HTMLElement,
+    arcade = false,
+  ) {
     this.renderer = new WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -229,7 +234,7 @@ export class WorldRenderer {
     sun.castShadow = false;
     this.scene.add(sun);
     this.drawEnvironment();
-    this.drawMarket();
+    this.drawMarket(arcade);
     this.trashProgress = this.drawTrashBin();
     this.batchStaticWorld();
     this.rewards = new RewardEffects(this.scene);
@@ -399,11 +404,10 @@ export class WorldRenderer {
     pads: readonly PurchasePadView[] = purchasePadViews(state),
   ): void {
     this.lastState = state;
+    const prototype = ap1Enabled(state);
     const department = this.departmentViews[0];
-    const pendingService = Boolean(department && state.departments.tomato.services.length);
     const serviceCue = Boolean(
-      department?.stock &&
-      (department.waitingCustomers || department.activeServices || pendingService),
+      department?.stock && (department.waitingCustomers || department.activeServices),
     );
     const atService = Boolean(
       department &&
@@ -415,7 +419,6 @@ export class WorldRenderer {
     this.departmentDisplays.update(this.departmentViews, timeMs, {
       lowPower: state.lowPower,
       reducedMotion: this.departmentReducedMotion,
-      pendingService,
       atService,
     });
     this.checkoutCue.update(
@@ -439,16 +442,36 @@ export class WorldRenderer {
     const moving = Math.hypot(dx, dy) > 0.03;
     this.player.group.position.copy(toWorld(state.player));
     if (moving) this.player.setFacing(dx, dy);
-    this.player.setInventory(this.visibleInventory(state.inventory, timeMs));
+    this.player.setInventory(
+      this.visibleInventory(state.inventory, timeMs),
+      prototype
+        ? { lowPower: state.lowPower, reducedMotion: this.departmentReducedMotion }
+        : undefined,
+    );
     this.player.animate(timeMs, moving);
     this.previousPlayer = { ...state.player };
     const marker = this.scene.getObjectByName('player-marker')!;
     marker.position.set(this.player.group.position.x, 0.079, this.player.group.position.z);
     this.cashier.group.visible = state.cashier;
     this.cashier.animate(timeMs, false);
-    this.cashTarget.copy(this.player.group.position);
-    this.cashTarget.y += PLAYER_HAND_HEIGHT;
-    this.rewards.update(timeMs, this.cashTarget, state.cashStacks);
+    const cash = prototype ? (this.playerCash ??= new PlayerCash(this.player.group)) : undefined;
+    if (cash) cash.target(this.cashTarget);
+    else {
+      this.cashTarget.copy(this.player.group.position);
+      this.cashTarget.y += PLAYER_HAND_HEIGHT;
+    }
+    this.rewards.update(
+      timeMs,
+      this.cashTarget,
+      state.cashStacks,
+      prototype && this.departmentReducedMotion,
+    );
+    cash?.update(
+      Math.max(0, state.money - this.rewards.pendingPickupAmount()),
+      timeMs,
+      state.lowPower,
+      this.departmentReducedMotion,
+    );
     this.cashDisplays.update(state, timeMs, this.rewards);
     if (state.upgrades.secondCashier && !this.secondCheckout) {
       const checkout = this.drawCheckout(true);
@@ -603,8 +626,14 @@ export class WorldRenderer {
       (1 - Math.exp(-Math.min(100, Math.max(0, deltaMs)) / 120));
     this.storeDoorLeft.position.x = -0.34 - this.storeDoorOpen * 0.62;
     this.storeDoorRight.position.x = 0.34 + this.storeDoorOpen * 0.62;
-    this.displays.update(state, timeMs, Boolean(department), serviceCue);
-    this.purchasePads.update(state, pads, deltaMs);
+    this.displays.update(
+      state,
+      timeMs,
+      Boolean(department),
+      serviceCue,
+      this.departmentReducedMotion,
+    );
+    this.purchasePads.update(state, pads, deltaMs, this.departmentReducedMotion);
     while (this.workers.length < state.workers.length) {
       const model = createCharacter(
         'cashier',
@@ -782,6 +811,15 @@ export class WorldRenderer {
     if (event.cashPickup?.source === 'register')
       this.rewards.clearDeposits(event.cashPickup.cashPoint);
     if (reducedMotion) return false;
+    if (event.padPurchase && ap1Enabled(this.lastState) && this.playerCash) {
+      const from = this.playerCash.target(new Vector3());
+      // An upgrade can relocate a player who stood inside newly constructed scenery.
+      const position = toWorld(this.lastState.player);
+      from.x += position.x - this.player.group.position.x;
+      from.z += position.z - this.player.group.position.z;
+      this.rewards.purchase(event.padPurchase.amount, from, toWorld(event, 0.18), time, lowPower);
+      return false;
+    }
     if (event.cashPickup) {
       const vault = event.cashPickup.source === 'vault';
       return this.rewards.fly(
@@ -940,6 +978,7 @@ export class WorldRenderer {
     const uncollected = CASH_POINTS.find(({ id }) => state.cashStacks[id].amount > 0);
     if (uncollected && state.tutorialStep >= 5) destination = uncollected.position;
     if (state.office.vault > 0) destination = OFFICE.vaultCollect;
+    if (ap1Enabled(state)) destination = undefined;
     if (
       state.security.thief &&
       ['APPROACHING', 'STEALING', 'FLEEING'].includes(state.security.thief.phase)
@@ -1029,7 +1068,7 @@ export class WorldRenderer {
     });
   }
 
-  private drawMarket(): void {
+  private drawMarket(arcade: boolean): void {
     const bounds = GAME_CONFIG.storeBounds;
     const center = toWorld({
       x: (bounds.left + bounds.right) / 2,
@@ -1038,13 +1077,14 @@ export class WorldRenderer {
     block(this.scene, center.x, -0.015, center.z, 20, 0.12, 9.7, C.cream).name =
       'compact-store-floor';
     block(this.scene, center.x, 0.05, center.z, 19.8, 0.015, 9.5, C.tile);
+    const grout = arcade ? 0xebe7db : C.grout;
     for (let x = 130; x < 2090; x += 55) {
       const p = toWorld({ x, y: 615 });
-      block(this.scene, p.x, 0.062, p.z, 0.01, 0.009, 9.45, C.grout, false);
+      block(this.scene, p.x, 0.062, p.z, 0.01, 0.009, 9.45, grout, false);
     }
     for (let y = 150; y < 1090; y += 55) {
       const p = toWorld({ x: 1100, y });
-      block(this.scene, p.x, 0.062, p.z, 19.8, 0.009, 0.01, C.grout, false);
+      block(this.scene, p.x, 0.062, p.z, 19.8, 0.009, 0.01, grout, false);
     }
     for (const wall of STORE_WALLS) {
       const p = toWorld({ x: (wall.left + wall.right) / 2, y: (wall.top + wall.bottom) / 2 });

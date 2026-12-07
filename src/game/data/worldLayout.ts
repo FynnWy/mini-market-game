@@ -4,7 +4,7 @@ import type { Vec2 } from '../types';
  * Layout primitives and the layout-6 (Flight Edition) store walls. What blocks walking in a
  * given state, for either layout, comes from layoutSolids() in layout.ts.
  */
-/** Layout of new markets and of every Flight Edition save; AP1 engines move to layout 7. */
+/** Layout of new markets and of every engine by default; only `{ ap1: true, layout: 7 }` moves to 7. */
 export const LAYOUT_VERSION = 6 as const;
 export interface Rect {
   left: number;

@@ -12,8 +12,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import type { CharacterModel } from './Models';
 import { ReachMotion } from './ReachMotion';
-import { placePlayerGoods } from './CarriedGoods';
-import { PRODUCTS } from '../data/products';
+import { CarriedGoods } from './CarriedGoods';
 import type { ProductId } from '../types';
 
 const CLIPS = ['Idle', 'Walk', 'CarryIdle', 'CarryWalk'] as const;
@@ -90,12 +89,8 @@ export function createPlayerCharacter(
     side.position.set(s * 0.149, 0.022, 0);
     cargo.add(side);
   }
-  const contents = new Group();
-  contents.name = 'player-tray-items';
-  cargo.add(contents);
-  const pool = new Map<ProductId, Group[]>();
-  let inventoryKey = '';
-  let carrying = false;
+  const goods = new CarriedGoods(createProduce);
+  cargo.add(goods.contents);
   let lastTime: number | undefined;
   let facing = 0;
   let walkWeight = 0;
@@ -115,6 +110,8 @@ export function createPlayerCharacter(
       if (Math.hypot(dx, dy) > 0.00001) facing = Math.atan2(dx, dy);
     },
     animate(time, moving) {
+      goods.animate(time);
+      cargo.visible = goods.visible;
       const dt = lastTime === undefined ? 0 : Math.max(0, Math.min(0.1, (time - lastTime) / 1000));
       const distance = lastTime === undefined ? 0 : group.position.distanceTo(previous);
       lastTime = time;
@@ -124,7 +121,7 @@ export function createPlayerCharacter(
       phase = (phase + traveled / 0.48) % 1;
       idleTime += dt * 0.48;
       walkWeight += ((traveled > 0.00001 ? 1 : 0) - walkWeight) * (1 - Math.exp(-dt * 14));
-      carryWeight += ((carrying ? 1 : 0) - carryWeight) * (1 - Math.exp(-dt * 12));
+      carryWeight += ((goods.carrying ? 1 : 0) - carryWeight) * (1 - Math.exp(-dt * 12));
       const weights = [
         (1 - walkWeight) * (1 - carryWeight),
         walkWeight * (1 - carryWeight),
@@ -151,31 +148,9 @@ export function createPlayerCharacter(
       cargo.position.y += 0.006;
       cargo.position.z += 0.012;
     },
-    setInventory(items) {
-      const key = PRODUCTS.map(({ id }) => items[id] ?? 0).join(':');
-      if (key === inventoryKey) return;
-      inventoryKey = key;
-      contents.clear();
-      const stocked = PRODUCTS.filter(({ id }) => (items[id] ?? 0) > 0);
-      carrying = stocked.length > 0;
-      cargo.visible = carrying;
-      // Sample up to six goods with mixed products first; exact quantities stay in the HUD.
-      const samples: ProductId[] = stocked.slice(0, 6).map(({ id }) => id);
-      for (const { id } of stocked) {
-        const remaining = Math.min(6 - samples.length, Math.max(0, (items[id] ?? 0) - 1));
-        for (let i = 0; i < remaining; i++) samples.push(id);
-      }
-      const used = new Map<ProductId, number>();
-      samples.forEach((id, i) => {
-        const index = used.get(id) ?? 0;
-        used.set(id, index + 1);
-        const models = pool.get(id) ?? [];
-        const item = models[index] ?? createProduce(id);
-        models[index] = item;
-        pool.set(id, models);
-        placePlayerGoods(item, i, samples.length);
-        contents.add(item);
-      });
+    setInventory(items, options) {
+      goods.setInventory(items, options);
+      cargo.visible = goods.visible;
     },
     dispose() {
       mixer.stopAllAction();

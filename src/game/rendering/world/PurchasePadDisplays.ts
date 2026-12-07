@@ -1,3 +1,5 @@
+import { ap1Enabled } from '../../data/departments';
+import { upgradeById } from '../../data/upgrades';
 import {
   Group,
   InstancedMesh,
@@ -30,6 +32,35 @@ const point = (x: number, y: number, height = 0) =>
 /** Tile and ring colours per pad status; one tile and one ring keep each pad cheap to draw. */
 const TILE = { ready: 0xfff0b5, saving: C.cream, locked: 0xe8ebe1 } as const;
 const RING = { ready: 0xe2a62a, saving: C.green, locked: 0xa9b5a9 } as const;
+const ARCADE_TILE = { ready: 0xb9e8a4, saving: 0xffe6a3, locked: 0xe0e4dd } as const;
+const ARCADE_PRICE = { ready: '#15553b', saving: '#86470a', locked: '#526258' } as const;
+const PAD_ICON: Record<string, string> = {
+  tomato: '🍅',
+  egg: '🥚',
+  worker: '👤',
+  coin: '💵',
+  star: '★',
+  leaf: '🌱',
+  corn: '🌽',
+  carrot: '🥕',
+  milk: '🥛',
+  bread: '🍞',
+  wheat: '🌾',
+  coffee: '☕',
+  groundCoffee: '☕',
+  grilledCorn: '🌽',
+  tomatoPaste: '🍅',
+  carrotJuice: '🥕',
+  cheese: '🧀',
+  strawberry: '🍓',
+  jam: '🍓',
+  machine: '⚙',
+  car: '🚗',
+  basket: '🛒',
+  shelf: '▦',
+  play: '➜',
+  heart: '♥',
+};
 const PAD_DEPTH = 1.32;
 /** Pads stand as low plinths so floor overlays, such as the checkout area, never cover them. */
 const TOP = 0.11;
@@ -86,13 +117,33 @@ export class PurchasePadDisplays {
     this.compactLabels = compact;
   }
 
-  update(state: GameState, views: readonly PurchasePadView[], deltaMs: number): void {
+  update(
+    state: GameState,
+    views: readonly PurchasePadView[],
+    deltaMs: number,
+    reducedMotion = false,
+  ): void {
+    const arcade = ap1Enabled(state);
+    const nearby = arcade
+      ? views.reduce<PurchasePadView | undefined>((closest, pad) => {
+          const distance = Math.hypot(
+            pad.position.x - state.player.x,
+            pad.position.y - state.player.y,
+          );
+          if (distance > 85) return closest;
+          return !closest ||
+            distance <
+              Math.hypot(closest.position.x - state.player.x, closest.position.y - state.player.y)
+            ? pad
+            : closest;
+        }, undefined)
+      : undefined;
     const step = Math.min(100, Math.max(0, deltaMs));
     for (const pad of PURCHASE_PADS) {
       const view = views.find((entry) => entry.id === pad.id);
       let visual = this.pads.get(pad.id);
       const level = state.upgrades[pad.upgrade];
-      if (visual?.level !== undefined && level > visual.level && visual.position)
+      if (!arcade && visual?.level !== undefined && level > visual.level && visual.position)
         this.burst(visual.position);
       // Pads are built when they first show and released when they retire, so a late-game
       // market does not keep every sign canvas alive.
@@ -102,15 +153,16 @@ export class PurchasePadDisplays {
         continue;
       }
       if (!visual) {
-        visual = this.createPad(pad.id);
+        visual = this.createPad(pad.id, arcade);
         this.pads.set(pad.id, visual);
       }
       visual.level = level;
       visual.position = view.position;
       visual.root.visible = true;
-      this.updatePad(visual, view, state.money);
+      this.updatePad(visual, view, state.money, arcade, nearby === view);
     }
-    for (const barrier of this.barriers) this.updateBarrier(barrier, state, views, step);
+    for (const barrier of this.barriers)
+      this.updateBarrier(barrier, state, views, step, arcade && reducedMotion);
     for (let index = this.bursts.length - 1; index >= 0; index -= 1) {
       const burst = this.bursts[index];
       burst.elapsed += step;
@@ -125,8 +177,30 @@ export class PurchasePadDisplays {
     }
   }
 
-  private updatePad(visual: PadVisual, view: PurchasePadView, money: number): void {
+  private updatePad(
+    visual: PadVisual,
+    view: PurchasePadView,
+    money: number,
+    arcade: boolean,
+    local: boolean,
+  ): void {
     visual.root.position.set((view.position.x - 640) / 100, 0, (view.position.y - 390) / 100);
+    if (arcade) {
+      const signature = `${view.title}|${view.status}|${view.cost}`;
+      if (signature !== visual.signature) {
+        visual.signature = signature;
+        visual.tile.material = material(ARCADE_TILE[view.status]);
+        const icon =
+          view.status === 'locked' ? '🔒' : (PAD_ICON[upgradeById(view.upgrade).icon] ?? '＋');
+        visual.title.setText(icon, ARCADE_PRICE[view.status], '');
+        visual.price.setText(formatMoney(view.cost), ARCADE_PRICE[view.status], '');
+        visual.status.setText(view.title, '#1c4d39', '#fffdf0');
+      }
+      visual.status.object.visible = local && view.hold === 0;
+      visual.hold.visible = view.hold > 0;
+      visual.hold.geometry.setDrawRange(0, Math.floor(view.hold * 64) * 6);
+      return;
+    }
     const short = view.status === 'saving' ? view.cost - money : 0;
     const signature = `${view.title}|${view.status}|${view.cost}|${view.requirement}|${short}|${view.hold > 0}`;
     if (signature !== visual.signature) {
@@ -153,9 +227,10 @@ export class PurchasePadDisplays {
     state: GameState,
     views: readonly PurchasePadView[],
     step: number,
+    reducedMotion: boolean,
   ): void {
     const open = barrier.area.open(state);
-    if (barrier.open === null) barrier.elapsed = open ? UNLOCK_MS : 0;
+    if (barrier.open === null || reducedMotion) barrier.elapsed = open ? UNLOCK_MS : 0;
     else if (open && !barrier.open) barrier.elapsed = 0;
     else if (!open) barrier.elapsed = 0;
     else barrier.elapsed = Math.min(UNLOCK_MS, barrier.elapsed + step);
@@ -183,26 +258,28 @@ export class PurchasePadDisplays {
     (barrier.reveal.material as MeshBasicMaterial).opacity = 0.5 * (1 - progress);
   }
 
-  private createPad(id: PurchasePadId): PadVisual {
-    const width = id === 'expansion' ? 1.5 : 1.0;
+  private createPad(id: PurchasePadId, arcade: boolean): PadVisual {
+    const width = arcade ? 0.91 : id === 'expansion' ? 1.5 : 1.0;
     const root = new Group();
     root.name = `purchase-pad-${id}`;
     root.visible = false;
     this.scene.add(root);
     // The tile top stays above the checkout floor overlay (0.081).
-    const tile = block(root, 0, TOP / 2, 0.02, width, TOP, PAD_DEPTH, TILE.saving);
+    const tile = block(root, 0, TOP / 2, 0.02, width, TOP, arcade ? 0.91 : PAD_DEPTH, TILE.saving);
     const circle = ring(root, PURCHASE_PAD.radius / 100 - 0.03, RING.saving, 0.05);
     circle.position.y = TOP + 0.002;
+    circle.visible = !arcade;
     const hold = ring(root, PURCHASE_PAD.radius / 100 + 0.02, C.peach, 0.07);
     hold.position.y = TOP + 0.004;
     hold.visible = false;
+    hold.name = `pad:${id}:hold`;
     const flat = (sign: WorldLabel, z: number) => {
       sign.object.rotation.x = -Math.PI / 2;
       sign.object.position.set(0, TOP + 0.006, z);
       return sign;
     };
     const title = flat(
-      label(root, '', width - 0.08, 0.2, {
+      label(root, '', arcade ? 0.44 : width - 0.08, arcade ? 0.44 : 0.2, {
         id: `pad:${id}:title`,
         kind: 'object',
         mount: 'surface',
@@ -210,7 +287,7 @@ export class PurchasePadDisplays {
         background: '#168a65',
         border: false,
       }),
-      -0.52,
+      arcade ? -0.19 : -0.52,
     );
     const price = flat(
       label(root, '', 0.7, 0.3, {
@@ -219,7 +296,7 @@ export class PurchasePadDisplays {
         mount: 'surface',
         foreground: '#117054',
       }),
-      0,
+      arcade ? 0.23 : 0,
     );
     const status = flat(
       label(root, '', width - 0.08, 0.18, {
@@ -228,7 +305,7 @@ export class PurchasePadDisplays {
         mount: 'surface',
         foreground: '#4b6b58',
       }),
-      0.5,
+      arcade ? 0.55 : 0.5,
     );
     return { root, tile, circle, title, price, status, hold, signature: '' };
   }

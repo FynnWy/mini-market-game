@@ -101,7 +101,7 @@ function jobTarget(layout: Pick<GameState, 'layoutVersion'>, worker: WorkerData)
 }
 
 /**
- * One-time move between layout 6 and layout 7 (AP1 engines, GameEngine constructor). Unlike the
+ * One-time move between layout 6 and layout 7 (GameEngine constructor, see engineLayout). Unlike the
  * legacy migration it moves only what has to move: actors that stand in a wall or stand, or
  * cannot reach the shop any more, and actors whose target moved (a shelf, plot, machine or queue
  * slot). Money, goods, baskets, plots, machine buffers, levels, orders, a paying customer's
