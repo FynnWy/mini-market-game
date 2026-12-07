@@ -69,7 +69,11 @@ describe('purchase pads', () => {
     expect(engine.state.upgrades.tomatoPlots).toBe(1);
     expect(engine.state.money).toBe(0);
     const [event] = upgrades(engine.drainEvents());
-    expect(event).toMatchObject({ text: 'Tomato plants · level 1', ...pad });
+    expect(event).toMatchObject({
+      text: 'Tomato plants · level 1',
+      padPurchase: { amount: 40 },
+      ...pad,
+    });
     // The plant now grows on the pad's spot; the pad moves on to the next free plot.
     expect(plotCount(engine.state, 'tomato')).toBe(2);
     expect(padAt(engine, 'tomatoPlant')).toEqual(plotPosition('tomato', 2));
@@ -125,9 +129,9 @@ describe('purchase pads', () => {
     stepOn(engine, 'tomatoPlant');
     engine.update(4000);
     const pad = padAt(engine, 'tomatoPlant');
-    expect(notices(engine.drainEvents())).toEqual([
-      { type: 'notice', text: 'Need $30 more', ...pad },
-    ]);
+    const events = engine.drainEvents();
+    expect(notices(events)).toEqual([{ type: 'notice', text: 'Need $30 more', ...pad }]);
+    expect(events.some((event) => event.padPurchase)).toBe(false);
     expect(engine.state.upgrades.tomatoPlots).toBe(0);
     expect(engine.state.money).toBe(10);
     // Money arriving while the player waits does not buy behind their back.
