@@ -1,3 +1,4 @@
+import { STAND_SPOT_RADIUS } from '../../data/standSpots';
 import { StockPile } from './StockPile';
 import { ap1Enabled } from '../../data/departments';
 import {
@@ -13,23 +14,21 @@ import {
 } from 'three';
 import type { Scene } from 'three';
 import { GAME_CONFIG } from '../../data/gameConfig';
-import {
-  PRODUCTS,
-  plotCount,
-  plotPosition,
-  productById,
-  shelfBuilt,
-  displayKind,
-} from '../../data/products';
+import { PRODUCTS, plotCount, productById, shelfBuilt, displayKind } from '../../data/products';
 import { MACHINES, machineDuration } from '../../data/machines';
 import { walkThroughCrop } from '../../data/walkThroughCrops';
 import { SHELF_COLUMNS, shelfRows, upgradeById } from '../../data/upgrades';
 import {
-  farmStandSpot,
-  machineStandSpot,
-  shelfStandSpot,
-  STAND_SPOT_RADIUS,
-} from '../../data/standSpots';
+  compactLayout,
+  farmPosition,
+  farmSpot,
+  machinePosition,
+  machineSpot,
+  plotAt,
+  shelfPosition,
+  standBuilt,
+  standSpot,
+} from '../../data/layout';
 import type {
   GameState,
   MachineDefinition,
@@ -104,7 +103,10 @@ export class StoreDisplays {
   private readonly yards: { floor: Group; product: ProductDefinition }[] = [];
   private compactLabels = false;
 
-  constructor(private readonly scene: Scene) {
+  constructor(
+    private readonly scene: Scene,
+    private readonly layout: Pick<GameState, 'layoutVersion'>,
+  ) {
     PRODUCTS.filter((p) => !p.buildOnPurchase).forEach((p) => this.createProduct(p));
     MACHINES.filter((m) => !productById(m.output)!.buildOnPurchase).forEach((m) =>
       this.createMachine(m),
@@ -152,6 +154,7 @@ export class StoreDisplays {
     });
     PRODUCTS.forEach((product) => {
       const areaOpen = shelfBuilt(state, product);
+      const built = standBuilt(state, product);
       if (!this.products.has(product.id)) {
         if (!areaOpen) return;
         this.createProduct(product);
@@ -159,17 +162,17 @@ export class StoreDisplays {
       const visual = this.products.get(product.id)!;
       const unlocked = state.unlockedProducts.includes(product.id);
       const replaceShelf = tomatoStand && product.id === 'tomato';
-      visual.shelf.visible = areaOpen && !replaceShelf;
-      if (areaOpen) this.resizeShelf(visual, product, shelfRows(state.upgrades.shelf));
+      visual.shelf.visible = built && !replaceShelf;
+      if (built) this.resizeShelf(visual, product, shelfRows(state.upgrades.shelf));
       this.updateStand(
         visual.stand,
-        areaOpen &&
+        built &&
           unlocked &&
           !(replaceShelf && tomatoServiceCue) &&
           state.inventory[product.id] > 0 &&
           state.shelves[product.id] < state.shelfCapacities[product.id],
         state.player,
-        product.shelf,
+        shelfPosition(state, product),
         GAME_CONFIG.interactionRadius,
       );
       visual.items.forEach((item, index) => {
@@ -210,7 +213,7 @@ export class StoreDisplays {
           plot.stand,
           active && ready > 0 && playerHasRoom,
           state.player,
-          plotPosition(product.id, index),
+          plotAt(state, product.id, index),
           55,
         );
         if (plot.picked && time >= plot.picked.until) plot.picked = undefined;
@@ -263,7 +266,7 @@ export class StoreDisplays {
           ((state.inventory[machine.input] > 0 && data.input < machine.bufferCapacity) ||
             (data.output > 0 && playerHasRoom)),
         state.player,
-        machine.position,
+        machinePosition(state, machine),
         GAME_CONFIG.interactionRadius,
       );
       visual.body.visible = level > 0;
@@ -352,13 +355,14 @@ export class StoreDisplays {
   private createProduct(product: ProductDefinition): void {
     const shelf = new Group();
     shelf.name = `shelf-${product.id}`;
-    shelf.position.copy(point(product.shelf.x, product.shelf.y));
+    const position = shelfPosition(this.layout, product);
+    shelf.position.copy(point(position.x, position.y));
     const kind = displayKind(product.id);
     shelf.userData.displayKind = kind;
-    const facing = product.shelf.facing;
+    const facing = compactLayout(this.layout) ? undefined : product.shelf.facing;
     shelf.rotation.y = facing === 'east' ? Math.PI / 2 : facing === 'west' ? -Math.PI / 2 : 0;
     this.scene.add(shelf);
-    const stand = this.createStand(`shelf-${product.id}`, shelfStandSpot(product));
+    const stand = this.createStand(`shelf-${product.id}`, standSpot(this.layout, product));
     if (!addMarketProp(shelf, 'shelf_base')) block(shelf, 0, 0.14, 0, 1.46, 0.2, 0.72, C.green);
     const back = block(shelf, 0, 0.54, -0.4, 1.44, 0.9, 0.075, C.cream);
     const header = block(shelf, 0, 1.14, -0.4, 1.44, 0.28, 0.075, C.cream);
@@ -445,7 +449,7 @@ export class StoreDisplays {
     let farmSign: Group | undefined;
     const plots: PlotVisual[] = [];
     if (product.kind === 'farm') {
-      this.createFarmYard(product);
+      if (!compactLayout(this.layout)) this.createFarmYard(product);
       const farmNames: Partial<Record<ProductId, string>> = {
         tomato: 'TOMATO FARM',
         egg: 'CHICKEN COOP',
@@ -458,7 +462,8 @@ export class StoreDisplays {
       };
       farmSign = new Group();
       farmSign.name = `farm-sign-${product.id}`;
-      farmSign.position.copy(point(product.farm.x, product.farm.y - 72));
+      const farm = farmPosition(this.layout, product.id);
+      farmSign.position.copy(point(farm.x, farm.y - 72));
       this.scene.add(farmSign);
       const signWidth = 1.6;
       block(farmSign, 0, 0.51, 0, signWidth, 0.24, 0.055, C.green);
@@ -586,7 +591,8 @@ export class StoreDisplays {
       side.scale.y = 0.84 + extraHeight;
       side.position.y = 0.49 + extraHeight / 2;
     });
-    visual.title.object.position.y = 1.14 + extraHeight + (product.shelf.facing ? 0.045 : 0);
+    visual.title.object.position.y =
+      1.14 + extraHeight + (!compactLayout(this.layout) && product.shelf.facing ? 0.045 : 0);
     visual.header.position.y = 1.14 + extraHeight;
     if (kind !== 'pantry') {
       visual.back.visible = kind === 'chilled';
@@ -613,12 +619,15 @@ export class StoreDisplays {
   }
 
   private createPlot(product: ProductDefinition, index: number): PlotVisual {
-    const position = plotPosition(product.id, index);
+    const position = plotAt(this.layout, product.id, index);
     const group = new Group();
     group.name = `plot-${product.id}-${index}`;
     group.position.copy(point(position.x, position.y));
     this.scene.add(group);
-    const stand = this.createStand(`farm-${product.id}-${index}`, farmStandSpot(product.id, index));
+    const stand = this.createStand(
+      `farm-${product.id}-${index}`,
+      farmSpot(this.layout, product.id, index),
+    );
     const live = new Group();
     group.add(live);
     const size = product.id === 'carrot' ? 0.49 : product.id === 'milk' ? 0.88 : 0.74;
@@ -713,9 +722,10 @@ export class StoreDisplays {
   private createMachine(machine: MachineDefinition): void {
     const root = new Group();
     root.name = `machine-${machine.id}`;
-    root.position.copy(point(machine.position.x, machine.position.y));
+    const position = machinePosition(this.layout, machine);
+    root.position.copy(point(position.x, position.y));
     this.scene.add(root);
-    const stand = this.createStand(`machine-${machine.id}`, machineStandSpot(machine));
+    const stand = this.createStand(`machine-${machine.id}`, machineSpot(this.layout, machine));
     const body = new Group();
     root.add(body);
     if (!addMarketProp(body, 'machine_' + machine.id)) {
@@ -835,7 +845,8 @@ export class StoreDisplays {
   private createFarmYard(product: ProductDefinition): void {
     const floor = new Group();
     floor.name = 'farm-yard-' + product.id;
-    floor.position.copy(point(product.farm.x, product.farm.y + 55));
+    const farm = farmPosition(this.layout, product.id);
+    floor.position.copy(point(farm.x, farm.y + 55));
     this.scene.add(floor);
     block(floor, 0, -0.014, 0, 3.85, 0.045, 2.35, 0xa8d887);
     this.yards.push({ floor, product });

@@ -1,3 +1,4 @@
+import { COMPACT_LAYOUT, FLIGHT_LAYOUT } from './game/data/layout';
 import { html, initializeLanguage, getLanguage, t } from './i18n';
 import { loadPlayerArt } from './game/rendering/PlayerCharacter';
 import { loadMarketArt } from './game/rendering/MarketArt';
@@ -74,7 +75,10 @@ const save = new SaveSystem({
   backupRecovery: (value) => localStorage.setItem(`${saveKey}.recovery`, value),
   readRecovery: () => localStorage.getItem(`${saveKey}.recovery`),
 });
-const engine = new GameEngine(save.load(), { ap1: ap1Test });
+const engine = new GameEngine(save.load(), {
+  ap1: ap1Test,
+  layout: ap1Test ? COMPACT_LAYOUT : FLIGHT_LAYOUT,
+});
 const audio = new AudioManager();
 audio.setEnabled(engine.state.soundEnabled);
 audio.setVolumes(engine.state.effectsVolume, engine.state.musicVolume);

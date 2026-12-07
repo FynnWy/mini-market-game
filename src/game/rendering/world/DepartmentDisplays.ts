@@ -18,6 +18,7 @@ interface DisplayOptions {
   lowPower: boolean;
   reducedMotion: boolean;
   atService?: boolean;
+  compact?: boolean;
 }
 
 interface Stand {
@@ -101,7 +102,8 @@ export class DepartmentDisplays {
 
     const condition = departmentCondition(view);
     stand.queue.object.visible = view.waitingCustomers > 0 || view.activeServices > 0;
-    stand.heading.object.visible = !stand.queue.object.visible || condition === 'restock';
+    stand.heading.object.visible =
+      !stand.queue.object.visible || (!options.compact && condition === 'restock');
     if (stand.queue.object.visible) {
       const queue = [
         view.waitingCustomers ? this.copy.waiting(view.waitingCustomers) : '',
@@ -115,7 +117,8 @@ export class DepartmentDisplays {
     if (view.staffCount) stand.staffCount.setText(this.copy.staff(view.staffCount));
 
     stand.service.visible = Boolean(view.stock && (view.waitingCustomers || view.activeServices));
-    if (stand.service.visible) {
+    stand.prompt.object.visible = !options.compact;
+    if (stand.service.visible && !options.compact) {
       const assisting = options.atService && view.activeServices > 0;
       const prompt = view.staffCount
         ? assisting

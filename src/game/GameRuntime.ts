@@ -1,3 +1,4 @@
+import { compactLayout } from './data/layout';
 import { heldAction, CONTROL_ACTIONS } from './data/movement';
 import { t } from '../i18n';
 import { Vector2 } from 'three';
@@ -14,7 +15,7 @@ import { FloatingText } from './ui/FloatingText';
 import type { Hud } from './ui/Hud';
 import { MobileControls } from './ui/MobileControls';
 import { guidanceTarget } from './systems/BusinessInsights';
-import type { GameEvent } from './types';
+import type { GameEvent, Vec2 } from './types';
 
 interface RuntimeServices {
   engine: GameEngine;
@@ -37,6 +38,7 @@ export class GameRuntime {
   private readonly guideArrow = this.guide.querySelector<HTMLElement>('span')!;
   private readonly guideLabel = this.guide.querySelector('small')!;
   private readonly guideViewport = new Vector2();
+  private guideAnchor?: Vec2;
   private readonly keys = new Set<string>();
   private readonly sprintButton = document.querySelector<HTMLButtonElement>('#sprint-button')!;
   private sprintPointer: number | null = null;
@@ -60,7 +62,7 @@ export class GameRuntime {
     host: HTMLElement,
     private readonly services: RuntimeServices,
   ) {
-    this.world = new WorldRenderer(host, Boolean(services.departmentDialog));
+    this.world = new WorldRenderer(host, services.engine.state);
     this.controls = new MobileControls(
       document.querySelector('#joystick')!,
       host,
@@ -197,7 +199,6 @@ export class GameRuntime {
     );
     document.querySelector<HTMLElement>('#debug-panel')!.hidden = !this.debug;
     this.render();
-    this.updateGuide();
     services.hud.update(services.engine.state);
     services.hud.updateCash(services.engine.state.money, 0);
     this.frame = requestAnimationFrame((time) => this.tick(time));
@@ -298,9 +299,6 @@ export class GameRuntime {
       (!engine.state.lowPower || this.renderTimer >= 1000 / 30 - 0.5)
     ) {
       this.render();
-      // Project against the camera just rendered, including low-power frames.
-      // The slower HUD cadence makes this world-anchored marker visibly jump.
-      this.updateGuide();
       this.renderTimer = 0;
     }
     this.floating.update(this.animationTime);
@@ -362,6 +360,7 @@ export class GameRuntime {
       engine.trashProgress,
       engine.pads.views(),
     );
+    this.updateGuide(views[0]);
     this.updateDepartmentTrigger(views[0]);
   }
 
@@ -378,11 +377,24 @@ export class GameRuntime {
       return;
     }
     const { x, y } = view.position;
+    const guide = compactLayout(this.services.engine.state) ? this.guideAnchor : undefined;
     const size = this.world.renderer.getSize(this.departmentViewport);
-    for (const offset of [105, -105]) {
-      const anchor = this.world.screenPosition(x + offset, y - 5, 0.93);
+    const offsets = compactLayout(this.services.engine.state)
+      ? [
+          [105, -5],
+          [-105, -5],
+          [105, -65],
+          [-105, -65],
+        ]
+      : [
+          [105, -5],
+          [-105, -5],
+        ];
+    for (const [dx, dy] of offsets) {
+      const anchor = this.world.screenPosition(x + dx, y + dy, 0.93);
       if (
         anchor.visible &&
+        (!guide || Math.abs(anchor.x - guide.x) >= 70 || Math.abs(anchor.y - guide.y) >= 40) &&
         anchor.x >= 52 &&
         anchor.x <= size.x - 52 &&
         anchor.y >= 125 &&
@@ -395,9 +407,11 @@ export class GameRuntime {
     trigger.update(undefined, undefined);
   }
 
-  private updateGuide(): void {
+  private updateGuide(department?: DepartmentView): void {
     const guide = this.guide;
-    const target = guidanceTarget(this.services.engine.state);
+    const state = this.services.engine.state;
+    const target = guidanceTarget(state);
+    this.guideAnchor = undefined;
     guide.hidden = !target || this.controlsBlocked || this.services.hud.hasContextHint;
     if (!target || guide.hidden) return;
     const projected = this.world.screenPosition(target.position.x, target.position.y, 0.15);
@@ -408,6 +422,7 @@ export class GameRuntime {
     const arcade = Boolean(this.departmentPanel);
     const bottom = width < 700 && height > width ? (arcade ? 190 : 240) : 175;
     const y = Math.max(145, Math.min(height - bottom, projected.y));
+    this.guideAnchor = { x, y };
     guide.style.left = `${x}px`;
     guide.style.top = `${y}px`;
     const atMarker =
@@ -418,6 +433,15 @@ export class GameRuntime {
     this.guideArrow.style.transform = `rotate(${angle}deg)`;
     const guideText = t(target.label);
     if (this.guideLabel.textContent !== guideText) this.guideLabel.textContent = guideText;
+    const atDepartment =
+      compactLayout(state) &&
+      department &&
+      Math.hypot(
+        target.position.x - department.servicePosition.x,
+        target.position.y - department.servicePosition.y,
+      ) <= 35;
+    this.guideLabel.hidden = Boolean(atDepartment);
+    if (guide.getAttribute('aria-label') !== guideText) guide.setAttribute('aria-label', guideText);
   }
 
   dispose(): void {

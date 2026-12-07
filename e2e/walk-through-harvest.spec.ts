@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { plotPosition } from '../src/game/data/products';
+import { plotAt } from '../src/game/data/layout';
 
 interface HarvestFrame {
   x: number;
@@ -22,9 +22,10 @@ test('joystick harvests while moving, sends fruit to the player and grows the st
   browserName,
 }, testInfo) => {
   const crop = testInfo.project.name === 'iphone-pro-max' ? 'carrot' : 'tomato';
-  const plot = plotPosition(crop, 0);
   await page.goto('./?debug=true');
   await page.waitForFunction(() => window.__MARKET__?.ready);
+  const layoutVersion = await page.evaluate(() => window.__MARKET__.engine.state.layoutVersion);
+  const plot = plotAt({ layoutVersion }, crop, 0);
   await page.evaluate(
     ({ position, id }) => {
       const { engine, setPaused } = window.__MARKET__;
