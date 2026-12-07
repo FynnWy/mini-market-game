@@ -14,9 +14,10 @@ Deliverables in this PR:
 | `tests/sim/ap2/economy.ts`                            | The proposal as data and pure functions (department registry, curves, exact bulk sums). Moves to `src/game/data/departments.ts` in step 2. |
 | `tests/sim/ap2/state.ts`                              | Proposal state and the two engine hooks (sale price, accountant trip).                                                                     |
 | `tests/sim/ap2/market.ts`                             | Test-only adapter: a generic department system for any number of staffed stands on the real engine.                                        |
-| `tests/sim/ap2/ap2Bot.ts`, `tests/sim/ap2/metrics.ts` | Simulation player (active or automation) and per-second probe.                                                                             |
+| `tests/sim/ap2/ap2Bot.ts`, `tests/sim/ap2/metrics.ts` | Simulation player (active, automation, help-only modes) and per-second probe.                                                              |
 | `tests/ap2-economy.test.ts`                           | Unit tests of the curves and of x1/x10/MAX.                                                                                                |
 | `tests/ap2-economy-sim.test.ts`                       | Engine smoke test (always) and the opt-in simulation report (`AP2_SIM=<file>`).                                                            |
+| `docs/ap2a-simulation-report.md`                      | The generated report: every run, checkpoint and comparison quoted in §10.                                                                  |
 
 ## 1. Summary
 
@@ -36,13 +37,25 @@ Deliverables in this PR:
   - Flight and AP1 saves are never read, converted or overwritten by AP2.
   - Old builds protect and refuse an AP2 save.
   - No Brand refund or conversion without a product-owner policy.
-- **Measured on layout 7 (rollout 2, active):** see §10 for the figures.
-  - The first purchase comes within the first minute.
-  - In every phase an upgrade is affordable most of the time.
-  - Checkouts and stands stay busy without walkouts.
-  - Active help pays clearly at every frozen checkpoint.
-  - Money grows from hundreds per minute to large amounts over hours, far below the
-    safe-integer limit.
+- **Measured on the real engine, layout 7 (§10; rollout 2, active play):**
+  - **Investment rhythm.**
+    - The first purchase comes within the first minute.
+    - From minute 20, one purchase every 1–11 s (median), with the longest pause ≤ 44 s.
+    - After 8 h, one purchase per ~40 s.
+  - **Quality progress.**
+    - About q100 after one hour, q200 after 2–3 h and q300 after 4–6.5 h.
+    - After 8 h, 326–391 of 500.
+  - **Income.** $200/min at 5 min, $3.4K at 20 min, $718K at 1 h, $52.6M at 4 h and $286M
+    at 8 h. That is $41.2B earned in 8 h, and the peak balance stays more than 10⁷ times below
+    the safe-integer limit.
+  - **AP1 with Brand on the same layout** earns $17.7T in the first hour at Brand level 49
+    of 50.
+  - **Bottlenecks.** For the first half hour, checkout 1 (65–79 % busy) is the main bottleneck
+    and the stands come second. From about 2 h the store runs at its existing demand ceiling
+    (carts full 94–95 %); income then grows through quality, not volume (D13).
+  - **Automation** works without the player: 75 % of the active income after 1 h, 93 % after
+    8 h, no walkouts.
+  - **Active help** pays: <!-- HELP-SUMMARY -->
 
 ## 2. Department model
 
@@ -304,7 +317,7 @@ Rules:
   - Summed MAX plans are capped by the safe-integer check in `planBulk`.
   - The unit test asserts every possible plan stays below `MAX_SAFE_INTEGER / 1000`.
 - **Balances.** The ledger keeps clamping balances (`EconomySystem`). The longest simulated
-  run (8 h) ends at <!-- PEAK --> peak cash or vault.
+  runs (8 h) peak at $385M cash or vault, with up to $41.2B earned in total.
 - **Later milestones.** Appending them (for example to 1000) multiplies prices by 2 per
   milestone. Twenty more milestones would reach about 10¹³ per item, so the curve would need a
   gentler step past 500. That is a later decision; this proposal stops at 500.
@@ -372,7 +385,152 @@ This PR proposes (a) for the playtest and makes no conversion.
 
 ## 10. Simulation on the real engine (layout 7)
 
-<!-- RESULTS -->
+### 10.0 Setup
+
+- **Engine.** `new GameEngine(createInitialState(), { ap1: true, layout: 7 })`, 50 ms steps,
+  deterministic, AP1 active-demand settings on.
+- **Test-only adapter.**
+  - `salePrice` and `accountantCapacity` are mocked with the proposal functions.
+  - The AP1 tomato department is replaced by the generic one for every department stand of
+    the rollout.
+  - Every other system is the shipped engine.
+- **Bot** (`tests/sim/ap2/ap2Bot.ts`):
+  - **active:** harvests, stocks, serves, helps at the longest line (checkout or stand) and
+    collects cash;
+  - **automation:** hands off once the checkout, a helper and every stand are staffed; then it
+    only collects cash and invests;
+  - **investing:** x1 only, never Brand.
+    - First come openers, the goal card and bottlenecks; while saving, it buys quality levels
+      by return.
+    - Sellers and speed only where a line forms.
+    - It claims only the early goal rewards, because the later ones are Brand-scale (§8).
+- **Runs:** rollout 1 (3 departments) and rollout 2 (8 departments), active and automation;
+  4 h for rollout 1, 8 h for rollout 2.
+- **Full tables:** [ap2a-simulation-report.md](ap2a-simulation-report.md). They are written by
+  `AP2_SIM=docs/ap2a-simulation-report.md npx vitest run tests/ap2-economy-sim.test.ts`
+  (about 20 minutes).
+- **Limits of the bot.** It shows where an average player waits and how far a market gets. It
+  does not show whether the game is fun; the owner playtest decides that.
+
+### 10.1 Pace and investment rhythm (rollout 2)
+
+| Minute | Earned: active | Earned: automation | Income/min (active) | Purchases per 5 min (active) | Gap median / longest | Upgrade affordable | Department quality (active) |
+| -----: | -------------: | -----------------: | ------------------: | ---------------------------: | -------------------: | -----------------: | --------------------------: |
+|      5 |           $996 |               $911 |                $200 |                           12 |            20 / 63 s |               50 % |                         1–5 |
+|     10 |         $3,667 |             $2,259 |                $534 |                           21 |            11 / 43 s |               55 % |                        3–10 |
+|     20 |         $28.3K |             $16.2K |              $3,371 |                           59 |             4 / 23 s |               80 % |                        1–22 |
+|     30 |        $268.3K |            $108.7K |              $34.5K |                          122 |             1 / 11 s |               95 % |                        7–49 |
+|     60 |         $9.73M |             $7.26M |             $717.6K |                           75 |             3 / 15 s |              100 % |                      68–110 |
+|    120 |        $210.3M |            $183.0M |              $6.21M |                           49 |             6 / 17 s |              100 % |                     148–195 |
+|    240 |         $3.34B |             $2.96B |              $52.6M |                           27 |            11 / 29 s |              100 % |                     232–294 |
+|    480 |        $41.20B |            $38.47B |             $286.1M |                           10 |            38 / 44 s |              100 % |                     326–391 |
+
+Notes on the table:
+
+- **Upgrade affordable** is the share of seconds in the window with at least one affordable x1
+  upgrade (department or store).
+- **Quality** shows the lowest and highest open department.
+- **Rollout 1 (active):**
+  - earned $996 / $3,165 / $13.2K / $42.5K / $1.01M / $29.9M / $440M at 5 / 10 / 20 / 30 / 60 /
+    120 / 240 min;
+  - automation: $562K at 60 min and $292M at 4 h.
+
+**Milestones reached, first to last department (rollout 2, active; automation in brackets):**
+
+| q10                      | q25         | q50         | q100                        | q200                      | q300                      |
+| ------------------------ | ----------- | ----------- | --------------------------- | ------------------------- | ------------------------- |
+| 9:28–30:00 (11:38–30:37) | 22:08–38:19 | 30:11–49:25 | 53:28–1:22 h (59:30–1:27 h) | 2:01–3:09 h (2:09–3:16 h) | 4:07–6:30 h (4:15–6:42 h) |
+
+- Garden, bakery and dairy open with the later expansions, so they reach q10 last.
+- The egg department, with one stand and no processed product, is always the slowest.
+- **Rollout 1:** q100 at 1:04–1:27 h, q200 at 2:20–3:25 h.
+- **After 8 h:** quality 326–391, stage 10–11. The cap at 500 is still far away.
+
+What this shows:
+
+- **First minutes.**
+  - The first purchase comes within the first minute.
+  - In the first 10 minutes an x1 upgrade is affordable about half the time.
+  - The longest wait between purchases is about a minute (63 s).
+- **Small investments.**
+  - From 20 minutes on, purchases come every 1–11 s (median), and the longest pause is ≤ 44 s.
+  - That is 27–122 purchases per 5 minutes until hour 4.
+- **Late game.**
+  - After 8 h the rhythm is one purchase per ~40 s.
+  - Each level is then worth more. x10/MAX are the tools for a player who comes back with
+    savings.
+- **Long term.**
+  - Income grows steadily and without a wall: $200/min, $3.4K, $718K, $6.2M, $52.6M and
+    $286M per minute after 5 min, 20 min, 1 h, 2 h, 4 h and 8 h.
+
+### 10.2 Bottlenecks and utilisation (rollout 2, active)
+
+| Minute | Orders/min | Checkout 1 / 2 busy | Sellers busy | Waiting at stands (avg) | Empty stand | Carts full |
+| -----: | ---------: | ------------------: | -----------: | ----------------------: | ----------: | ---------: |
+|      5 |       13.0 |            65 % / – |         41 % |                     0.6 |        11 % |       80 % |
+|     10 |       15.4 |            73 % / – |         40 % |                     0.1 |         0 % |       87 % |
+|     20 |       24.0 |            75 % / – |         32 % |                     1.4 |        14 % |       97 % |
+|     30 |       30.4 |            79 % / – |         33 % |                     0.3 |         0 % |       98 % |
+|     60 |       34.2 |         49 % / 23 % |         35 % |                     0.2 |         0 % |       94 % |
+|    120 |       44.2 |         34 % / 17 % |         46 % |                     0.5 |         0 % |       94 % |
+|    240 |       61.6 |          23 % / 9 % |         36 % |                     1.8 |         0 % |       95 % |
+|    480 |       64.2 |          22 % / 7 % |         37 % |                     1.6 |         0 % |       95 % |
+
+There are no walkouts in any of the four runs.
+
+- **First half hour.**
+  - Checkout 1 is the main bottleneck (65–79 % busy).
+  - The stands come second: sellers 32–41 % busy, with short lines that the player clears by
+    helping.
+  - Demand is at the cart limit most of the time.
+- **From the first hour.**
+  - The second checkout and rising cashier levels outgrow demand: checkout 1 is 22–49 % busy.
+  - From about 2 h the store runs at its demand ceiling: carts are full 94–95 % of the time.
+  - Orders level off at about 62–64 per minute once carts (47) and marketing (30) are at their
+    maximum (4–8 h).
+  - Income then grows through quality (price), not volume.
+- **Sellers.**
+  - With 15 stands sharing about 60 orders per minute, most stands need one or two sellers.
+  - The bot bought more only for coffee: 6 sellers, speed 36.
+  - Within the current demand ceiling, the upper seller places and speed levels are seldom
+    needed (decision D13).
+
+### 10.3 Active help (frozen markets, next five minutes, no purchases)
+
+<!-- BRANCHES -->
+
+### 10.4 AP1 baseline: Premium Brand on the same layout
+
+| Minute | AP1 + Brand: earned | Brand level | AP2 rollout 1, active | AP2 rollout 2, active |
+| -----: | ------------------: | ----------: | --------------------: | --------------------: |
+|      5 |                $935 |           0 |                  $996 |                  $996 |
+|     10 |              $3,053 |           0 |                $3,165 |                $3,667 |
+|     20 |              $15.8K |           2 |                $13.2K |                $28.3K |
+|     30 |              $1.54M |          14 |                $42.5K |               $268.3K |
+|     60 |             $17.69T |          49 |                $1.01M |                $9.73M |
+
+The baseline is the shipped AP1 bot (`tests/sim/marketBot.ts`) with Brand.
+
+- **First 20 minutes:** AP2 matches the AP1 opening.
+- **After that, Brand:**
+  - every level multiplies all prices by 1.5;
+  - Brand reaches level 49 of 50 within the first hour, at $17.7T earned;
+  - Brand progression is used up after an hour of bot play.
+- **AP2 spreads the rise over many hours:** after 8 h it stands at $41B, quality 326–391 of
+  500, with every department still more than a hundred levels from the cap.
+
+### 10.5 Rollout 1 and money safety
+
+- **Rollout 1 dilution.**
+  - Department stands' share of the value sold: 66 % at 20 min, 78 % at 30 min, 97 % at 60 min,
+    100 % (rounded) from 2 h.
+  - The 12 flat-priced products matter only in the first half hour.
+  - Rollout 1 earns about a tenth of rollout 2 after one hour ($1.01M against $9.73M), because
+    only three families grow.
+- **Money safety.**
+  - The highest cash or office-vault balance in any run is $385M (rollout 2, automation, 8 h).
+  - At that point: earned $41.2B, top item price $2.65M, dearest next level $201M.
+  - All of this is more than 10⁵ times below the ledger limit ($9,007T).
 
 ## 11. Ownership and file plan for step 2
 
@@ -482,23 +640,24 @@ A compact income-per-minute indicator (PROG-07) is a candidate only:
 
 ## 13. Decisions for the coordinator
 
-| #   | Decision                                                                                            | Proposal                                           |
-| --- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| D1  | Retire Brand in AP2 only; Flight/AP1 keep it.                                                       | Yes.                                               |
-| D2  | Rollout 1 = tomato, egg, corn as three departments; processed goods join their family in rollout 2. | Yes.                                               |
-| D3  | Quality: +20 % of base per level, ×2 at 13 milestones, cap 500.                                     | Yes, as a playtest value.                          |
-| D4  | Milestone effects: seller place, four speed levels, four stand-space items.                         | Yes.                                               |
-| D5  | Costs: quality tied to price (factor 6, growth 1.01); sellers ×5; speed ×1.26.                      | Yes, as a playtest value.                          |
-| D6  | Seller count applies to each stand of a family.                                                     | Yes; alternative: shared sellers.                  |
-| D7  | Per-item service time 3.5 s, player 0.75 s per item.                                                | Yes.                                               |
-| D8  | Bulk: x1/x10 exact and gated; MAX to the gate; milestones are not stops.                            | Yes; alternative: MAX stops at the next milestone. |
-| D9  | Income/min indicator definition (§12).                                                              | Defer to AP2B.                                     |
-| D10 | Saves: separate AP2 test save, version 3, no conversion.                                            | Yes; conversion policy later.                      |
-| D11 | AP2 goals replace Brand goals; rewards ≈ 3 min of measured income.                                  | Yes.                                               |
-| D12 | Accountant trip from department prices.                                                             | Yes.                                               |
+| #   | Decision                                                                                                             | Proposal                                                                                                                                                                                                                                                                                 |
+| --- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Retire Brand in AP2 only; Flight/AP1 keep it.                                                                        | Yes.                                                                                                                                                                                                                                                                                     |
+| D2  | Rollout 1 = tomato, egg, corn as three departments; processed goods join their family in rollout 2.                  | Yes.                                                                                                                                                                                                                                                                                     |
+| D3  | Quality: +20 % of base per level, ×2 at 13 milestones, cap 500.                                                      | Yes, as a playtest value.                                                                                                                                                                                                                                                                |
+| D4  | Milestone effects: seller place, four speed levels, four stand-space items.                                          | Yes.                                                                                                                                                                                                                                                                                     |
+| D5  | Costs: quality tied to price (factor 6, growth 1.01); sellers ×5; speed ×1.26.                                       | Yes, as a playtest value.                                                                                                                                                                                                                                                                |
+| D6  | Seller count applies to each stand of a family.                                                                      | Yes; alternative: shared sellers.                                                                                                                                                                                                                                                        |
+| D7  | Per-item service time 3.5 s, player 0.75 s per item.                                                                 | Yes.                                                                                                                                                                                                                                                                                     |
+| D8  | Bulk: x1/x10 exact and gated; MAX to the gate; milestones are not stops.                                             | Yes; alternative: MAX stops at the next milestone.                                                                                                                                                                                                                                       |
+| D9  | Income/min indicator definition (§12).                                                                               | Defer to AP2B.                                                                                                                                                                                                                                                                           |
+| D10 | Saves: separate AP2 test save, version 3, no conversion.                                                             | Yes; conversion policy later.                                                                                                                                                                                                                                                            |
+| D11 | AP2 goals replace Brand goals; rewards ≈ 3 min of measured income.                                                   | Yes.                                                                                                                                                                                                                                                                                     |
+| D12 | Accountant trip from department prices.                                                                              | Yes.                                                                                                                                                                                                                                                                                     |
+| D13 | Late game runs at the store's existing demand ceiling (§10.2): checkouts 22–49 % busy, most stands need 1–2 sellers. | Accept for the playtest: income then grows through quality and the checkout tip. Candidate for step 2 if the playtest shows idle sellers: shoppers prefer developed departments (stage-weighted stand choice; same total demand, no new customers). More demand (parking) stays backlog. |
 
 ### Open questions
 
-- Rollout 1 markets still sell 12 products at flat base prices next to the three departments. Their share of income shrinks as quality grows (see §10); rollout 2 removes the issue. Should the playtest start directly with rollout 2?
+- Rollout 1 markets still sell 12 products at flat base prices next to the three departments. Their share of the value sold falls from 34 % at 20 min to about 3 % after an hour (§10.5), but rollout 1 earns a tenth of rollout 2. Should the owner playtest start with rollout 1, the first implementation step, or go straight to rollout 2?
 - Should a milestone purchase show a short development moment in the world (AP2B), and should x10/MAX pause at a milestone for that moment?
 - Is quality 500 the right first cap for the playtest, or should it stop at 300 until playtest data exists?

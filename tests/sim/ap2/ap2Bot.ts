@@ -80,8 +80,9 @@ export interface Ap2BotOptions {
   /**
    * active: supply, serve and help all the time. automation: hands off once staffed.
    * help: once staffed, only helps at the till or the busiest stand (frozen-market comparison).
+   * till: once staffed, stays at checkout 1 for the personal tip (frozen-market comparison).
    */
-  mode?: 'active' | 'automation' | 'help';
+  mode?: 'active' | 'automation' | 'help' | 'till';
   /**
    * false: never buy anything, for frozen-market comparisons. The player then collects no cash
    * either: revenue is booked at the checkout, so collecting would only cost time.
@@ -192,6 +193,7 @@ export function playAp2Market({
     );
     if (handsOn && unstaffed) return departments.servicePosition(unstaffed.product);
     if (mode === 'help' && staffed()) return helpSpot();
+    if (mode === 'till' && staffed()) return GAME_CONFIG.cashierSpot;
     if (mode === 'active' && (state.cashier || stands().some((stand) => stand.staff > 0))) {
       const shortage = state.customers.some(
         (customer) =>

@@ -234,9 +234,14 @@ function runScenario(
 
 /**
  * Continue a frozen market for five minutes without purchases or cash pickups: staff only, the
- * player helping at the till or the busiest stand, or the full active player (supply and help).
+ * player helping at the till or the busiest stand, the player staying at checkout 1 (tip), or
+ * the full active player (supply and help).
  */
-function branch(frozen: GameState, rollout: 1 | 2, mode: 'active' | 'automation' | 'help') {
+function branch(
+  frozen: GameState,
+  rollout: 1 | 2,
+  mode: 'active' | 'automation' | 'help' | 'till',
+) {
   const engine = new GameEngine(structuredClone(frozen), { ap1: true, layout: LAYOUT });
   const departments = installAp2(engine, rollout);
   const start = { earned: engine.state.totalEarned, served: engine.state.totalServed };
@@ -370,12 +375,15 @@ function writeReport(): void {
     for (const [minute, frozen] of Object.entries(run.snapshots)) {
       const idle = branch(frozen, rollout, 'automation');
       const help = branch(frozen, rollout, 'help');
+      const till = branch(frozen, rollout, 'till');
       const active = branch(frozen, rollout, 'active');
       branchRows.push([
         `rollout ${rollout}, minute ${minute}`,
         `${idle.orders} · ${money(idle.income)} · ${idle.walkouts}`,
         `${help.orders} · ${money(help.income)} · ${help.walkouts}`,
         gain(help.income, idle.income),
+        `${till.orders} · ${money(till.income)} · ${till.walkouts}`,
+        gain(till.income, idle.income),
         `${active.orders} · ${money(active.income)} · ${active.walkouts}`,
         gain(active.income, idle.income),
       ]);
@@ -386,6 +394,8 @@ function writeReport(): void {
         'Frozen market',
         'Staff only: orders · income · walkouts',
         'Player helps at till or stand',
+        'Gain',
+        'Player stays at checkout 1',
         'Gain',
         'Active player (supply and help)',
         'Gain',
