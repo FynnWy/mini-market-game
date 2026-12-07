@@ -151,7 +151,9 @@ export class DepartmentPanel {
         : value;
       // Staff and speed address a queue only if there are goods to serve.
       row.dataset.relieveQueue = String(
-        condition === 'help' && kind !== 'quality' && upgrade?.cost != null,
+        upgrade?.cost != null &&
+          ((condition === 'help' && kind !== 'quality') ||
+            (condition === 'serve' && kind === 'staff')),
       );
       button.textContent = price;
       button.disabled = !upgrade?.available || upgrade.cost === null;

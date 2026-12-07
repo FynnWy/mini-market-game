@@ -15,9 +15,12 @@ type Fixture = {
     prompt: string;
     title: string;
     localHelp: boolean;
+    checkout: string;
+    checkoutVisible: boolean;
     calls: number;
     requests: { id: string; kind: string }[];
   };
+  drawCost(): { withDepartment: number; withoutDepartment: number };
   stressEffects(): {
     inFlight: number;
     transfers: number;
@@ -52,7 +55,7 @@ test.beforeEach(async ({ page }) => {
 
 test('fixture: a crowded stand distinguishes waits, active service and missing stock', async ({
   page,
-}) => {
+}, testInfo) => {
   const inspect = () => page.evaluate(() => window.ap1bFixture.inspect());
   expect(await inspect()).toMatchObject({
     customers: 36,
@@ -60,8 +63,12 @@ test('fixture: a crowded stand distinguishes waits, active service and missing s
     stock: 6,
     queue: '8 waiting · 2 in service',
     prompt: 'Help here',
+    checkout: '8 waiting · Help at checkout',
+    checkoutVisible: true,
     localHelp: true,
   });
+  if (process.env.AP1B_VISUAL_REVIEW === '1')
+    await page.screenshot({ path: testInfo.outputPath('ap1b-crowded-pro.png') });
   await page.evaluate(() => window.ap1bFixture.setScenario('manual'));
   expect(await inspect()).toMatchObject({
     staff: 0,
@@ -80,6 +87,7 @@ test('fixture: a crowded stand distinguishes waits, active service and missing s
   expect(await inspect()).toMatchObject({ queueVisible: false, localHelp: false });
   await page.evaluate(() => window.ap1bFixture.setScenario('disabled'));
   await expect(page.getByRole('button', { name: /Tomato stand · Upgrades/ })).toHaveCount(0);
+  expect(await inspect()).toMatchObject({ checkoutVisible: false });
 });
 
 test('fixture: touch opens just three local upgrades and routes commands to the caller', async ({
@@ -107,6 +115,23 @@ test('fixture: touch opens just three local upgrades and routes commands to the 
   await expect(trigger).toBeFocused();
 });
 
+test('fixture: the dialog fits Pro Max and keeps its vertical scroll in a short viewport', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 440, height: 956 });
+  await page.getByRole('button', { name: 'Tomato stand · Upgrades' }).tap();
+  const panel = page.getByRole('dialog', { name: 'Tomato stand' });
+  await expect(panel).toBeVisible();
+  expect(await panel.boundingBox()).toMatchObject({ width: 390 });
+  await page.setViewportSize({ width: 440, height: 315 });
+  const result = await panel.evaluate((dialog) => {
+    dialog.scrollTop = dialog.scrollHeight;
+    return { top: dialog.scrollTop, height: dialog.clientHeight, screen: window.innerHeight };
+  });
+  expect(result.top).toBeGreaterThan(0);
+  expect(result.height).toBeLessThan(result.screen);
+});
+
 test('fixture: 48 shoppers keep department drawing and the existing cash and produce batches bounded', async ({
   page,
 }) => {
@@ -114,13 +139,13 @@ test('fixture: 48 shoppers keep department drawing and the existing cash and pro
     const fixture = window.ap1bFixture;
     fixture.setScenario('busy', true, 48);
     const busy = fixture.inspect();
+    const drawCost = fixture.drawCost();
     const effects = fixture.stressEffects();
-    fixture.setScenario('disabled', true, 48);
-    const baseline = fixture.inspect();
-    return { busy, baseline, effects };
+    return { busy, drawCost, effects };
   });
   expect(counts.busy).toMatchObject({ customers: 48, stock: 3, staff: 2 });
-  expect(counts.busy.calls - counts.baseline.calls).toBeLessThan(80);
+  const { withDepartment, withoutDepartment } = counts.drawCost;
+  expect(withDepartment - withoutDepartment).toBeLessThan(80);
   const { effects } = counts;
   expect(effects.inFlight).toBeGreaterThan(0);
   expect(effects.inFlight).toBeLessThanOrEqual(6);
@@ -134,10 +159,8 @@ test('fixture: 48 shoppers keep department drawing and the existing cash and pro
     pileLabels: ['$180', '$180', '$180'],
   });
   expect(effects.moneyAfter).toBe(effects.moneyBefore);
-  test
-    .info()
-    .annotations.push({
-      type: 'draw calls',
-      description: `${counts.busy.calls} at 48 customers, ${counts.baseline.calls} without department (low power)`,
-    });
+  test.info().annotations.push({
+    type: 'draw calls',
+    description: `${withDepartment} at 48 customers, ${withoutDepartment} without department (low power)`,
+  });
 });

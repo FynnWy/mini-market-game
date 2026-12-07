@@ -88,12 +88,13 @@ export class DepartmentDisplays {
     stand.staff.forEach((seller, index) => {
       seller.group.visible = index < sellers;
       if (!seller.group.visible) return;
-      seller.group.position.set((index - (sellers - 1) / 2) * 0.47, 0, -0.46);
+      seller.group.position.set((index - (sellers - 1) / 2) * 0.47, 0, -0.65);
       seller.animate(options.reducedMotion ? 0 : time + index * 190, false);
     });
 
     const condition = departmentCondition(view);
     stand.queue.object.visible = view.waitingCustomers > 0 || view.activeServices > 0;
+    stand.heading.object.visible = !stand.queue.object.visible || condition === 'restock';
     if (stand.queue.object.visible) {
       const queue = [
         view.waitingCustomers ? this.copy.waiting(view.waitingCustomers) : '',
@@ -169,7 +170,7 @@ export class DepartmentDisplays {
       kind: 'status',
       mount: 'billboard',
     });
-    queue.object.position.set(0, 0.84, 0.32);
+    queue.object.position.set(0, 1.49, -0.29);
     const prompt = label(service, '', 1.24, 0.2, {
       id: 'department:tomato:prompt',
       kind: 'action',

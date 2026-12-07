@@ -6,6 +6,7 @@ import { emptyItems, PRODUCTS } from '../../src/game/data/products';
 import { loadMarketArt } from '../../src/game/rendering/MarketArt';
 import { loadPlayerArt } from '../../src/game/rendering/PlayerCharacter';
 import { WorldRenderer } from '../../src/game/rendering/WorldRenderer';
+import { CheckoutQueueCue } from '../../src/game/rendering/world/CheckoutQueueCue';
 import { DepartmentDisplays } from '../../src/game/rendering/world/DepartmentDisplays';
 import { queuePosition } from '../../src/game/systems/CustomerSystem';
 import { createInitialState } from '../../src/game/systems/SaveSystem';
@@ -57,11 +58,10 @@ const panel = new DepartmentPanel(
   locale,
 );
 const trigger = new DepartmentTrigger(host, panel, locale);
-const displays = new DepartmentDisplays(
-  world.scene,
-  ({ x, y }, height = 0) => new Vector3((x - 640) / 100, height, (y - 390) / 100),
-  locale,
-);
+const locate = ({ x, y }: DepartmentView['position'], height = 0) =>
+  new Vector3((x - 640) / 100, height, (y - 390) / 100);
+const displays = new DepartmentDisplays(world.scene, locate, locale);
+const checkoutCue = new CheckoutQueueCue(world.scene, locate(GAME_CONFIG.cashierSpot, 0.3), locale);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let time = 0;
 const colors = [0x428e76, 0xe9a458, 0x746ac5, 0x407cb6, 0xdd6f67];
@@ -77,8 +77,8 @@ function customers(count: number, waiting: number, serving: number): CustomerDat
       ? index < serving
         ? { x: counter.x - 35 + index * 64, y: counter.y + 48 }
         : {
-            x: counter.x - 88 - (index % 2) * 49,
-            y: counter.y + 70 + Math.floor((index - serving) / 2) * 42,
+            x: counter.x - 100 - Math.floor((index - serving) / 4) * 49,
+            y: counter.y - 75 + ((index - serving) % 4) * 52,
           }
       : queued
         ? queuePosition(index - waiting - serving)
@@ -86,7 +86,13 @@ function customers(count: number, waiting: number, serving: number): CustomerDat
     return {
       ...point,
       id: index + 1,
-      state: atStand ? 'WAITING_FOR_PRODUCT' : queued ? 'QUEUEING' : 'ENTERING',
+      state: atStand
+        ? 'WAITING_FOR_PRODUCT'
+        : queued
+          ? index === waiting + serving
+            ? 'PAYING'
+            : 'QUEUEING'
+          : 'ENTERING',
       color: colors[index % colors.length],
       targetProduct: 'tomato',
       targetQuantity: 2,
@@ -104,16 +110,16 @@ function draw(next = time + 16) {
     lowPower: state.lowPower,
     reducedMotion: reduceMotion.matches,
   });
+  checkoutCue.update(state.customers, Boolean(view));
   // The replacement stand uses the prototype shelf's location in this fixture.
   // Hide only the duplicate fixture shelf before rendering subsequent frames.
   const oldShelf = world.scene.getObjectByName('shelf-tomato');
-  if (oldShelf && view) oldShelf.layers.disable(0);
   oldShelf?.traverse((object) => {
     if (view) object.layers.disable(0);
     else object.layers.enable(0);
   });
   world.update(state, time, 60, 0, []);
-  const anchor = world.screenPosition(counter.x + 64, counter.y - 5, 1.25);
+  const anchor = world.screenPosition(counter.x + 106, counter.y - 5, 0.93);
   trigger.update(view, {
     ...anchor,
     visible:
@@ -161,9 +167,22 @@ function inspect() {
     title: lookup('label:department:tomato:heading')?.userData.worldLabel.text as
       string | undefined,
     localHelp: !!lookup('department:tomato:service')?.visible,
+    checkout: lookup('label:department:checkout-help')?.userData.worldLabel.text as
+      string | undefined,
+    checkoutVisible: !!lookup('label:department:checkout-help')?.visible,
     calls: world.renderer.info.render.calls,
     requests: requests.slice(),
   };
+}
+
+// Measure the extra draw calls on the exact same camera and customers.
+function drawCost() {
+  const withDepartment = world.renderer.info.render.calls;
+  displays.update([], time, { lowPower: state.lowPower, reducedMotion: reduceMotion.matches });
+  world.renderer.render(world.scene, world.camera);
+  const withoutDepartment = world.renderer.info.render.calls;
+  draw(time);
+  return { withDepartment, withoutDepartment };
 }
 
 function stressEffects() {
@@ -232,6 +251,7 @@ Object.assign(window, {
     setScenario,
     inspect,
     stressEffects,
+    drawCost,
     clearRequests: () => {
       requests = [];
     },
