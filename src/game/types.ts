@@ -5,6 +5,7 @@ import type {
   DepartmentsState,
   EngineFeatures,
 } from './data/departments';
+import type { Ap2State, BulkMode } from './data/departmentEconomy';
 export type ProductId =
   | 'tomato'
   | 'egg'
@@ -253,7 +254,12 @@ export interface OfficeState {
   };
 }
 export interface GameState {
-  version: 2;
+  /** 2: Flight Edition and AP1 markets. 3: AP2 markets (department economy). */
+  version: 2 | 3;
+  /** Version 3 only: the market runs the AP2 department economy. */
+  economy?: 'ap2';
+  /** Version 3 only: curve revision the market was last saved with (ECONOMY_REVISION). */
+  economyRevision?: number;
   /** 6: Flight Edition and AP1C map. 7: AP1 compact growth map (see data/layout.ts). */
   layoutVersion: 6 | 7;
   money: number;
@@ -315,6 +321,8 @@ export interface GameState {
   driveThroughServed: number;
   /** AP1 department levels and in-flight services. Defaults keep Flight Edition behavior. */
   departments: DepartmentsState;
+  /** AP2 markets only: department levels and in-flight services per stand. */
+  ap2?: Ap2State;
   /** Engine feature gates, set by GameEngine options; never read from a save. */
   features?: Readonly<EngineFeatures>;
 }
@@ -331,7 +339,31 @@ export interface GameEvent {
   /** Amount already debited for a successful walk-on purchase, at the event position. */
   padPurchase?: { amount: number };
   /** Committed AP1 department upgrade, on an `upgrade` event. */
-  department?: { id: DepartmentId; kind: DepartmentUpgrade; oldStage: number; newStage: number };
+  /**
+   * Exactly one per successful department purchase. AP2 adds what was bought: the bulk mode,
+   * the number of levels, the level before and after and the exact cost debited.
+   */
+  department?: {
+    id: DepartmentId;
+    kind: DepartmentUpgrade;
+    oldStage: number;
+    newStage: number;
+    mode?: BulkMode;
+    levels?: number;
+    fromLevel?: number;
+    toLevel?: number;
+    cost?: number;
+  };
+  /**
+   * AP2: exactly one per purchase that crossed at least one milestone, right after that
+   * purchase's `department` event. `milestones` lists every quality milestone crossed, in order.
+   */
+  departmentMilestone?: {
+    id: DepartmentId;
+    oldStage: number;
+    newStage: number;
+    milestones: readonly number[];
+  };
   cashPickup?:
     | { amount: number; source: 'register'; cashPoint: CashPointId }
     | { amount: number; source: 'vault' };

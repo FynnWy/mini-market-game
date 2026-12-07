@@ -1,9 +1,15 @@
 import { cashPointOpen } from '../data/cashPoints';
 import type { CashPointId, GameState } from '../types';
+import { IncomeMeter } from './IncomeMeter';
 
 /** All currency changes pass through this integer-only ledger. */
 export class EconomySystem {
-  constructor(private readonly state: GameState) {}
+  /** Read-only income per minute of booked sales (IncomeMeter.ts); never saved. */
+  readonly income: IncomeMeter;
+
+  constructor(private readonly state: GameState) {
+    this.income = new IncomeMeter(state.elapsed);
+  }
 
   canAfford(amount: number): boolean {
     return Number.isSafeInteger(amount) && amount >= 0 && this.state.money >= amount;
@@ -37,13 +43,17 @@ export class EconomySystem {
     );
   }
 
-  /** A sale is revenue, but becomes spendable only when the player collects it. */
-  deposit(id: CashPointId, amount: number): boolean {
+  /**
+   * A sale is revenue, but becomes spendable only when the player collects it. `tip` is the
+   * part of `amount` that is a personal-service tip; it only feeds the income meter.
+   */
+  deposit(id: CashPointId, amount: number, tip = 0): boolean {
     if (!this.canDeposit(id, amount)) return false;
     const stack = this.state.cashStacks[id];
     if (stack.amount === 0) stack.unattendedMs = 0;
     stack.amount += amount;
     this.state.totalEarned += amount;
+    this.income.record(this.state.elapsed, amount, Math.max(0, Math.min(amount, tip)));
     return true;
   }
 

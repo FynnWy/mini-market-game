@@ -1,0 +1,335 @@
+/**
+ * AP2 department economy (docs/AP2A_DEPARTMENT_ECONOMY.md). Every product stand belongs to a
+ * production family, its department. A department's quality sets the prices of its stands;
+ * its sellers and service speed set how fast those stands serve. Premium brand has no effect
+ * in an AP2 market.
+ *
+ * Only an AP2 market holds `state.ap2` (GameEngine option `economy: 'ap2'`, save version 3).
+ * Flight Edition and AP1 states never do, and every state hook below answers `undefined` for
+ * them, so their rules stay exactly as before. The numbers are the approved playtest values
+ * (decisions D3–D8), not release values.
+ *
+ * This module imports only product data: the price path (upgrades.ts) and the accountant
+ * (office.ts) read it without an import cycle.
+ */
+import { productById } from './products';
+import type { DepartmentId, DepartmentUpgrade } from './departments';
+import type { GameState, ProductId } from '../types';
+
+/** x1, x10 and MAX purchase buttons. */
+export type BulkMode = 1 | 10 | 'max';
+export const BULK_MODES: readonly BulkMode[] = [1, 10, 'max'];
+/** Record key of a bulk mode in views: '1', '10' or 'max'. */
+export type BulkKey = `${BulkMode}`;
+
+/**
+ * Curve revision stored in AP2 saves (`economyRevision`). Raise it whenever a curve below
+ * changes; a save keeps its levels and plays on the curves of the build that loads it.
+ */
+export const ECONOMY_REVISION = 1;
+
+export interface DepartmentDefinition {
+  id: DepartmentId;
+  name: string;
+  /**
+   * Stands of the department; the first is the primary product, whose base price sets the
+   * upgrade costs. The department opens with the first of its stands to open.
+   */
+  products: readonly ProductId[];
+  /** Sellers per stand that come with opening the department. */
+  startingStaff: number;
+}
+
+/**
+ * Rollout 1 (PROG-04): tomatoes, eggs and corn are departments with one stand each; every
+ * other product keeps self-service at its base price.
+ */
+export const DEPARTMENTS: readonly DepartmentDefinition[] = [
+  { id: 'tomato', name: 'Tomatoes', products: ['tomato'], startingStaff: 0 },
+  { id: 'egg', name: 'Eggs', products: ['egg'], startingStaff: 1 },
+  { id: 'corn', name: 'Corn', products: ['corn'], startingStaff: 1 },
+];
+
+export const DEPARTMENT_IDS: readonly DepartmentId[] = DEPARTMENTS.map(({ id }) => id);
+
+/** Every product stand that belongs to a department, in registry order. */
+export const DEPARTMENT_STANDS: readonly ProductId[] = DEPARTMENTS.flatMap(
+  ({ products }) => products,
+);
+
+export const AP2_CURVES = {
+  /** Highest quality level; more milestones can be appended later. */
+  maxQuality: 500,
+  /** Quality levels that develop the department (stage 2, 3, …). */
+  milestones: [10, 25, 50, 75, 100, 150, 200, 250, 300, 350, 400, 450, 500] as readonly number[],
+  /** Each quality level adds this share of the product's base price … */
+  pricePerLevel: 0.2,
+  /** … and every milestone doubles the department's prices. */
+  milestonePriceStep: 2,
+  /** Quality level q → q+1 costs factor × primary base price × price factor(q) × growth^(q−1). */
+  qualityCost: { factor: 6, growth: 1.01 },
+  /** Seller n+1 (with n sellers per stand) costs factor × primary base price × growth^n. */
+  hireCost: { factor: 12, growth: 5 },
+  /** Speed level s → s+1 costs factor × primary base price × growth^(s−1). */
+  speedCost: { factor: 9, growth: 1.26 },
+  /** Seller places per stand: stage + 1, at most this many. */
+  maxStaff: 6,
+  /** Speed levels open per stage: 8 at stage 1, then 4 more with every milestone. */
+  speedLevelsFirstStage: 8,
+  speedLevelsPerStage: 4,
+  /**
+   * One seller's time per item at speed 1. Service is per item: a shopper who wants two items
+   * takes 7 s, as one AP1 tomato service; a shopper who wants five takes 17.5 s.
+   */
+  itemServiceMs: 3500,
+  /** Each speed level is this much faster, down to the minimum. */
+  speedStep: 1.045,
+  minItemServiceMs: 250,
+  /** The player's own time per item, alone or helping a seller (AP1: 1.5 s per two items). */
+  personalItemMs: 750,
+  /** Items of the reference shopper behind `DepartmentView.serviceDurationMs`. */
+  referenceItems: 2,
+  /** Each stage adds stand space for this many items, up to the maximum. */
+  extraStockPerStage: 4,
+  maxExtraStock: 24,
+} as const;
+
+export interface DepartmentLevels {
+  quality: number;
+  /** Paid sellers at each stand of the department; the player is not counted. */
+  staff: number;
+  speed: number;
+}
+
+/**
+ * One service slot at one stand. It belongs to one shopper; a shopper holds at most one slot.
+ * Sellers and the player add to the same progress (0–1 of the whole service).
+ */
+export interface StandService {
+  customerId: number;
+  progress: number;
+  /** Items the shopper still needed when the service started; sets its duration. */
+  items: number;
+}
+
+export interface Ap2DepartmentState extends DepartmentLevels {
+  /** In-flight services per stand. */
+  services: Partial<Record<ProductId, StandService[]>>;
+}
+
+export interface Ap2State {
+  departments: Record<DepartmentId, Ap2DepartmentState>;
+}
+
+export const createAp2DepartmentState = (): Ap2DepartmentState => ({
+  quality: 1,
+  staff: 0,
+  speed: 1,
+  services: {},
+});
+
+export const createAp2State = (): Ap2State => ({
+  departments: Object.fromEntries(
+    DEPARTMENT_IDS.map((id) => [id, createAp2DepartmentState()]),
+  ) as Record<DepartmentId, Ap2DepartmentState>,
+});
+
+export const isDepartmentId = (value: unknown): value is DepartmentId =>
+  DEPARTMENT_IDS.includes(value as DepartmentId);
+
+export const departmentDefinition = (id: DepartmentId): DepartmentDefinition =>
+  DEPARTMENTS.find((entry) => entry.id === id)!;
+
+/** The department a product stand belongs to; undefined for a self-service product. */
+export const departmentOfProduct = (product: ProductId): DepartmentDefinition | undefined =>
+  DEPARTMENTS.find((entry) => entry.products.includes(product));
+
+const basePrice = (product: ProductId): number => productById(product)!.sellingPrice;
+const primaryPrice = (definition: DepartmentDefinition): number =>
+  basePrice(definition.products[0]);
+
+/** Lowest level of each upgrade: sellers count from 0, quality and speed from 1. */
+export const minimumLevel = (kind: DepartmentUpgrade): number => (kind === 'staff' ? 0 : 1);
+
+/** Stage 1 at quality 1; every milestone reached adds one. */
+export const stageOf = (quality: number): number =>
+  1 + AP2_CURVES.milestones.filter((milestone) => quality >= milestone).length;
+
+export const nextMilestone = (quality: number): number | null =>
+  AP2_CURVES.milestones.find((milestone) => milestone > quality) ?? null;
+
+/** Milestones passed when quality rises from `from` to `to`, in order. */
+export const milestonesCrossed = (from: number, to: number): number[] =>
+  AP2_CURVES.milestones.filter((milestone) => milestone > from && milestone <= to);
+
+/** Price factor of a quality level: linear within a stage, doubled by every milestone. */
+export const qualityFactor = (quality: number): number =>
+  (1 + AP2_CURVES.pricePerLevel * (quality - 1)) *
+  AP2_CURVES.milestonePriceStep ** (stageOf(quality) - 1);
+
+/** Sale price of one item: whole dollars, the base price at quality 1. */
+export const ap2Price = (product: ProductId, quality: number): number =>
+  Math.round(basePrice(product) * qualityFactor(quality));
+
+/** Seller places per stand. */
+export const maxStaff = (quality: number): number =>
+  Math.min(AP2_CURVES.maxStaff, stageOf(quality) + 1);
+
+/** Speed levels open at this quality. */
+export const maxSpeed = (quality: number): number =>
+  AP2_CURVES.speedLevelsFirstStage + AP2_CURVES.speedLevelsPerStage * (stageOf(quality) - 1);
+
+/** Stand space on top of the shelf rows, for every stand of the department. */
+export const extraStock = (quality: number): number =>
+  Math.min(AP2_CURVES.maxExtraStock, AP2_CURVES.extraStockPerStage * (stageOf(quality) - 1));
+
+/** One seller's time per item at this speed level. */
+export const itemServiceMs = (speed: number): number =>
+  Math.max(
+    AP2_CURVES.minItemServiceMs,
+    Math.round(AP2_CURVES.itemServiceMs / AP2_CURVES.speedStep ** Math.max(0, speed - 1)),
+  );
+
+/** The level that cannot be passed now: quality cap, seller places or open speed levels. */
+export function upgradeGate(levels: DepartmentLevels, kind: DepartmentUpgrade): number {
+  if (kind === 'quality') return AP2_CURVES.maxQuality;
+  return kind === 'staff' ? maxStaff(levels.quality) : maxSpeed(levels.quality);
+}
+
+/** Cost of the level after `level`. Whole dollars. */
+export function levelCost(
+  definition: DepartmentDefinition,
+  kind: DepartmentUpgrade,
+  level: number,
+): number {
+  const base = primaryPrice(definition);
+  const raw =
+    kind === 'quality'
+      ? AP2_CURVES.qualityCost.factor *
+        base *
+        qualityFactor(level) *
+        AP2_CURVES.qualityCost.growth ** (level - 1)
+      : kind === 'staff'
+        ? AP2_CURVES.hireCost.factor * base * AP2_CURVES.hireCost.growth ** level
+        : AP2_CURVES.speedCost.factor * base * AP2_CURVES.speedCost.growth ** (level - 1);
+  return Math.ceil(raw);
+}
+
+export interface BulkPlan {
+  /** Levels this button buys; 0 when nothing can be bought. */
+  levels: number;
+  /** Exact summed cost of those levels; 0 when nothing can be bought. */
+  cost: number;
+  /** The plan ends at the gate (quality cap, seller places or open speed levels). */
+  gated: boolean;
+}
+
+/**
+ * Exact cost of a bulk purchase. x1 and x10 buy that many levels, fewer when the gate comes
+ * first; they can be bought only when the whole sum is affordable. MAX buys as many levels as
+ * `money` covers, up to the gate. Milestones are not gates: a purchase may cross them, and the
+ * department develops once for every milestone crossed. The sum never leaves the safe
+ * integers, so the ledger can debit it in one step.
+ */
+export function planBulk(
+  definition: DepartmentDefinition,
+  levels: DepartmentLevels,
+  kind: DepartmentUpgrade,
+  mode: BulkMode,
+  money: number,
+): BulkPlan {
+  const gate = upgradeGate(levels, kind);
+  const wanted = mode === 'max' ? Infinity : mode;
+  let level = levels[kind];
+  let cost = 0;
+  let bought = 0;
+  while (bought < wanted && level < gate) {
+    const next = levelCost(definition, kind, level);
+    if (!Number.isSafeInteger(cost + next)) break;
+    if (mode === 'max' && cost + next > money) break;
+    cost += next;
+    level += 1;
+    bought += 1;
+  }
+  return { levels: bought, cost, gated: level >= gate };
+}
+
+/** A plan can be bought: at least one level and the whole sum affordable. */
+export const bulkAvailable = (plan: BulkPlan, money: number): boolean =>
+  plan.levels > 0 && Number.isSafeInteger(plan.cost) && plan.cost <= money;
+
+// --- State hooks. Each answers undefined outside an AP2 market. -------------------------------
+
+/** AP2 market state, or undefined for Flight Edition and AP1 markets. */
+export const ap2Market = (state: Pick<GameState, 'ap2'>): Ap2State | undefined => state.ap2;
+
+/** A department is open once one of its stands is open. */
+export const departmentOpen = (
+  state: Pick<GameState, 'unlockedProducts'>,
+  definition: DepartmentDefinition,
+): boolean => definition.products.some((product) => state.unlockedProducts.includes(product));
+
+/** Sellers bring their stand to life: an AP2 department stand is staffed, not self-service. */
+export const ap2StaffedStand = (state: Pick<GameState, 'ap2'>, product: ProductId): boolean =>
+  Boolean(state.ap2 && departmentOfProduct(product));
+
+/**
+ * AP2 sale price, or undefined outside AP2. Department stands sell at their department's
+ * quality price; other products at their base price. Premium brand never applies.
+ */
+export function ap2SalePrice(
+  state: Pick<GameState, 'ap2'>,
+  product: ProductId,
+): number | undefined {
+  const market = state.ap2;
+  if (!market) return undefined;
+  const definition = departmentOfProduct(product);
+  return definition
+    ? ap2Price(product, market.departments[definition.id].quality)
+    : basePrice(product);
+}
+
+/** Extra stand space of a product in AP2, or undefined outside AP2. */
+export function ap2ExtraStock(
+  state: Pick<GameState, 'ap2'>,
+  product: ProductId,
+): number | undefined {
+  const market = state.ap2;
+  if (!market) return undefined;
+  const definition = departmentOfProduct(product);
+  return definition ? extraStock(market.departments[definition.id].quality) : 0;
+}
+
+/**
+ * Price level for the accountant's trip in AP2, or undefined outside AP2: the highest price
+ * factor among open departments, at least 1. Quality never falls and a newly opened
+ * department starts at factor 1, so the trip never shrinks when a department opens.
+ */
+export function ap2AccountantFactor(
+  state: Pick<GameState, 'ap2' | 'unlockedProducts'>,
+): number | undefined {
+  const market = state.ap2;
+  if (!market) return undefined;
+  return DEPARTMENTS.filter((definition) => departmentOpen(state, definition)).reduce(
+    (highest, definition) =>
+      Math.max(highest, qualityFactor(market.departments[definition.id].quality)),
+    1,
+  );
+}
+
+/**
+ * Opens departments whose first stand opened: each brings its starting sellers. Idempotent;
+ * runs with every upgrade effect and on load.
+ */
+export function syncAp2Departments(state: Pick<GameState, 'ap2' | 'unlockedProducts'>): void {
+  const market = state.ap2;
+  if (!market) return;
+  for (const definition of DEPARTMENTS) {
+    if (!departmentOpen(state, definition)) continue;
+    const department = market.departments[definition.id];
+    department.staff = Math.max(
+      department.staff,
+      Math.min(definition.startingStaff, maxStaff(department.quality)),
+    );
+  }
+}

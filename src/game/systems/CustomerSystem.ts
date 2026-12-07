@@ -1,5 +1,6 @@
 import { GAME_CONFIG } from '../data/gameConfig';
 import { AP1_ENGAGEMENT, DEPARTMENT_CONFIG, ap1Enabled } from '../data/departments';
+import { ap2StaffedStand } from '../data/departmentEconomy';
 import { emptyItems, productById } from '../data/products';
 import { cartCapacity } from '../data/upgrades';
 import { REGULARS } from '../data/career';
@@ -30,9 +31,14 @@ export const baseSpawnInterval = (state: GameState): number =>
 /** Shoppers who may head for one stand at the same time. */
 export const shoppersPerStand = (state: GameState): number =>
   ap1Enabled(state) ? AP1_ENGAGEMENT.shoppersPerStand : 3;
-/** With AP1 on, staff at the tomato stand hand out the goods; shoppers no longer self-serve. */
+/**
+ * Staffed stands hand out the goods; shoppers no longer self-serve there. AP2: every stand of a
+ * department (departmentEconomy.ts). AP1: the tomato stand.
+ */
 export const staffedStand = (state: GameState, id: ProductId): boolean =>
-  ap1Enabled(state) && id === DEPARTMENT_CONFIG.tomato.productId;
+  state.ap2
+    ? ap2StaffedStand(state, id)
+    : ap1Enabled(state) && id === DEPARTMENT_CONFIG.tomato.productId;
 /** Layout-6 (Flight Edition) queue slot. The engine uses queueSlot(state, index) from layout.ts. */
 export function queuePosition(index: number): Vec2 {
   return flightQueueSlot(index);

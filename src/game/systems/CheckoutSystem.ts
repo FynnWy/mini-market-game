@@ -91,7 +91,7 @@ export class CheckoutSystem {
     this.state[progress] += deltaMs * this.assistFactor(second);
     if (this.state[progress] < checkoutDuration(this.state)) return;
     const stackBefore = this.state.cashStacks[id].amount;
-    if (!this.economy.deposit(id, amount)) return;
+    if (!this.economy.deposit(id, amount, tip)) return;
     this.state.totalServed += 1;
     if (
       (second || this.state.cashier) &&

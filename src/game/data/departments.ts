@@ -13,37 +13,107 @@
 import { GAME_CONFIG } from './gameConfig';
 import { productById } from './products';
 import { shelfStandSpot } from './standSpots';
-import type { GameState, Vec2 } from '../types';
+import type { BulkKey } from './departmentEconomy';
+import type { GameState, ProductId, Vec2 } from '../types';
 
-export type DepartmentId = 'tomato';
+/**
+ * Departments of the AP2 economy (departmentEconomy.ts). AP1 has one: the tomato stand
+ * (`Ap1DepartmentId`). The ids are shared, so AP1 consumers keep working on the wider union.
+ */
+export type DepartmentId = 'tomato' | 'egg' | 'corn';
+export type Ap1DepartmentId = 'tomato';
 export type DepartmentUpgrade = 'quality' | 'staff' | 'speed';
+/** Which economy produced a view: the AP1 tomato prototype or the AP2 department economy. */
+export type DepartmentEconomy = 'ap1' | 'ap2';
+
+/** One bulk button of an upgrade (x1, x10, MAX), planned from the current state. */
+export interface BulkPlanView {
+  /** Levels the button buys now; 0 when nothing can be bought. */
+  levels: number;
+  /** Exact summed cost of those levels in whole dollars; 0 when nothing can be bought. */
+  cost: number;
+  /** At least one level and the whole sum affordable now. */
+  available: boolean;
+}
 
 export interface DepartmentUpgradeView {
   kind: DepartmentUpgrade;
   level: number;
+  /**
+   * The level that cannot be passed now. AP1: the upgrade's maximum. AP2: the quality cap, the
+   * seller places of the current stage or the speed levels open at the current stage.
+   */
   maxLevel: number;
-  /** null at the maximum level. */
+  /** Cost of the next single level (x1); null at `maxLevel`. */
   cost: number | null;
-  /** All engine gates including affordability. */
+  /** x1 can be bought now: all engine gates including affordability. */
   available: boolean;
   reason?: string;
+  /**
+   * v2: the x1, x10 and MAX buttons, each planned exactly from the current state. AP1 offers
+   * x1 only; its x10 and MAX entries always have zero levels.
+   */
+  bulk: Readonly<Record<BulkKey, BulkPlanView>>;
 }
 
+/** v2: one stand of a department. Sellers work at every stand of their department. */
+export interface DepartmentStandView {
+  productId: ProductId;
+  /** Engine coordinates of the stand (layout-aware in AP2). */
+  position: Vec2;
+  /** Where the player stands to serve or help at this stand. */
+  servicePosition: Vec2;
+  salePrice: number;
+  stock: number;
+  stockCapacity: number;
+  /** Paid sellers at this stand: the department's `staffCount`. */
+  sellers: number;
+  /** The player serves or helps here right now (at most one stand at a time). */
+  playerServing: boolean;
+  /** As `DepartmentView.waitingCustomers`, for this stand. */
+  waitingCustomers: number;
+  /** As `DepartmentView.activeServices`, for this stand. */
+  activeServices: number;
+}
+
+/**
+ * Department view, contract v2 (docs/AP2A_DEPARTMENT_ECONOMY.md §12). Every v1 field keeps its
+ * meaning; for a department with several stands, the v1 stand fields describe the primary
+ * stand and `waitingCustomers`/`activeServices` sum over all stands.
+ */
 export interface DepartmentView {
   id: DepartmentId;
-  productId: 'tomato';
-  /** Engine coordinates of the stand. */
+  /** v2 */
+  economy: DepartmentEconomy;
+  /** Primary product (AP1: always the tomato). */
+  productId: ProductId;
+  /** Engine coordinates of the primary stand. */
   position: { x: number; y: number };
-  /** Where the player stands to serve or help. */
+  /** Where the player stands to serve or help at the primary stand. */
   servicePosition: { x: number; y: number };
   qualityLevel: number;
+  /** Paid sellers at each stand of the department (AP1: at the tomato stand). */
   staffCount: number;
+  /** v2: paid sellers over all open stands, `staffCount × stands.length`. */
+  totalSellers: number;
   speedLevel: number;
   developmentStage: number;
   nextStageQuality: number | null;
+  /** Price of one primary item. */
   salePrice: number;
-  /** One seller's service time per shopper at the current speed level. */
+  /**
+   * One seller's time for one shopper, as in v1. AP1 serves per shopper (any basket). AP2
+   * serves per item, so this is the time for a reference shopper with two items,
+   * `2 × itemServiceMs`; a shopper's real service takes `items × itemServiceMs`.
+   */
   serviceDurationMs: number;
+  /** v2: 'perShopper' (AP1) or 'perItem' (AP2). */
+  serviceModel: 'perShopper' | 'perItem';
+  /** v2: one seller's time per item (AP2); null in AP1. */
+  itemServiceMs: number | null;
+  /** v2: the player's own time per item while serving or helping (AP2); null in AP1. */
+  personalItemMs: number | null;
+  /** Seller places per stand at the current stage. */
   maxStaff: number;
   stock: number;
   stockCapacity: number;
@@ -55,10 +125,18 @@ export interface DepartmentView {
   waitingCustomers: number;
   /** Services advancing right now (a seller or the player works on them and there is stock). */
   activeServices: number;
+  /** v2: every open stand of the department, primary first. */
+  stands: readonly DepartmentStandView[];
   upgrades: readonly DepartmentUpgradeView[];
 }
 
-export type DepartmentCommandResult = { ok: true } | { ok: false; reason: string };
+/**
+ * Result of a department purchase. A successful AP2 purchase also reports what it bought:
+ * the levels, the exact cost debited and the milestones (quality levels) it crossed.
+ */
+export type DepartmentCommandResult =
+  | { ok: true; levels?: number; cost?: number; milestones?: readonly number[] }
+  | { ok: false; reason: string };
 
 /** One service slot. It belongs to one shopper; a shopper holds at most one slot. */
 export interface DepartmentService {
@@ -75,17 +153,21 @@ export interface DepartmentState {
   services: DepartmentService[];
 }
 
-export type DepartmentsState = Record<DepartmentId, DepartmentState>;
+/** AP1 department state. AP2 markets keep theirs in `GameState.ap2` (departmentEconomy.ts). */
+export type DepartmentsState = Record<Ap1DepartmentId, DepartmentState>;
 
 export interface EngineFeatures {
-  /** AP1 department prototype and active demand. */
+  /** AP1 department prototype and active demand; on in every AP2 market. */
   ap1: boolean;
+  /** AP2 department economy (GameEngine option `economy: 'ap2'`). */
+  economy?: 'ap2';
 }
 
 export const ap1Enabled = (state: Pick<GameState, 'features'>): boolean =>
   state.features?.ap1 === true;
 
-export const DEPARTMENT_IDS: readonly DepartmentId[] = ['tomato'];
+/** AP1 departments; the AP2 list is `DEPARTMENT_IDS` in departmentEconomy.ts. */
+export const AP1_DEPARTMENT_IDS: readonly Ap1DepartmentId[] = ['tomato'];
 
 /** ENG-01/02/03: demand, checkout and assistance with the AP1 gate on. */
 export const AP1_ENGAGEMENT = {
@@ -219,13 +301,20 @@ export function departmentUpgradeView(
   else if (kind === 'staff' && level >= departmentMaxStaff(department.quality))
     reason = `Reach quality ${nextStageQuality(department.quality)} to hire more sellers`;
   else if (state.money < cost) reason = `Need $${cost - state.money} more`;
+  const available = reason === undefined;
   return {
     kind,
     level,
     maxLevel: config.maxLevel,
     cost,
-    available: reason === undefined,
+    available,
     ...(reason ? { reason } : {}),
+    // AP1 sells one level at a time; x10 and MAX belong to the AP2 economy.
+    bulk: {
+      '1': { levels: cost === null ? 0 : 1, cost: cost ?? 0, available },
+      '10': { levels: 0, cost: 0, available: false },
+      max: { levels: 0, cost: 0, available: false },
+    },
   };
 }
 
