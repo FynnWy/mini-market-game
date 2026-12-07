@@ -102,7 +102,10 @@ describe('AP1 tomato stand service', () => {
     state.player = departmentServicePosition();
     serve(engine, 5_000);
     expect(state.departments.tomato.services).toEqual([{ customerId: 1, progress: 0 }]);
-    expect(engine.getDepartmentViews()[0].activeServices).toBe(0);
+    expect(engine.getDepartmentViews()[0]).toMatchObject({
+      waitingCustomers: 1,
+      activeServices: 0,
+    });
     state.shelves.tomato = 1;
     serve(engine, DEPARTMENT_CONFIG.tomato.personalServiceMs);
     // Only the actual stock moves, once; the shopper still needs one more.
@@ -129,6 +132,55 @@ describe('AP1 tomato stand service', () => {
     expect(paused.customerId).toBe(2);
     expect(paused.progress).toBeCloseTo(700 / DEPARTMENT_CONFIG.tomato.personalServiceMs, 5);
     expect(state.customers[1].basket.tomato).toBe(0);
+  });
+
+  it('shows a paused service as waiting and resumes it when the player returns', () => {
+    const { engine, state } = stand();
+    const personal = DEPARTMENT_CONFIG.tomato.personalServiceMs;
+    const view = () => engine.getDepartmentViews()[0];
+    state.player = departmentServicePosition();
+    serve(engine, 600);
+    expect(view()).toMatchObject({ waitingCustomers: 0, activeServices: 1 });
+    // The player leaves before the first hire: the slot stays with its progress but stops.
+    // The shopper must still read as waiting, not as an empty stand (review finding).
+    state.player = { ...away };
+    serve(engine, 5_000);
+    expect(state.departments.tomato.services).toHaveLength(1);
+    expect(state.departments.tomato.services[0].customerId).toBe(1);
+    expect(state.departments.tomato.services[0].progress).toBeCloseTo(600 / personal, 6);
+    expect(view()).toMatchObject({ waitingCustomers: 1, activeServices: 0 });
+    expect(state.customers[0].basket.tomato).toBe(0);
+    expect(state.shelves.tomato).toBe(12);
+    // Back at the stand, the service resumes from the kept progress, not from zero.
+    state.player = departmentServicePosition();
+    serve(engine, 50);
+    expect(view()).toMatchObject({ waitingCustomers: 0, activeServices: 1 });
+    serve(engine, personal - 600 - 100);
+    expect(state.customers[0].basket.tomato).toBe(0);
+    serve(engine, 50);
+    // Stock moves into the basket exactly once; revenue still waits for the checkout.
+    expect(state.customers[0].basket.tomato).toBe(2);
+    expect(state.shelves.tomato).toBe(10);
+    expect(state.departments.tomato.services).toEqual([]);
+    expect(state.money).toBe(0);
+    // Fully served but still at the stand (here: no gap to the checkout lane yet). That is no
+    // stand demand, and further time moves nothing.
+    serve(engine, 5_000);
+    expect(state.customers[0].state).toBe('WAITING_FOR_PRODUCT');
+    expect(view()).toMatchObject({ waitingCustomers: 0, activeServices: 0 });
+    expect(state.customers[0].basket.tomato).toBe(2);
+    expect(state.shelves.tomato).toBe(10);
+  });
+
+  it('shows staffed services without stock as waiting', () => {
+    const { engine, state } = stand({ shoppers: 2, staff: 2, stock: 0 });
+    serve(engine, 2_000);
+    expect(state.departments.tomato.services).toHaveLength(2);
+    expect(engine.getDepartmentViews()[0]).toMatchObject({
+      stock: 0,
+      waitingCustomers: 2,
+      activeServices: 0,
+    });
   });
 
   it('keeps a seller working on its own; personal help speeds it up without resetting it', () => {
