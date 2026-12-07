@@ -57,6 +57,7 @@ test('AP1 mobile shows capacity gains and delivers actual goods with a shrinking
   await expect.poll(async () => (await stack(page)).top).toBeGreaterThan(0.21);
   const small = await stack(page);
   expect(small).toMatchObject({ inventory: 2, count: 2 });
+  await expect(page.locator('#basket-count')).toHaveText('2 / 8');
   if (process.env.AP1_SCREENSHOTS === '1')
     await page.screenshot({ path: testInfo.outputPath('ap1d-warenstapel-klein.png') });
 
@@ -72,8 +73,12 @@ test('AP1 mobile shows capacity gains and delivers actual goods with a shrinking
   const large = await stack(page);
   expect(large).toMatchObject({ inventory: 20, count: 6 });
   expect(large.top).toBeGreaterThan(small.top * 3);
-  if (process.env.AP1_SCREENSHOTS === '1')
+  await expect(page.locator('#basket-count')).toHaveText('20 / 20');
+  if (process.env.AP1_SCREENSHOTS === '1') {
+    // Capture the settled comparison after the 180 ms entry animation.
+    await page.waitForTimeout(300);
     await page.screenshot({ path: testInfo.outputPath('ap1d-warenstapel-gross.png') });
+  }
 
   await page.evaluate(() => {
     const { engine } = window.__MARKET__;
