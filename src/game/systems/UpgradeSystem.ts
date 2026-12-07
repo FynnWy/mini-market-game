@@ -1,4 +1,5 @@
 import { GAME_CONFIG } from '../data/gameConfig';
+import { departmentExtraStock } from '../data/departments';
 import { PRODUCTS, emptyItems } from '../data/products';
 import {
   UPGRADES,
@@ -46,6 +47,8 @@ export function applyUpgradeEffects(state: GameState): void {
   for (const product of PRODUCTS)
     state.shelfCapacities[product.id] =
       product.shelfCapacity + state.upgrades.shelf * SHELF_COLUMNS;
+  // AP1 quality stages enlarge the tomato stand; default saves have no extra space.
+  state.shelfCapacities.tomato += departmentExtraStock(state.departments.tomato);
   state.unlockedProducts = PRODUCTS.filter(
     (product) =>
       product.area <= state.upgrades.expansion &&

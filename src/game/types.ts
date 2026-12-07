@@ -1,4 +1,10 @@
 import type { ControlBindings } from './data/movement';
+import type {
+  DepartmentId,
+  DepartmentUpgrade,
+  DepartmentsState,
+  EngineFeatures,
+} from './data/departments';
 export type ProductId =
   | 'tomato'
   | 'egg'
@@ -306,6 +312,10 @@ export interface GameState {
   driveThroughHandoffProgress: number;
   driveThroughCheckoutProgress: number;
   driveThroughServed: number;
+  /** AP1 department levels and in-flight services. Defaults keep Flight Edition behavior. */
+  departments: DepartmentsState;
+  /** Engine feature gates, set by GameEngine options; never read from a save. */
+  features?: Readonly<EngineFeatures>;
 }
 export interface WalkHarvestEvent {
   product: ProductId;
@@ -317,6 +327,8 @@ export interface WalkHarvestEvent {
 export interface GameEvent {
   walkHarvest?: WalkHarvestEvent;
   sale?: { amount: number; cashPoint: CashPointId; stackBefore: number };
+  /** Committed AP1 department upgrade, on an `upgrade` event. */
+  department?: { id: DepartmentId; kind: DepartmentUpgrade; oldStage: number; newStage: number };
   cashPickup?:
     | { amount: number; source: 'register'; cashPoint: CashPointId }
     | { amount: number; source: 'vault' };

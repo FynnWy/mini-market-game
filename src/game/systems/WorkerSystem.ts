@@ -1,5 +1,6 @@
 import { shelfStandSpot } from '../data/standSpots';
 import { GAME_CONFIG } from '../data/gameConfig';
+import { AP1_ENGAGEMENT, ap1Enabled } from '../data/departments';
 import { MACHINES } from '../data/machines';
 import { FARM_PRODUCTS, plotCount, plotPosition, productById } from '../data/products';
 import type { GameEvent, GameState, MachineId, ProductId, Vec2, WorkerData } from '../types';
@@ -8,7 +9,8 @@ import { MachineSystem } from './MachineSystem';
 import { walkRoute, vaultAccessAllows } from './Navigation';
 
 export const helperCapacity = (state: GameState): number =>
-  GAME_CONFIG.helperCapacities[Math.min(29, Math.max(0, state.upgrades.helperCapacity))];
+  GAME_CONFIG.helperCapacities[Math.min(29, Math.max(0, state.upgrades.helperCapacity))] +
+  (ap1Enabled(state) ? AP1_ENGAGEMENT.helperExtraCapacity : 0);
 export const helperSpeedMultiplier = (level: number): number =>
   1.1 ** Math.min(9, Math.max(0, level)) * 1.025 ** Math.max(0, level - 9);
 export const helperSpeed = (state: GameState): number =>

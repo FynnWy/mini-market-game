@@ -2,6 +2,7 @@ import { PRODUCTS } from './products';
 import { MACHINES } from './machines';
 import { farmStandSpot, machineStandSpot } from './standSpots';
 import { GAME_CONFIG } from './gameConfig';
+import { AP1_ENGAGEMENT, ap1Enabled, qualityPriceMultiplier } from './departments';
 import type { GameState, ProductDefinition, UpgradeDefinition, UpgradeId } from '../types';
 export const UPGRADES: UpgradeDefinition[] = [
   {
@@ -553,12 +554,24 @@ export const checkoutDuration = (state: GameState): number =>
 export const BRAND_PRICE_GROWTH = 1.5;
 export const priceMultiplier = (level: number): number =>
   BRAND_PRICE_GROWTH ** Math.max(0, Math.floor(level));
-/** The only sale-price source for checkout, drive-through and contract rewards. */
+/**
+ * The only sale-price source for checkout, drive-through and contract rewards. The AP1 tomato
+ * stand's quality adds its own factor on top of Premium brand; at quality 1 it is exactly 1.
+ */
 export const salePrice = (state: GameState, product: ProductDefinition): number =>
-  Math.round(product.sellingPrice * priceMultiplier(state.upgrades.brand));
+  Math.round(
+    product.sellingPrice *
+      priceMultiplier(state.upgrades.brand) *
+      (product.id === 'tomato' ? qualityPriceMultiplier(state.departments.tomato.quality) : 1),
+  );
 /** Serving at checkout yourself earns a tip on top of the basket value. */
 export const PERSONAL_SERVICE_TIP = 0.5;
 export const personalServiceTip = (amount: number): number =>
   Math.ceil(amount * PERSONAL_SERVICE_TIP);
+/** Carts before any cart upgrade; AP1 starts busier and adds carts with each expansion. */
+export const startCarts = (state: GameState): number =>
+  ap1Enabled(state)
+    ? AP1_ENGAGEMENT.startCarts + AP1_ENGAGEMENT.cartsPerExpansion * state.upgrades.expansion
+    : GAME_CONFIG.customerStartCarts;
 export const cartCapacity = (state: GameState): number =>
-  Math.min(GAME_CONFIG.customerMax, GAME_CONFIG.customerStartCarts + state.upgrades.carts);
+  Math.min(GAME_CONFIG.customerMax, startCarts(state) + state.upgrades.carts);
