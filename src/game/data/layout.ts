@@ -321,15 +321,18 @@ export function flightQueueSlot(index: number): Vec2 {
  */
 export const COMPACT_QUEUE = {
   firstBlock: 15,
-  left: 1343,
-  spacing: 48,
+  left: 1355,
+  spacing: 46,
   columns: 9,
   rows: [725, 687, 649, 611],
-  /** Free walking lanes beside the snake: west of it, east of it (production open) and below. */
-  westLaneX: 1315,
+  /**
+   * Free lanes around the snake: west of it (on the navigation node at the shop's wall
+   * corner), east of it (production wing open), below the first block, and the corridor's
+   * north entry (coffee hall open). Each keeps more than the 26-unit shopper spacing.
+   */
+  westLaneX: 1320,
   eastLaneX: 1768,
   frontLaneY: 960,
-  southLaneY: 792,
   northEntryY: 585,
 } as const;
 
@@ -363,10 +366,11 @@ export function queueApproach(state: GameState, from: Vec2, index: number): Vec2
   // Production wing (east of the shop), and the coffee hall north of the snake.
   const east = from.x >= 1760 && zoneOpen(state, 'production');
   const north = !east && from.y < q.rows[3] && from.x > q.westLaneX;
+  // Both blocks may be full between east and west, so the way round runs below the first.
   const toWestLane: Vec2[] = east
     ? [
-        { x: q.eastLaneX, y: q.southLaneY },
-        { x: q.westLaneX, y: q.southLaneY },
+        { x: q.eastLaneX, y: q.frontLaneY },
+        { x: q.westLaneX, y: q.frontLaneY },
       ]
     : north
       ? [{ x: q.westLaneX, y: q.northEntryY }]

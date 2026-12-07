@@ -5,6 +5,7 @@ import { PRODUCTS, plotCount, productById } from '../data/products';
 import {
   COMPACT_LAYOUT,
   FLIGHT_LAYOUT,
+  compactLayout,
   layoutVersionOf,
   machineLoadingSpot,
   machinePosition,
@@ -47,7 +48,13 @@ import type {
   DepartmentUpgrade,
   DepartmentView,
 } from '../data/departments';
-import { canStand, clearMovement, repairWalk, secureVaultVisitors } from './Navigation';
+import {
+  canStand,
+  clearMovement,
+  nearestStandable,
+  repairWalk,
+  secureVaultVisitors,
+} from './Navigation';
 import { relayout } from './migrateLayout';
 
 type PlayerTravel = { from: Vec2; to: Vec2 };
@@ -148,8 +155,14 @@ export class GameEngine {
     if (purchased && !this.canWalk(this.state.player)) {
       const machine = MACHINES.find((entry) => entry.upgrade === id);
       const loadingSide = machine && machineLoadingSpot(this.state, machine);
+      // Layout 7: a zone's new wall or stand moves the player one step aside, not to the start.
+      const aside = compactLayout(this.state)
+        ? nearestStandable(this.state, this.state.player, 'manager')
+        : null;
       this.state.player =
-        loadingSide && this.canWalk(loadingSide) ? loadingSide : { ...GAME_CONFIG.playerStart };
+        loadingSide && this.canWalk(loadingSide)
+          ? loadingSide
+          : (aside ?? { ...GAME_CONFIG.playerStart });
     }
     if (purchased) {
       const { customers, workers, security } = this.state;
