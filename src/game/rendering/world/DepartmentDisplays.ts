@@ -210,7 +210,7 @@ export class DepartmentDisplays {
       background: '#fff0bd',
       foreground: '#684814',
     });
-    prompt.object.position.y = 0.15;
+    prompt.object.position.set(0.71, 0.25, 0.04);
     const staffCount = label(root, '', 0.91, 0.15, {
       id: 'department:tomato:staff-count',
       kind: 'status',
@@ -218,7 +218,7 @@ export class DepartmentDisplays {
       background: '#fffaf0',
       foreground: '#234c3b',
     });
-    staffCount.object.position.set(0, 0.36, 0.41);
+    staffCount.object.position.set(0.66, 1.14, -0.32);
     const serviceRing = ring(service, 0.31, C.gold);
     serviceRing.name = 'department-service-ring';
     return {
