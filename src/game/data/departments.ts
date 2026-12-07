@@ -47,9 +47,13 @@ export interface DepartmentView {
   maxStaff: number;
   stock: number;
   stockCapacity: number;
-  /** Shoppers at the stand who are not being served yet. */
+  /**
+   * Shoppers at the stand who still need goods and whose service is not advancing right now:
+   * no slot yet, a slot the player left before the first hire, or no stock. Shoppers who were
+   * fully served and only wait to walk to the checkout are not counted.
+   */
   waitingCustomers: number;
-  /** Services currently making progress. */
+  /** Services advancing right now (a seller or the player works on them and there is stock). */
   activeServices: number;
   upgrades: readonly DepartmentUpgradeView[];
 }

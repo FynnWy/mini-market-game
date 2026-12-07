@@ -173,11 +173,29 @@ export class DepartmentSystem {
     return DEPARTMENT_IDS.map((id) => this.view(id));
   }
 
+  /**
+   * Shoppers whose service advances right now: a seller or the player works on their slot and
+   * the stand has stock. A slot the player left before the first hire, or one without stock,
+   * keeps its progress but does not advance.
+   */
+  private progressing(department: DepartmentState): Set<number> {
+    if (this.state.shelves.tomato <= 0) return new Set();
+    const rates = this.rates(department);
+    return new Set(
+      department.services
+        .filter((_, index) => rates[index] > 0)
+        .map((service) => service.customerId),
+    );
+  }
+
   private view(id: DepartmentId): DepartmentView {
     const department = this.state.departments[id];
-    const rates = this.rates(department);
     const stock = this.state.shelves.tomato;
-    const waiting = this.waitingShoppers().filter((customer) => !this.isServing(customer.id));
+    // Only remaining demand counts: a fully served shopper who waits for a gap to the checkout
+    // lane is not stand demand. Every needy shopper is either served or waiting.
+    const needy = this.waitingShoppers().filter((customer) => remainingCustomerNeed(customer) > 0);
+    const progressing = this.progressing(department);
+    const active = needy.filter((customer) => progressing.has(customer.id)).length;
     return {
       id,
       productId: 'tomato',
@@ -193,8 +211,8 @@ export class DepartmentSystem {
       maxStaff: departmentMaxStaff(department.quality),
       stock,
       stockCapacity: this.state.shelfCapacities.tomato,
-      waitingCustomers: waiting.length,
-      activeServices: stock > 0 ? rates.filter((rate) => rate > 0).length : 0,
+      waitingCustomers: needy.length - active,
+      activeServices: active,
       upgrades: KINDS.map((kind) => departmentUpgradeView(this.state, department, kind)),
     };
   }

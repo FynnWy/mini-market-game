@@ -34,6 +34,7 @@ Department levels are persisted. A save that bought them keeps their price (qual
   - After hiring, the player adds their personal rate to slot 0 on top of the seller. Arriving or leaving never resets or slows the seller's work.
 - **Completion.** When a service completes, the shelf's actual stock moves into the basket once. If another slot took the last tomato in the same step, the service stays complete until stock returns. Revenue and XP come only from the existing checkout.
 - **Releasing slots.** A shopper who walks out, switches product or leaves releases their slot. Nothing has moved at that point.
+- **View counts.** Every shopper at the stand who still needs tomatoes is counted exactly once. `activeServices` counts the services advancing right now. `waitingCustomers` counts all others: no slot yet, a slot the player left before the first hire, or no stock. A fully served shopper who only waits for a gap to the checkout lane counts in neither.
 - **Shopping rules.** Self-service never happens at a staffed stand. Only the front shopper reacts to an empty shelf, using the existing alternative-product and walkout behaviour.
 - **Upgrades.**
   - Quality raises the tomato price, through the single authoritative `salePrice` path and on top of Premium brand.

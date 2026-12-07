@@ -322,11 +322,12 @@ export function formatMinutes(summary: EngagementSummary, withStand = false): st
 export const tomatoStandProbe: DepartmentProbe = (engine) => {
   const view = engine.getDepartmentViews()[0];
   if (!view) return null;
-  const services = engine.state.departments.tomato.services.length;
+  // Every shopper with remaining demand is either served right now or waiting.
+  const demand = view.waitingCustomers + view.activeServices;
   return {
     busy: view.activeServices > 0,
-    waiting: view.waitingCustomers + services,
-    blocked: view.waitingCustomers + services > 0 && view.activeServices === 0,
+    waiting: demand,
+    blocked: demand > 0 && view.activeServices === 0,
     assistable: view.staffCount > 0 && view.waitingCustomers > 0,
   };
 };
