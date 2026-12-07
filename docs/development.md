@@ -88,7 +88,7 @@ For phone-only checks, `playwright.mobile.config.ts` runs selected specs at iPho
 PLAYWRIGHT_CHANNEL=chromium npx playwright test -c playwright.mobile.config.ts e2e/purchase-pads.spec.ts --trace off
 ```
 
-Balance questions do not need a browser: `tests/sim/marketBot.ts` plays the engine headlessly. `SIM_MINUTES=480 SIM_REPORT=/tmp/report.txt npx vitest run tests/progression-sim.test.ts -t long` writes an eight-hour progression report; add `SIM_ENGAGED=1` for a player who also runs contracts and rush hours. See [Phase 3B](phase-3b-flight-progression.md).
+Balance questions do not need a browser: `tests/sim/marketBot.ts` plays the engine headlessly. `SIM_MINUTES=480 SIM_REPORT=/tmp/report.txt npx vitest run tests/progression-sim.test.ts -t long` writes an eight-hour progression report; add `SIM_ENGAGED=1` for a player who also runs contracts and rush hours. See [Phase 3B](phase-3b-flight-progression.md). The AP1 department prototype (engine option `{ ap1: true }`, off by default) has its own engagement evidence: `SIM_REPORT=/tmp/engagement.txt npx vitest run tests/engagement-sim.test.ts -t report` compares the Flight Edition with AP1, active and automated, minute by minute. See [AP1A department engine](ap1-department-engine.md).
 
 The touch gesture test uses Chromium's browser-control protocol and is skipped on Firefox and WebKit. The layout and other applicable browser tests still run. WebKit testing checks that engine's behavior; it does not replace testing Safari on an actual Apple device.
 

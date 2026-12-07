@@ -1,5 +1,6 @@
 import { customerShelfSpot } from '../data/standSpots';
 import { GAME_CONFIG } from '../data/gameConfig';
+import { AP1_ENGAGEMENT, DEPARTMENT_CONFIG, ap1Enabled } from '../data/departments';
 import { emptyItems, productById } from '../data/products';
 import { cartCapacity } from '../data/upgrades';
 import { REGULARS } from '../data/career';
@@ -23,6 +24,15 @@ export const remainingCustomerNeed = (customer: CustomerData): number =>
       customer.targetQuantity - customer.basket[customer.targetProduct],
     ),
   );
+/** Base arrival interval before marketing and rush hours; AP1 brings shoppers twice as often. */
+export const baseSpawnInterval = (state: GameState): number =>
+  ap1Enabled(state) ? AP1_ENGAGEMENT.spawnIntervalMs : GAME_CONFIG.customerSpawnInterval;
+/** Shoppers who may head for one stand at the same time. */
+export const shoppersPerStand = (state: GameState): number =>
+  ap1Enabled(state) ? AP1_ENGAGEMENT.shoppersPerStand : 3;
+/** With AP1 on, staff at the tomato stand hand out the goods; shoppers no longer self-serve. */
+export const staffedStand = (state: GameState, id: ProductId): boolean =>
+  ap1Enabled(state) && id === DEPARTMENT_CONFIG.tomato.productId;
 export function queuePosition(index: number): Vec2 {
   const safe = Math.max(0, Math.min(GAME_CONFIG.customerMax - 1, index));
   if (safe >= 15) {
@@ -114,10 +124,8 @@ export class CustomerSystem {
     private readonly state: GameState,
     private readonly inventory: InventorySystem,
   ) {
-    this.spawnElapsed =
-      state.elapsed === 0
-        ? GAME_CONFIG.customerSpawnInterval - 2000
-        : state.elapsed % GAME_CONFIG.customerSpawnInterval;
+    const interval = baseSpawnInterval(state);
+    this.spawnElapsed = state.elapsed === 0 ? interval - 2000 : state.elapsed % interval;
     this.nextId = Math.max(
       state.totalServed + state.totalWalkouts + 1,
       ...state.customers.map((customer) => customer.id + 1),
@@ -156,7 +164,8 @@ export class CustomerSystem {
 
   private spawn(): void {
     if (this.state.customers.length >= cartCapacity(this.state)) return;
-    const choices = this.state.unlockedProducts.filter((id) => this.shoppersFor(id).length < 3);
+    const limit = shoppersPerStand(this.state);
+    const choices = this.state.unlockedProducts.filter((id) => this.shoppersFor(id).length < limit);
     if (!choices.length) return;
     const id = this.nextId++;
     const regulars = REGULARS.filter((entry) => choices.includes(entry.product));
@@ -219,6 +228,16 @@ export class CustomerSystem {
       move(customer, deltaMs);
       return;
     }
+    if (staffedStand(this.state, customer.targetProduct)) {
+      // DepartmentSystem serves the stand in this same order and fills the basket once.
+      if (remainingCustomerNeed(customer) === 0) {
+        this.finishShopping(customer);
+        return;
+      }
+      if (shoppers[0]?.id === customer.id && this.state.shelves[customer.targetProduct] <= 0)
+        this.outOfStock(customer, remainingCustomerNeed(customer));
+      return;
+    }
     // Only the shopper at the front can take stock; the others advance behind it.
     if (shoppers[0]?.id !== customer.id) return;
     const requested = remainingCustomerNeed(customer);
@@ -228,30 +247,39 @@ export class CustomerSystem {
     }
     const taken = this.inventory.takeFromShelf(customer.targetProduct, requested);
     if (!taken) {
-      const alternative = this.state.unlockedProducts.find(
-        (id) =>
-          id !== customer.targetProduct &&
-          this.state.shelves[id] > 0 &&
-          this.shoppersFor(id).length < 3,
-      );
-      if (customer.waitTime > 6000 && alternative) {
-        const remaining = requested;
-        customer.targetProduct = alternative;
-        customer.targetQuantity = remaining;
-        customer.waitTime = 0;
-        this.routeToShelf(customer);
-      } else if (customer.waitTime > 6000 && itemCount(customer.basket) > 0)
-        this.joinCheckout(customer);
+      this.outOfStock(customer, requested);
       return;
     }
     customer.basket[customer.targetProduct] += taken;
     if (remainingCustomerNeed(customer) > 0) return;
+    this.finishShopping(customer);
+  }
+
+  /** After a while without stock, try another stand or pay for what is already in the basket. */
+  private outOfStock(customer: CustomerData, requested: number): void {
+    const alternative = this.state.unlockedProducts.find(
+      (id) =>
+        id !== customer.targetProduct &&
+        this.state.shelves[id] > 0 &&
+        this.shoppersFor(id).length < shoppersPerStand(this.state),
+    );
+    if (customer.waitTime > 6000 && alternative) {
+      customer.targetProduct = alternative;
+      customer.targetQuantity = requested;
+      customer.waitTime = 0;
+      this.routeToShelf(customer);
+    } else if (customer.waitTime > 6000 && itemCount(customer.basket) > 0)
+      this.joinCheckout(customer);
+  }
+
+  /** A full basket for this stand: visit one more stand now and then, otherwise pay. */
+  private finishShopping(customer: CustomerData): void {
     const second = this.state.unlockedProducts.find(
       (id) =>
         id !== customer.targetProduct &&
         !customer.basket[id] &&
         this.state.shelves[id] > 0 &&
-        this.shoppersFor(id).length < 3,
+        this.shoppersFor(id).length < shoppersPerStand(this.state),
     );
     if (
       customer.id % 3 === 0 &&
@@ -415,7 +443,7 @@ export class CustomerSystem {
 
   update(deltaMs: number): void {
     const interval =
-      GAME_CONFIG.customerSpawnInterval /
+      baseSpawnInterval(this.state) /
       (1 + this.state.upgrades.customers * 0.2) /
       (this.state.rush.remainingMs ? 2 : 1);
     this.spawnElapsed += deltaMs;

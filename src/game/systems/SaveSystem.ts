@@ -1,4 +1,6 @@
 import { createOfficeState } from '../data/office';
+import { AP1_ENGAGEMENT, createDepartments } from '../data/departments';
+import { restoreDepartmentLevels, restoreDepartmentServices } from './DepartmentSystem';
 import { restoreOffice } from './OfficeSystem';
 import { DEFAULT_BINDINGS, WALK_SPEED, clampWalkSpeed, validateBindings } from '../data/movement';
 import { GAME_CONFIG } from '../data/gameConfig';
@@ -111,6 +113,7 @@ export function createInitialState(): GameState {
     driveThroughHandoffProgress: 0,
     driveThroughCheckoutProgress: 0,
     driveThroughServed: 0,
+    departments: createDepartments(),
   };
   applyUpgradeEffects(state);
   return state;
@@ -168,6 +171,8 @@ export function validateSave(value: unknown): GameState | null {
     for (const upgrade of UPGRADES)
       // Level gates apply to new purchases, never to upgrades already owned in a save.
       if (!upgradePrerequisitesMet(state, upgrade.id)) state.upgrades[upgrade.id] = 0;
+  // Department levels before the shelves: a quality stage enlarges the tomato stand.
+  restoreDepartmentLevels(raw.departments, state);
   applyUpgradeEffects(state);
   state.money = integer(raw.money);
   state.totalEarned = integer(raw.totalEarned);
@@ -265,7 +270,10 @@ export function validateSave(value: unknown): GameState | null {
     };
   }
   const rawWorkers = Array.isArray(raw.workers) ? raw.workers : [];
-  const workerCapacity = GAME_CONFIG.helperCapacities[state.upgrades.helperCapacity];
+  // The AP1 gate is an engine option, not part of the save: keep what an AP1 helper carried.
+  const workerCapacity =
+    GAME_CONFIG.helperCapacities[state.upgrades.helperCapacity] +
+    AP1_ENGAGEMENT.helperExtraCapacity;
   state.workers = Array.from({ length: state.upgrades.helpers }, (_, index): WorkerData => {
     const id = index + 1;
     const original = object(rawWorkers.find((entry) => object(entry).id === id));
@@ -393,6 +401,7 @@ export function validateSave(value: unknown): GameState | null {
       state.customers.push(restored);
     }
   }
+  restoreDepartmentServices(raw.departments, state);
   state.checkoutProgress = state.customers.some((customer) => customer.state === 'PAYING')
     ? number(raw.checkoutProgress, 0, checkoutDuration(state) - 1)
     : 0;

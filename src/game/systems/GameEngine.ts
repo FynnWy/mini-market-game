@@ -29,9 +29,20 @@ import { RushHourSystem } from './RushHourSystem';
 import { PatienceSystem } from './PatienceSystem';
 import { CareerSystem } from './CareerSystem';
 import { PurchasePadSystem } from './PurchasePadSystem';
+import { DepartmentSystem } from './DepartmentSystem';
+import type {
+  DepartmentCommandResult,
+  DepartmentId,
+  DepartmentUpgrade,
+  DepartmentView,
+} from '../data/departments';
 import { canStand, clearMovement, repairWalk, secureVaultVisitors } from './Navigation';
 
 type PlayerTravel = { from: Vec2; to: Vec2 };
+export interface GameEngineOptions {
+  /** AP1 department prototype with active demand (default off: Flight Edition behavior). */
+  ap1?: boolean;
+}
 type BlockedInteraction = GameEvent & { zone: string };
 
 /** The renderer owns no game rules. This headless simulation runs in browser and tests. */
@@ -54,6 +65,8 @@ export class GameEngine {
   readonly career: CareerSystem;
   /** Walk-on price pads for early upgrades; Manage stays a full alternative. */
   readonly pads: PurchasePadSystem;
+  /** AP1 staffed tomato stand; idle while the feature gate is off. */
+  readonly departments: DepartmentSystem;
   /** Menus keep commerce running, but cannot cost the player a thief encounter. */
   securityProtected = false;
   private events: GameEvent[] = [];
@@ -66,7 +79,13 @@ export class GameEngine {
   private trashElapsed = 0;
   private trashUsedThisVisit = false;
 
-  constructor(readonly state: GameState = createInitialState()) {
+  constructor(
+    readonly state: GameState = createInitialState(),
+    options: GameEngineOptions = {},
+  ) {
+    // The gate belongs to this engine, never to a save; prototype tests enable it explicitly.
+    if (options.ap1) state.features = { ap1: true };
+    else delete state.features;
     secureVaultVisitors(state);
     if (!this.canWalk(state.player)) state.player = { ...GAME_CONFIG.playerStart };
     const emit = (event: GameEvent) => this.events.push(event);
@@ -86,6 +105,7 @@ export class GameEngine {
     this.driveThrough = new DriveThroughSystem(state, this.inventory, this.economy, emit);
     this.cashCollection = new CashCollectionSystem(state, this.economy, emit);
     this.pads = new PurchasePadSystem(state, (id, at) => this.purchaseUpgrade(id, at));
+    this.departments = new DepartmentSystem(state, this.inventory, this.economy, emit);
     this.security = new SecuritySystem(state, this.economy, emit, (from, to) => {
       for (let part = 0; part <= 8; part++)
         if (
@@ -122,6 +142,14 @@ export class GameEngine {
       repairWalk(this.state, this.state.office.accountant, 'accountant');
     }
     return purchased;
+  }
+  /** Read-only department views for the UI; empty while the AP1 gate is off. */
+  getDepartmentViews(): readonly DepartmentView[] {
+    return this.departments.views();
+  }
+  /** Validates fresh state and books through the ledger; rejected while the gate is off. */
+  purchaseDepartmentUpgrade(id: DepartmentId, kind: DepartmentUpgrade): DepartmentCommandResult {
+    return this.departments.purchase(id, kind);
   }
   snapshot(): GameState {
     return structuredClone(this.state);
@@ -346,6 +374,7 @@ export class GameEngine {
       this.farming.update(step);
       this.interact(step, travel);
       this.customers.update(step);
+      this.departments.update(step);
       this.checkout.update(step);
       this.patience.update(step);
       this.machines.update(step);

@@ -13,6 +13,7 @@ import { PRODUCTS, plotCount } from '../../src/game/data/products';
 import { farmStandSpot, machineStandSpot, shelfStandSpot } from '../../src/game/data/standSpots';
 import {
   UPGRADES,
+  cartCapacity,
   playerLevel,
   upgradeAvailable,
   upgradeById,
@@ -24,6 +25,7 @@ import { itemCount } from '../../src/game/systems/InventorySystem';
 import { walkRoute } from '../../src/game/systems/Navigation';
 import { createInitialState } from '../../src/game/systems/SaveSystem';
 import type { GameState, PlayerInput, UpgradeId, Vec2 } from '../../src/game/types';
+import { departmentServicePosition, type DepartmentUpgrade } from '../../src/game/data/departments';
 
 const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -47,7 +49,7 @@ const OPENERS: ReadonlySet<UpgradeId> = new Set([
 
 export interface Purchase {
   at: number;
-  id: UpgradeId;
+  id: UpgradeId | `tomato:${DepartmentUpgrade}`;
   level: number;
   cost: number;
 }
@@ -79,6 +81,20 @@ export interface SimulationOptions {
   engaged?: boolean;
   /** Called once per game second with the bot's current target, for debugging runs. */
   onSecond?: (state: GameState, target: Vec2) => void;
+  /** Called after every engine step, e.g. by the engagement metrics collector. */
+  onStep?: (engine: GameEngine) => void;
+  /**
+   * active (default): harvest, stock and serve whenever useful.
+   * automation: work by hand only until the first cashier and helper are hired, then only
+   * collect cash and invest, like a player who lets the staff run the market.
+   */
+  mode?: 'active' | 'automation';
+  /** Also invest in the upgrades that relieve the bottleneck seen over the last minute. */
+  bottlenecks?: boolean;
+  /** false: never buy or claim anything, for controlled comparisons from one saved state. */
+  invest?: boolean;
+  /** Engine to play; defaults to a new engine for `state`. */
+  engine?: GameEngine;
 }
 
 export function playMarket({
@@ -87,8 +103,13 @@ export function playMarket({
   state: initial,
   engaged = false,
   onSecond,
+  onStep,
+  mode = 'active',
+  bottlenecks = false,
+  invest = true,
+  engine: given,
 }: SimulationOptions): SimulationReport {
-  const engine = new GameEngine(initial ?? createInitialState());
+  const engine = given ?? new GameEngine(initial ?? createInitialState());
   const state = engine.state;
   const purchases: Purchase[] = [];
   const timeline: Record<string, number> = {};
@@ -130,10 +151,64 @@ export function playMarket({
     (state.cashStacks[id].collectionArmed ||
       distance(state.player, CASH_POINTS.find((point) => point.id === id)!.position) >
         GAME_CONFIG.cashCollectRadius + 25);
+  const ap1 = state.features?.ap1 === true;
+  const department = state.departments.tomato;
+  const staffed = () =>
+    state.cashier && state.upgrades.helpers > 0 && (!ap1 || department.staff > 0);
+  // AP1: shoppers at the tomato stand that still need service.
+  const standLoad = () =>
+    ap1
+      ? state.customers.filter(
+          (customer) =>
+            customer.targetProduct === 'tomato' && customer.state === 'WAITING_FOR_PRODUCT',
+        ).length
+      : 0;
+  const tillLoad = () =>
+    orderedQueue(state).filter((customer) => ['QUEUEING', 'PAYING'].includes(customer.state))
+      .length;
+  let helpingStand = false;
   const decide = (): Vec2 => {
+    const handsOn = mode === 'active' || !staffed();
     const front = orderedQueue(state)[0];
-    if (!state.cashier && front && ['QUEUEING', 'PAYING'].includes(front.state))
+    if (handsOn && !state.cashier && front && ['QUEUEING', 'PAYING'].includes(front.state))
       return GAME_CONFIG.cashierSpot;
+    // Before the first seller the player hands out tomatoes personally.
+    if (handsOn && ap1 && !department.staff && standLoad() > 0 && state.shelves.tomato > 0)
+      return departmentServicePosition();
+    // An active AP1 player keeps the stands stocked and otherwise helps at the busier
+    // staffed station: the till or the tomato stand.
+    if (mode === 'active' && ap1 && (state.cashier || department.staff)) {
+      // Supply work only pays when there are goods to fetch for a low stand.
+      const fetchable = (id: (typeof PRODUCTS)[number]['id']) =>
+        state.farms[id].plots.some((plot) => plot.ready > 0) ||
+        MACHINES.some((machine) => machine.output === id && state.machines[machine.id].output > 0);
+      const shortage = state.customers.some(
+        (customer) =>
+          customer.state === 'WAITING_FOR_PRODUCT' &&
+          state.shelves[customer.targetProduct] === 0 &&
+          fetchable(customer.targetProduct),
+      );
+      // The department stand needs tomatoes; the other stands only matter when someone waits.
+      const low = state.shelves.tomato < state.shelfCapacities.tomato * 0.35 && fetchable('tomato');
+      const stockable = PRODUCTS.some(
+        (p) => state.inventory[p.id] > 0 && state.shelves[p.id] < state.shelfCapacities[p.id],
+      );
+      // Cash only when it adds up to a real step towards the next purchase.
+      const bigPile = CASH_POINTS.find(
+        (point) =>
+          collectable(point.id) &&
+          state.cashStacks[point.id].amount >= Math.max(30, goalCost * 0.25),
+      );
+      if (bigPile) return bigPile.position;
+      if (!shortage && !low && !stockable) {
+        harvesting = false;
+        const till = state.cashier ? tillLoad() : -1;
+        const stand = department.staff ? standLoad() : -1;
+        // Prefer the current spot unless the other line is clearly longer.
+        helpingStand = stand > till + (helpingStand ? -1 : 1) || till < 0;
+        return helpingStand ? departmentServicePosition() : GAME_CONFIG.cashierSpot;
+      }
+    }
     const pile = Math.max(10, goalCost * 0.1);
     for (const point of CASH_POINTS)
       if (collectable(point.id) && state.cashStacks[point.id].amount >= pile) return point.position;
@@ -144,6 +219,11 @@ export function playMarket({
       // if the accountant has already deposited more.
       if (state.office.vault === 0 || !state.office.collectionArmed) vaultTrip = false;
       else return OFFICE.vaultCollect;
+    }
+    if (!handsOn) {
+      for (const point of CASH_POINTS)
+        if (collectable(point.id) && state.cashStacks[point.id].amount > 0) return point.position;
+      return GAME_CONFIG.playerStart;
     }
     const needs = (id: (typeof PRODUCTS)[number]['id']) =>
       state.shelfCapacities[id] - state.shelves[id] - state.inventory[id];
@@ -165,6 +245,8 @@ export function playMarket({
         state.machines[m.id].output > 0 &&
         needs(m.output) > 0,
     );
+    // Walking through crops fills the basket; with nothing stockable, empty it at the bin.
+    if (!carried && !roomLeft) return GAME_CONFIG.trash;
     if (!carried) harvesting = true;
     if ((!crop && !output) || !roomLeft) harvesting = false;
     if (harvesting && output) return machineStandSpot(output);
@@ -175,12 +257,54 @@ export function playMarket({
     if (carried) return shelfStandSpot(carried);
     for (const point of CASH_POINTS)
       if (collectable(point.id) && state.cashStacks[point.id].amount > 0) return point.position;
+    if (ap1 && department.staff && standLoad() > tillLoad()) return departmentServicePosition();
     return GAME_CONFIG.cashierSpot;
   };
 
   let gatedSince: number | null = null;
   let waitingFor = '';
+  // What the player sees over the last minute: a busy till, empty stands, a crowded stand,
+  // full cart rack. A sensible player invests where the line is.
+  const seen: Array<{ till: boolean; short: boolean; stand: number; carts: boolean }> = [];
+  const bottleneckUpgrades = (): ReadonlySet<Purchase['id']> => {
+    const front = orderedQueue(state)[0];
+    seen.push({
+      till: front?.state === 'PAYING',
+      short: state.customers.some(
+        (customer) =>
+          customer.state === 'WAITING_FOR_PRODUCT' && state.shelves[customer.targetProduct] === 0,
+      ),
+      stand: engine.getDepartmentViews()[0]?.waitingCustomers ?? 0,
+      carts: state.customers.length >= cartCapacity(state),
+    });
+    if (seen.length > 60) seen.shift();
+    const share = (pick: (entry: (typeof seen)[number]) => number | boolean) =>
+      seen.reduce((sum, entry) => sum + Number(pick(entry)), 0) / seen.length;
+    const wanted = new Set<Purchase['id']>();
+    if (share((entry) => entry.till) >= 0.8)
+      for (const id of ['cashier', 'secondCashier'] as const) wanted.add(id);
+    if (share((entry) => entry.short) >= 0.4) {
+      for (const id of ['helpers', 'helperCapacity', 'helperSpeed'] as const) wanted.add(id);
+      // Empty stands with nothing ready on the farm need more production, not more carriers.
+      for (const customer of state.customers) {
+        const product = PRODUCTS.find((entry) => entry.id === customer.targetProduct)!;
+        if (
+          customer.state === 'WAITING_FOR_PRODUCT' &&
+          state.shelves[product.id] === 0 &&
+          product.plotUpgrade &&
+          !state.farms[product.id].plots.some((plot) => plot.ready > 0)
+        )
+          wanted.add(product.plotUpgrade);
+      }
+    } else if (share((entry) => entry.stand) >= 2)
+      for (const id of ['tomato:staff', 'tomato:speed'] as const) wanted.add(id);
+    if (share((entry) => entry.carts) >= 0.9 && share((entry) => entry.till) < 0.6)
+      for (const id of ['carts', 'customers'] as const) wanted.add(id);
+    return wanted;
+  };
   const shop = () => {
+    if (!invest) return;
+    const wanted = bottleneckUpgrades();
     for (const milestone of BUSINESS_MILESTONES) engine.career.claimMilestone(milestone.id);
     if (engaged) {
       // An engaged player keeps a contract running and starts the hardest rush it can open.
@@ -189,23 +313,40 @@ export function playMarket({
       for (const tier of ['festival', 'busy', 'gentle'] as const)
         if (engine.rush.start(tier)) break;
     }
-    const open = UPGRADES.filter(
+    const open: Array<{ id: Purchase['id']; cost: number }> = UPGRADES.filter(
       (upgrade) =>
         !SKIP.has(upgrade.id) &&
         state.upgrades[upgrade.id] < upgrade.maxLevel &&
         upgradeAvailable(state, upgrade.id),
     ).map((upgrade) => ({ id: upgrade.id, cost: upgradeCost(state, upgrade.id) }));
+    for (const view of engine.getDepartmentViews()[0]?.upgrades ?? [])
+      if (view.cost !== null && (view.available || view.reason?.startsWith('Need')))
+        open.push({ id: `tomato:${view.kind}`, cost: view.cost });
     // Like a player following the goal card: the next goal, new areas, products, staff and
     // Premium brand come first; cheap levels fill the time while saving for them.
     const goal = nextBusinessGoal(state).upgrade;
-    const main = open
+    // AP1: the first seller and the first cashier free the player's hands in a busy market;
+    // hire them before anything else. Flight Edition runs keep their established order.
+    const firstHire = (ap1 ? open : [])
       .filter(
         (entry) =>
-          entry.id === goal ||
-          entry.id === 'brand' ||
-          (OPENERS.has(entry.id) && (state.upgrades[entry.id] === 0 || entry.id === 'expansion')),
+          (entry.id === 'tomato:staff' && department.staff === 0) ||
+          (entry.id === 'cashier' && state.upgrades.cashier === 0),
       )
       .sort((a, b) => a.cost - b.cost)[0];
+    const main =
+      firstHire ??
+      open
+        .filter(
+          (entry) =>
+            entry.id === goal ||
+            entry.id === 'brand' ||
+            (bottlenecks && wanted.has(entry.id)) ||
+            (entry.id === 'tomato:staff' && department.staff === 0) ||
+            (OPENERS.has(entry.id as UpgradeId) &&
+              (state.upgrades[entry.id as UpgradeId] === 0 || entry.id === 'expansion')),
+        )
+        .sort((a, b) => a.cost - b.cost)[0];
     const side = open.filter((entry) => entry !== main).sort((a, b) => a.cost - b.cost)[0];
     const choice = main && side && side.cost <= main.cost * 0.25 ? side : (main ?? side);
     goalCost = main?.cost ?? choice?.cost ?? 0;
@@ -223,11 +364,25 @@ export function playMarket({
       gatedSince = null;
     }
     if (state.money < choice.cost) return;
-    const level = state.upgrades[choice.id];
-    if (engine.purchaseUpgrade(choice.id)) {
+    if (choice.id.startsWith('tomato:')) {
+      const kind = choice.id.slice(7) as DepartmentUpgrade;
+      if (engine.purchaseDepartmentUpgrade('tomato', kind).ok) {
+        purchases.push({
+          at: state.elapsed,
+          id: choice.id,
+          level: department[kind],
+          cost: choice.cost,
+        });
+        mark(`${choice.id}:${department[kind]}`);
+      }
+      return;
+    }
+    const id = choice.id as UpgradeId;
+    const level = state.upgrades[id];
+    if (engine.purchaseUpgrade(id)) {
       replanIn = 0;
-      purchases.push({ at: state.elapsed, id: choice.id, level: level + 1, cost: choice.cost });
-      mark(`${choice.id}:${level + 1}`);
+      purchases.push({ at: state.elapsed, id, level: level + 1, cost: choice.cost });
+      mark(`${id}:${level + 1}`);
     }
   };
 
@@ -241,6 +396,7 @@ export function playMarket({
     }
     engine.update(stepMs, steer(target));
     engine.drainEvents();
+    onStep?.(engine);
     if (state.totalEarned > 0) mark('firstRevenue');
     for (const tier of [1e3, 1e6, 1e9, 1e12]) if (state.totalEarned >= tier) mark(`earned:${tier}`);
     mark(`level:${playerLevel(state.xp)}`);

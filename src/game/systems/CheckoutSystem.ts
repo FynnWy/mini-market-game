@@ -1,4 +1,5 @@
 import { GAME_CONFIG } from '../data/gameConfig';
+import { AP1_ENGAGEMENT, ap1Enabled } from '../data/departments';
 import { formatMoney } from '../data/currency';
 import { PRODUCTS, emptyItems } from '../data/products';
 import type { CustomerData, GameEvent, GameState } from '../types';
@@ -32,6 +33,22 @@ export class CheckoutSystem {
     if (!candidate || candidate.state !== 'QUEUEING' || candidate.path.length) return;
     candidate.state = 'MOVING_TO_SECOND_CHECKOUT';
     candidate.path = walkRoute(this.state, candidate, GAME_CONFIG.secondQueueStart);
+  }
+
+  /**
+   * AP1: personal help at a staffed till adds the player's own service rate to the cashier's
+   * progress. Progress stays with the till, so arriving or leaving never resets the cashier.
+   */
+  assistFactor(second: boolean): number {
+    const staffed = second || this.state.cashier;
+    const spot = second ? GAME_CONFIG.secondCashierSpot : GAME_CONFIG.cashierSpot;
+    if (
+      !ap1Enabled(this.state) ||
+      !staffed ||
+      distance(this.state.player, spot) > GAME_CONFIG.interactionRadius
+    )
+      return 1;
+    return 1 + checkoutDuration(this.state) / AP1_ENGAGEMENT.checkoutAssistMs;
   }
 
   private serve(customer: CustomerData | undefined, deltaMs: number, second: boolean): void {
@@ -71,7 +88,7 @@ export class CheckoutSystem {
       return;
     }
     customer.state = payingState;
-    this.state[progress] += deltaMs;
+    this.state[progress] += deltaMs * this.assistFactor(second);
     if (this.state[progress] < checkoutDuration(this.state)) return;
     const stackBefore = this.state.cashStacks[id].amount;
     if (!this.economy.deposit(id, amount)) return;
