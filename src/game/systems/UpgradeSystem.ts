@@ -66,7 +66,7 @@ export class UpgradeSystem {
     private readonly emit: (event: GameEvent) => void = () => {},
   ) {}
 
-  /** `at` places feedback where the purchase happened, e.g. on a purchase pad. */
+  /** Purchase pads supply their position; menu purchases use the upgrade position. */
   purchase(id: UpgradeId, at?: Vec2): boolean {
     const upgrade = UPGRADES.find((entry) => entry.id === id);
     if (!upgrade || this.state.upgrades[id] >= upgrade.maxLevel) return false;
@@ -110,6 +110,7 @@ export class UpgradeSystem {
       text: `${upgrade.name} · level ${this.state.upgrades[id]}`,
       x,
       y,
+      ...(at ? { padPurchase: { amount: cost } } : {}),
     });
     return true;
   }

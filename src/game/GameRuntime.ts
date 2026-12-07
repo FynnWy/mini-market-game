@@ -269,6 +269,8 @@ export class GameRuntime {
           hud.deferCash(event.cashPickup.amount, this.animationTime + CASH_FLIGHT_MS);
         } else if (event.cashPickup) {
           audio.play(event.cashPickup.amount >= 1000 ? 'money-bundle' : 'money');
+        } else if (event.padPurchase && this.departmentPanel) {
+          audio.play('purchase');
         } else if (event.type !== 'notice') {
           audio.play(event.type);
         }
@@ -328,6 +330,14 @@ export class GameRuntime {
 
   private showFloatingText(event: GameEvent): boolean {
     if (!this.departmentPanel) return true;
+    if (
+      !this.reducedMotion.matches &&
+      (event.padPurchase ||
+        event.cashPickup ||
+        event.walkHarvest ||
+        event.handoff?.actor === 'player')
+    )
+      return false;
     if (event.department) return event.department.newStage > event.department.oldStage;
     if (
       event.type !== 'stock' ||

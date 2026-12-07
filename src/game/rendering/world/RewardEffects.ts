@@ -15,6 +15,7 @@ export const CASH_FLIGHT_MS = 480;
 const MAX_FLIGHTS = 8;
 const MAX_SPARKS = 12;
 const DEPOSIT_FLIGHT_MS = 330;
+export const PURCHASE_FLIGHT_MS = 390;
 const BILL_DELAY_MS = 32;
 const DEPOSIT_BOUNCE_MS = 140;
 
@@ -24,6 +25,8 @@ interface Flight {
   started: number;
   count: number;
   deposit?: { id: CashPointId; to: Vector3; amount: number; landed: number };
+  purchase?: { to: Vector3; lowPower: boolean };
+  pickupAmount?: number;
 }
 
 interface Spark {
@@ -67,8 +70,35 @@ export class RewardEffects {
       lowPower ? 2 : amount >= 1000 ? 4 : 3,
     );
     if (count <= 0) return false;
-    this.flights.push({ from, tier: moneyTier(amount), started: time, count });
+    this.flights.push({
+      from,
+      tier: moneyTier(amount),
+      started: time,
+      count,
+      pickupAmount: amount,
+    });
     return true;
+  }
+
+  pendingPickupAmount(): number {
+    return this.flights.reduce((sum, flight) => sum + (flight.pickupAmount ?? 0), 0);
+  }
+
+  purchase(amount: number, from: Vector3, to: Vector3, time: number, lowPower: boolean): void {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const desired = amount < 100 ? 3 : amount < 1000 ? 4 : 5;
+    const count = Math.min(this.room(lowPower ? 6 : MAX_FLIGHTS), lowPower ? desired - 1 : desired);
+    if (count <= 0) {
+      this.celebrate('upgrade', to, time, lowPower);
+      return;
+    }
+    this.flights.push({
+      from,
+      tier: moneyTier(amount),
+      started: time,
+      count,
+      purchase: { to, lowPower },
+    });
   }
 
   deposit(
@@ -153,13 +183,18 @@ export class RewardEffects {
     }
   }
 
-  update(time: number, target: Vector3, stacks: GameState['cashStacks']): void {
+  update(
+    time: number,
+    target: Vector3,
+    stacks: GameState['cashStacks'],
+    reducedMotion = false,
+  ): void {
     for (const [id, previous] of this.expectedCash) {
       // The accountant, thief and collector can all remove cash before a flight lands.
       if (stacks[id].amount < previous) this.clearDeposits(id);
       else this.expectedCash.set(id, stacks[id].amount);
     }
-    this.updateCash(time, target);
+    this.updateCash(time, target, reducedMotion);
     let count = 0;
     for (let index = this.bursts.length - 1; index >= 0; index--) {
       const spark = this.bursts[index];
@@ -189,17 +224,23 @@ export class RewardEffects {
     this.hadSparks = count > 0;
   }
 
-  private updateCash(time: number, target: Vector3): void {
+  private updateCash(time: number, target: Vector3, reducedMotion: boolean): void {
     let count = 0;
     for (let index = this.flights.length - 1; index >= 0; index--) {
       const flight = this.flights[index];
       const age = time - flight.started;
       const deposit = flight.deposit;
-      const destination = deposit?.to ?? target;
+      const purchase = flight.purchase;
+      if (purchase && reducedMotion) {
+        this.flights.splice(index, 1);
+        continue;
+      }
+      const destination = deposit?.to ?? purchase?.to ?? target;
+      const flightTime = purchase ? PURCHASE_FLIGHT_MS : CASH_FLIGHT_MS;
       for (let bill = deposit?.landed ?? 0; bill < flight.count; bill++) {
         const delay = bill * BILL_DELAY_MS;
         if (age < delay) break;
-        const duration = deposit ? DEPOSIT_FLIGHT_MS : CASH_FLIGHT_MS - delay;
+        const duration = deposit ? DEPOSIT_FLIGHT_MS : flightTime - delay;
         const progress = (age - delay) / duration;
         if (progress >= 1) {
           if (deposit) {
@@ -219,14 +260,16 @@ export class RewardEffects {
         const y =
           flight.from.y +
           (destination.y - flight.from.y) * ease +
-          arc * ((deposit ? 0.38 : 0.63) + bill * 0.08);
+          arc * ((deposit ? 0.38 : purchase ? 0.48 : 0.63) + bill * 0.08);
         const z = flight.from.z + (destination.z - flight.from.z) * ease - fan * 0.38;
         const scale = (flight.tier.id !== 'base' ? 1.72 : 1.4) * (1 - 0.21 * progress ** 6);
         this.cash.write(count++, flight.tier, x, y, z, scale, bill * 0.29 + progress * 2.2);
       }
-      if (deposit ? deposit.landed === flight.count : age >= CASH_FLIGHT_MS) {
+      if (deposit ? deposit.landed === flight.count : age >= flightTime) {
         this.flights.splice(index, 1);
-        if (!deposit) {
+        if (purchase) {
+          this.celebrate('upgrade', destination, flight.started + flightTime, purchase.lowPower);
+        } else if (!deposit) {
           this.celebrate(
             'money',
             target.clone(),
