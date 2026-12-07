@@ -296,11 +296,11 @@ Rules:
 
 ## 7. Safe integers
 
-- **Item prices.** The dearest item at the cap (cheese, quality 500) costs $23.95M. A six-item
-  basket with tip is about $215M, more than 10⁷ times below `Number.MAX_SAFE_INTEGER`
-  (9.0 × 10¹⁵).
+- **Item prices.** The dearest item at the cap (bread, quality 500) costs $29.73M. A full
+  six-item basket is $178.4M, or $267.5M with tip: more than 10⁷ times below
+  `Number.MAX_SAFE_INTEGER` (9.0 × 10¹⁵).
 - **Upgrade costs.**
-  - The dearest single level is the last corn quality level: $3.51B.
+  - The dearest single level is the last dairy quality level: $4.91B.
   - Summed MAX plans are capped by the safe-integer check in `planBulk`.
   - The unit test asserts every possible plan stays below `MAX_SAFE_INTEGER / 1000`.
 - **Balances.** The ledger keeps clamping balances (`EconomySystem`). The longest simulated
