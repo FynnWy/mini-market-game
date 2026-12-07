@@ -53,9 +53,11 @@ Deliverables in this PR:
   - **Bottlenecks.** For the first half hour, checkout 1 (65–79 % busy) is the main bottleneck
     and the stands come second. From about 2 h the store runs at its existing demand ceiling
     (carts full 94–95 %); income then grows through quality, not volume (D13).
-  - **Automation** works without the player: 75 % of the active income after 1 h, 93 % after
+  - **Automation** works without the player: 75 % of the active earnings after 1 h, 93 % after
     8 h, no walkouts.
-  - **Active help** pays: <!-- HELP-SUMMARY -->
+  - **Active help** pays. Staying at checkout 1 earns +35–55 % over staff alone at every
+    checkpoint up to 8 h, through the personal tip. Helping where the line is longest earns
+    +30–67 % in the first hour.
 
 ## 2. Department model
 
@@ -268,16 +270,19 @@ Unit tests in `tests/ap2-economy.test.ts` cover:
   - Contract rewards and drive-through orders therefore follow department progress
     automatically.
   - There is no second price function and no basket quote.
-- **Checkout stays the shared bottleneck.**
+- **Checkout is the shared bottleneck.**
   - Store purchases are unchanged: checkout speed, second checkout, carts, marketing, helpers,
     expansions and machines.
   - With AP2 stands, the checkout serves bigger and more valuable baskets.
+  - Measured: 65–79 % busy in the first half hour. Later the store's demand ceiling takes over
+    (§10.2, D13).
 - **Stands are the second bottleneck.** Sellers and speed decide how many shoppers a stand
   serves per minute; quality decides what each item is worth.
 - **Active play.**
   - Help at a stand: 0.75 s per item on top of the sellers.
   - Help at the checkout: assist rate and 50 % tip.
   - The help stays worth the walk because the tip and the stand rate scale with the price.
+  - Measured: +35–55 % at checkout 1 at every checkpoint up to 8 h (§10.3).
 - **Automation.** Sellers, cashier, helpers and the accountant keep the market earning
   without the player.
 - **Accountant.**
@@ -408,7 +413,7 @@ This PR proposes (a) for the playtest and makes no conversion.
   4 h for rollout 1, 8 h for rollout 2.
 - **Full tables:** [ap2a-simulation-report.md](ap2a-simulation-report.md). They are written by
   `AP2_SIM=docs/ap2a-simulation-report.md npx vitest run tests/ap2-economy-sim.test.ts`
-  (about 20 minutes).
+  (about 20 minutes, then Prettier).
 - **Limits of the bot.** It shows where an average player waits and how far a market gets. It
   does not show whether the game is fun; the owner playtest decides that.
 
@@ -497,7 +502,35 @@ There are no walkouts in any of the four runs.
 
 ### 10.3 Active help (frozen markets, next five minutes, no purchases)
 
-<!-- BRANCHES -->
+Each row takes one automation market at that minute and plays it on for five minutes:
+
+- without purchases;
+- without cash pickups, since revenue is booked at the checkout;
+- in four variants.
+
+There are no walkouts in any variant.
+
+| Frozen market     | Staff only: income | Player helps where the line is longest | Player stays at checkout 1 | Active player (supply, then help) |
+| ----------------- | -----------------: | -------------------------------------: | -------------------------: | --------------------------------: |
+| rollout 1, 20 min |             $6,660 |                                  +67 % |                      +55 % |                             +22 % |
+| rollout 1, 60 min |            $297.1K |                                  +32 % |                      +36 % |                             +28 % |
+| rollout 1, 4 h    |             $25.1M |                                  +17 % |                      +42 % |                             +11 % |
+| rollout 2, 20 min |             $15.7K |                                  +34 % |                      +52 % |                             +17 % |
+| rollout 2, 60 min |             $3.28M |                                  +30 % |                      +41 % |                             +26 % |
+| rollout 2, 4 h    |            $259.4M |                                   +4 % |                      +35 % |                              +4 % |
+| rollout 2, 8 h    |             $1.32B |                                   +8 % |                      +40 % |                              +6 % |
+
+- **Standing at checkout 1 earns +35–55 % at every checkpoint, up to 8 h.** The player adds the
+  assist rate and earns the 50 % personal tip on every basket served there. This is the lasting
+  active lever and stays above the ENG-03 aim of 25 %.
+- **Helping where the line is longest** pays +30–67 % in the first hour, while checkout and
+  stands are the bottlenecks. Late, at the demand ceiling, extra service adds few orders
+  (+4–17 %), so the tip decides.
+- **The full active bot gains less (+4–28 %).** It stocks first, and with 15 stands it spends
+  most of its time on supply that the helpers already cover.
+- **Whole runs.**
+  - Rollout 2: active play earns 1.34× the automation run after one hour and 1.07× after 8 h.
+  - Rollout 1: 1.5–1.8×, because the active bot helps more there.
 
 ### 10.4 AP1 baseline: Premium Brand on the same layout
 

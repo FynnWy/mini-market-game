@@ -4,8 +4,9 @@
  * test-only department adapter in tests/sim/ap2/market.ts. Without AP2 state the mocks fall
  * back to the shipped functions, so the AP1 baseline runs unchanged in the same file.
  *
- * `AP2_SIM=ap2-sim.md npx vitest run tests/ap2-economy-sim.test.ts` writes the report quoted
- * in docs/AP2A_DEPARTMENT_ECONOMY.md (about 15 minutes).
+ * `AP2_SIM=docs/ap2a-simulation-report.md npx vitest run tests/ap2-economy-sim.test.ts` writes
+ * the report quoted in docs/AP2A_DEPARTMENT_ECONOMY.md (about 20 minutes; format it with
+ * Prettier afterwards). The runs are deterministic.
  */
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
