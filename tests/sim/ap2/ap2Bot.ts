@@ -77,9 +77,15 @@ export interface Ap2BotOptions {
   departments: Ap2DepartmentSystem;
   durationMs: number;
   stepMs?: number;
-  /** active: supply, serve and help all the time. automation: hands off once staffed. */
-  mode?: 'active' | 'automation';
-  /** false: never buy anything, for frozen-market comparisons. */
+  /**
+   * active: supply, serve and help all the time. automation: hands off once staffed.
+   * help: once staffed, only helps at the till or the busiest stand (frozen-market comparison).
+   */
+  mode?: 'active' | 'automation' | 'help';
+  /**
+   * false: never buy anything, for frozen-market comparisons. The player then collects no cash
+   * either: revenue is booked at the checkout, so collecting would only cost time.
+   */
   invest?: boolean;
   /** Bulk button the bot uses for quality: x1, x10 or MAX. */
   qualityBulk?: BulkMode;
@@ -153,9 +159,26 @@ export function playAp2Market({
   // The accountant carries register cash to the vault; fetch it once it adds up to a real step
   // towards the next purchase. The vault pays once per visit, like the piles.
   const vaultStop = (): Vec2 | null => {
+    if (!invest) return null;
     if (state.office.vault >= Math.max(200, goalCost * 0.5)) vaultTrip = true;
     if (vaultTrip && (state.office.vault === 0 || !state.office.collectionArmed)) vaultTrip = false;
     return vaultTrip ? OFFICE.vaultCollect : null;
+  };
+
+  // Help where the line is longest; stay unless the other line is clearly longer.
+  const helpSpot = (): Vec2 => {
+    const till = state.cashier ? tillLoad() : -1;
+    const busiest = stands()
+      .filter((stand) => stand.staff > 0)
+      .map((stand) => ({ product: stand.product, load: load(stand.product) }))
+      .sort((a, b) => b.load - a.load)[0];
+    const current = helping === 'till' ? till : load(helping);
+    const best = busiest && busiest.load > Math.max(till, current + 1) ? busiest.product : null;
+    if (best) helping = best;
+    else if (till > current + 1 || helping === 'till') helping = 'till';
+    if (helping !== 'till' && !stands().some((stand) => stand.product === helping))
+      helping = 'till';
+    return helping === 'till' ? GAME_CONFIG.cashierSpot : departments.servicePosition(helping);
   };
 
   const decide = (): Vec2 => {
@@ -168,6 +191,7 @@ export function playAp2Market({
       (stand) => stand.staff === 0 && load(stand.product) > 0 && state.shelves[stand.product] > 0,
     );
     if (handsOn && unstaffed) return departments.servicePosition(unstaffed.product);
+    if (mode === 'help' && staffed()) return helpSpot();
     if (mode === 'active' && (state.cashier || stands().some((stand) => stand.staff > 0))) {
       const shortage = state.customers.some(
         (customer) =>
@@ -188,35 +212,25 @@ export function playAp2Market({
           collectable(point.id) &&
           state.cashStacks[point.id].amount >= Math.max(30, goalCost * 0.25),
       );
-      if (bigPile) return bigPile.position;
+      if (invest && bigPile) return bigPile.position;
       // An active player empties the vault too; otherwise most income would sit there idle.
       const vault = vaultStop();
       if (vault) return vault;
       if (!shortage && !low && !stockable) {
         harvesting = false;
-        // Help where the line is longest; stay unless the other line is clearly longer.
-        const till = state.cashier ? tillLoad() : -1;
-        const busiest = stands()
-          .filter((stand) => stand.staff > 0)
-          .map((stand) => ({ product: stand.product, load: load(stand.product) }))
-          .sort((a, b) => b.load - a.load)[0];
-        const current = helping === 'till' ? till : load(helping);
-        const best = busiest && busiest.load > Math.max(till, current + 1) ? busiest.product : null;
-        if (best) helping = best;
-        else if (till > current + 1 || helping === 'till') helping = 'till';
-        if (helping !== 'till' && !stands().some((stand) => stand.product === helping))
-          helping = 'till';
-        return helping === 'till' ? GAME_CONFIG.cashierSpot : departments.servicePosition(helping);
+        return helpSpot();
       }
     }
     const pile = Math.max(10, goalCost * 0.1);
     for (const point of CASH_POINTS)
-      if (collectable(point.id) && state.cashStacks[point.id].amount >= pile) return point.position;
+      if (invest && collectable(point.id) && state.cashStacks[point.id].amount >= pile)
+        return point.position;
     const vault = vaultStop();
     if (vault) return vault;
     if (!handsOn) {
       for (const point of CASH_POINTS)
-        if (collectable(point.id) && state.cashStacks[point.id].amount > 0) return point.position;
+        if (invest && collectable(point.id) && state.cashStacks[point.id].amount > 0)
+          return point.position;
       return GAME_CONFIG.playerStart;
     }
     const needs = (id: ProductId) =>
@@ -249,7 +263,8 @@ export function playAp2Market({
     }
     if (carried) return standSpot(state, carried);
     for (const point of CASH_POINTS)
-      if (collectable(point.id) && state.cashStacks[point.id].amount > 0) return point.position;
+      if (invest && collectable(point.id) && state.cashStacks[point.id].amount > 0)
+        return point.position;
     const busiest = stands()
       .filter((stand) => stand.staff > 0)
       .sort((a, b) => load(b.product) - load(a.product))[0];
@@ -282,7 +297,11 @@ export function playAp2Market({
         (customer) =>
           customer.state === 'WAITING_FOR_PRODUCT' && state.shelves[customer.targetProduct] === 0,
       ),
-      stand: Object.fromEntries(stands().map((stand) => [stand.department, stand.waiting])),
+      // Sellers serve each stand of a department: the longest line decides.
+      stand: stands().reduce<Record<string, number>>((lines, stand) => {
+        lines[stand.department] = Math.max(lines[stand.department] ?? 0, stand.waiting);
+        return lines;
+      }, {}),
       carts: state.customers.length >= cartCapacity(state),
     });
     if (seen.length > 60) seen.shift();

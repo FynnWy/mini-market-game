@@ -232,8 +232,11 @@ function runScenario(
   return run;
 }
 
-/** Continue a frozen market for five minutes without purchases: staff only vs active player. */
-function branch(frozen: GameState, rollout: 1 | 2, mode: 'active' | 'automation') {
+/**
+ * Continue a frozen market for five minutes without purchases or cash pickups: staff only, the
+ * player helping at the till or the busiest stand, or the full active player (supply and help).
+ */
+function branch(frozen: GameState, rollout: 1 | 2, mode: 'active' | 'automation' | 'help') {
   const engine = new GameEngine(structuredClone(frozen), { ap1: true, layout: LAYOUT });
   const departments = installAp2(engine, rollout);
   const start = { earned: engine.state.totalEarned, served: engine.state.totalServed };
@@ -358,23 +361,35 @@ function writeReport(): void {
 
   lines.push('## Active help: one frozen market, next five minutes, no purchases', '');
   const branchRows: string[][] = [];
+  const gain = (value: number, base: number) =>
+    `${Math.round((value / Math.max(1, base) - 1) * 100)} %`;
   for (const [run, rollout] of [
     [runs.r1Auto, 1],
     [runs.r2Auto, 2],
   ] as const)
     for (const [minute, frozen] of Object.entries(run.snapshots)) {
       const idle = branch(frozen, rollout, 'automation');
+      const help = branch(frozen, rollout, 'help');
       const active = branch(frozen, rollout, 'active');
       branchRows.push([
         `rollout ${rollout}, minute ${minute}`,
         `${idle.orders} · ${money(idle.income)} · ${idle.walkouts}`,
+        `${help.orders} · ${money(help.income)} · ${help.walkouts}`,
+        gain(help.income, idle.income),
         `${active.orders} · ${money(active.income)} · ${active.walkouts}`,
-        `${Math.round((active.income / Math.max(1, idle.income) - 1) * 100)} %`,
+        gain(active.income, idle.income),
       ]);
     }
   lines.push(
     table(
-      ['Frozen market', 'Staff only: orders · income · walkouts', 'Active player', 'Income gain'],
+      [
+        'Frozen market',
+        'Staff only: orders · income · walkouts',
+        'Player helps at till or stand',
+        'Gain',
+        'Active player (supply and help)',
+        'Gain',
+      ],
       branchRows,
     ),
     '',
@@ -386,8 +401,9 @@ function writeReport(): void {
   let before = 0;
   let lastEarned = 0;
   for (const minute of early) {
+    // playMarket runs until this game time (an end time, not a duration).
     const report = playMarket({
-      durationMs: (minute - before) * 60_000,
+      durationMs: minute * 60_000,
       engine: baseline,
       bottlenecks: true,
     });
