@@ -1,0 +1,51 @@
+import { expect, test } from '@playwright/test';
+
+test('quotes and availability come from v2 for all three purchase modes', async ({
+  page,
+}, testInfo) => {
+  await page.goto('./e2e/fixtures/ap2b.html?income');
+  await expect(page.locator('.ap2-income')).toHaveText('$1,250 / min');
+  await page.locator('[data-stand="tomatoPaste"]').tap();
+  const panel = page.getByRole('dialog');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('.ap2-overview')).toContainText('$26');
+  await expect(panel).toContainText('Next at product level 10');
+  const quality = panel.locator('[data-department-upgrade="quality"]');
+  await expect(quality).toHaveText('×1 · $450');
+  await page.screenshot({ path: testInfo.outputPath('ap2b-x1.png') });
+  await panel.getByRole('button', { name: '×10', exact: true }).tap();
+  await expect(quality).toHaveText('×10 · $6,800');
+  await expect(panel.locator('[data-department-upgrade="staff"]')).toBeDisabled();
+  await page.screenshot({ path: testInfo.outputPath('ap2b-x10.png') });
+  await panel.getByRole('button', { name: 'MAX', exact: true }).tap();
+  await expect(quality).toHaveText('×24 · $15,100');
+  await page.screenshot({ path: testInfo.outputPath('ap2b-max.png') });
+  await quality.tap();
+  await expect(page.locator('body')).toHaveAttribute('data-purchase', 'tomato:quality:max');
+  await panel.locator('[data-department-upgrade="speed"]').tap();
+  await expect(panel.getByRole('status')).toHaveText('Quote changed. Try again.');
+});
+
+test('each family opens from every supplied stand and resets the selector', async ({
+  page,
+}, testInfo) => {
+  await page.goto('./e2e/fixtures/ap2b.html');
+  await expect(page.locator('.ap2-income')).toBeHidden();
+  const panel = page.getByRole('dialog');
+  const buttons = await page.locator('[data-stand]').all();
+  expect(buttons).toHaveLength(15);
+  for (const button of buttons) {
+    await button.tap();
+    await expect(panel.getByRole('button', { name: '×1', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(panel.locator('[data-department-upgrade]')).toHaveCount(3);
+    await panel.getByRole('button', { name: 'Close' }).tap();
+    await expect(button).toBeFocused();
+  }
+  await page.locator('[data-stand="cheese"]').tap();
+  await expect(panel).toContainText('Final milestone reached');
+  await expect(panel.locator('[data-department-upgrade="quality"]')).toBeDisabled();
+  await page.screenshot({ path: testInfo.outputPath('ap2b-stage14.png') });
+});
