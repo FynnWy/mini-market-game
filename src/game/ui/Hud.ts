@@ -1,3 +1,4 @@
+import { trashPosition } from '../data/layout';
 import { ap1Enabled } from '../data/departments';
 import { keyLabel } from '../data/movement';
 import { html, t } from '../../i18n';
@@ -219,8 +220,8 @@ export class Hud {
     const nearVault =
       Math.hypot(state.player.x - OFFICE.vaultCollect.x, state.player.y - OFFICE.vaultCollect.y) <
       180;
-    const nearTrash =
-      Math.hypot(state.player.x - GAME_CONFIG.trash.x, state.player.y - GAME_CONFIG.trash.y) < 85;
+    const trash = trashPosition(state);
+    const nearTrash = Math.hypot(state.player.x - trash.x, state.player.y - trash.y) < 85;
     const nearDriveThrough =
       state.upgrades.driveThrough > 0 &&
       Math.hypot(
