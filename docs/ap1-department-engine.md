@@ -127,7 +127,7 @@ Every run uses the real `GameEngine` in 50 ms steps without rendering.
 - **Active:** supplies stands, works the till or stand by hand, and after hiring helps at whichever station has the longer line.
 - **Automation:** works by hand only until a cashier, a helper and (under AP1) a seller exist, then only collects cash and invests.
 
-**Investing.** Both policies invest like a player who follows the goal card. They hire the first seller and cashier first and buy upgrades for the bottleneck they saw during the last minute.
+**Investing.** Both policies invest like a player who follows the goal card. Under AP1 they hire the first seller and cashier first; Flight Edition runs keep the established purchase order. Both buy upgrades for the bottleneck they saw during the last minute.
 
 **Metrics.** `tests/sim/engagementMetrics.ts` observes each step without changing the game:
 
