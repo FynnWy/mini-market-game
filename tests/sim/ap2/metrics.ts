@@ -68,15 +68,22 @@ const near = (a: Vec2, b: Vec2) =>
 export class Ap2Collector {
   readonly samples: Sample[] = [];
   private nextAt: number;
+  /** Next full minute of game time at which the income meter is read. */
+  private nextMinute: number;
 
   constructor(private readonly engine: GameEngine) {
     this.nextAt = engine.state.elapsed;
+    this.nextMinute = engine.state.elapsed + 60_000;
   }
 
   onStep = (): void => {
     const state = this.engine.state;
-    if (state.elapsed < this.nextAt) return;
+    // Steps rarely land on a full second's multiple of 60 s, so the minute is read at the first
+    // step at or after it; the 60 s windows then follow each other without gaps or overlaps.
+    const minuteDue = state.elapsed >= this.nextMinute;
+    if (state.elapsed < this.nextAt && !minuteDue) return;
     this.nextAt = state.elapsed + 1000;
+    if (minuteDue) this.nextMinute += 60_000;
     const views = this.engine.getDepartmentViews();
     const stands = views.flatMap((view) => view.stands);
     let affordable = UPGRADES.filter(
@@ -89,7 +96,7 @@ export class Ap2Collector {
     ).length;
     for (const view of views)
       for (const upgrade of view.upgrades) if (upgrade.bulk['1'].available) affordable++;
-    const income = state.elapsed % 60_000 === 0 ? this.engine.getIncomeRate() : undefined;
+    const income = minuteDue ? this.engine.getIncomeRate() : undefined;
     const front = orderedQueue(state)[0];
     this.samples.push({
       at: state.elapsed,

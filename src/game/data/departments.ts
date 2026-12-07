@@ -21,14 +21,7 @@ import type { GameState, ProductId, Vec2 } from '../types';
  * (`Ap1DepartmentId`). The ids are shared, so AP1 consumers keep working on the wider union.
  */
 export type DepartmentId =
-  | 'tomato'
-  | 'egg'
-  | 'corn'
-  | 'coffee'
-  | 'berry'
-  | 'garden'
-  | 'bakery'
-  | 'dairy';
+  'tomato' | 'egg' | 'corn' | 'coffee' | 'berry' | 'garden' | 'bakery' | 'dairy';
 export type Ap1DepartmentId = 'tomato';
 export type DepartmentUpgrade = 'quality' | 'staff' | 'speed';
 /** Which economy produced a view: the AP1 tomato prototype or the AP2 department economy. */

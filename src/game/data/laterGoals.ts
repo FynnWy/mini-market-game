@@ -165,7 +165,8 @@ export const AP2_MILESTONES: BusinessMilestone[] = [
   {
     id: 'full-market',
     title: 'The full market',
-    description: 'Open all four departments.',
+    // In AP2 'department' means a production family; the store expansions keep their name.
+    description: 'Expand the store all four times.',
     rewardMoney: 25_000,
     rewardXp: 400,
     progress: (s) => s.upgrades.expansion / 4,

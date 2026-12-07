@@ -289,7 +289,9 @@ function goalTable(run: Run, claimed?: Run): string {
       'Income/min then',
       'Reward',
       'Reward ÷ income/min',
-      ...(claimed ? ['Reached (rewards claimed)', 'Earlier by'] : []),
+      ...(claimed
+        ? ['Reached (rewards claimed)', 'Earlier by', 'Reward ÷ income/min when claimed']
+        : []),
     ],
     AP2_MILESTONES.map((goal) => {
       const reach = run.goals[goal.id];
@@ -307,6 +309,9 @@ function goalTable(run: Run, claimed?: Run): string {
               clock(early?.at),
               reach && early
                 ? `${pct(1 - early.at / reach.at)} (${signedClock(reach.at - early.at)})`
+                : '–',
+              early && early.incomePerMin
+                ? `${(goal.rewardMoney / early.incomePerMin).toFixed(1)} min`
                 : '–',
             ]
           : []),
