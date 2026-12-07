@@ -37,8 +37,9 @@ describe('AP2 departments', () => {
     const grouped = DEPARTMENTS.flatMap((definition) => definition.products);
     expect(new Set(grouped).size).toBe(grouped.length);
     expect(grouped).toEqual([...DEPARTMENT_STANDS]);
-    const known = PRODUCTS.map((product) => product.id);
-    for (const product of grouped) expect(known).toContain(product);
+    // Rollout 2: all 15 existing products, each in exactly one of eight families.
+    expect([...grouped].sort()).toEqual(PRODUCTS.map((product) => product.id).sort());
+    expect(DEPARTMENTS).toHaveLength(8);
     for (const product of grouped)
       expect(departmentOfProduct(product)!.products).toContain(product);
     // The primary product is a farm product; only the tomato stand starts without sellers.

@@ -313,6 +313,69 @@ describe('AP2 service', () => {
   });
 });
 
+describe('AP2 rollout 2: every product in its production family', () => {
+  /** A market with every product unlocked: all eight departments and all 15 stands open. */
+  function fullMarket() {
+    const { engine, state } = market();
+    for (const id of Object.keys(state.upgrades) as (keyof GameState['upgrades'])[])
+      if (id !== 'brand') state.upgrades[id] = Math.max(state.upgrades[id], 1);
+    state.upgrades.expansion = 4;
+    applyUpgradeEffects(state);
+    for (const product of state.unlockedProducts) state.shelves[product] = 12;
+    state.player = { ...away };
+    return { engine, state };
+  }
+
+  it('staffs all 15 existing stands and opens all eight departments', () => {
+    const { engine, state } = fullMarket();
+    expect(state.unlockedProducts).toHaveLength(PRODUCTS.length);
+    for (const product of PRODUCTS) expect(staffedStand(state, product.id)).toBe(true);
+    const views = engine.getDepartmentViews();
+    expect(views.map((v) => v.id)).toEqual(DEPARTMENTS.map((d) => d.id));
+    expect(views.flatMap((v) => v.stands.map((stand) => stand.productId)).sort()).toEqual(
+      PRODUCTS.map((p) => p.id).sort(),
+    );
+    for (const v of views) expect(v.staffCount).toBe(v.id === 'tomato' ? 0 : 1);
+  });
+
+  it('puts the department sellers at each of its stands', () => {
+    const { engine, state } = fullMarket();
+    state.customers = [
+      shopper(state, 1, 'corn', 0, 2),
+      shopper(state, 2, 'grilledCorn', 0, 2),
+      shopper(state, 3, 'grilledCorn', 1, 2),
+    ];
+    serve(engine, 50);
+    expect(view(engine, 'corn')).toMatchObject({
+      staffCount: 1,
+      totalSellers: 2,
+      activeServices: 2,
+      waitingCustomers: 1,
+    });
+    serve(engine, 7000 - 50);
+    expect(state.customers.map((c) => c.basket[c.targetProduct])).toEqual([2, 2, 0]);
+  });
+
+  it('prices and enlarges every stand of a family with its quality', () => {
+    const { engine, state } = fullMarket();
+    const capacity = state.shelfCapacities.jam;
+    state.money = 1e12;
+    engine.purchaseDepartmentUpgrade('berry', 'quality', 10);
+    expect(salePrice(state, productById('jam')!)).toBe(ap2Price('jam', 11));
+    expect(salePrice(state, productById('strawberry')!)).toBe(ap2Price('strawberry', 11));
+    expect(state.shelfCapacities.jam).toBe(capacity + extraStock(11));
+    expect(state.shelfCapacities.strawberry).toBe(state.shelfCapacities.jam);
+    // Costs follow the primary product's base price.
+    expect(
+      levelCost(
+        DEPARTMENTS.find((d) => d.id === 'berry')!,
+        'quality',
+        1,
+      ),
+    ).toBe(Math.ceil(6 * productById('strawberry')!.sellingPrice));
+  });
+});
+
 describe('AP2 purchases', () => {
   it('debits the exact x10 sum in one step and reports one purchase and one milestone event', () => {
     const { engine, state } = market();
@@ -432,7 +495,11 @@ describe('AP2 purchases', () => {
       ok: false,
       reason: 'Open the department first',
     });
-    expect(engine.purchaseDepartmentUpgrade('dairy' as 'egg', 'quality')).toEqual({
+    expect(engine.purchaseDepartmentUpgrade('dairy', 'quality')).toEqual({
+      ok: false,
+      reason: 'Open the department first',
+    });
+    expect(engine.purchaseDepartmentUpgrade('market' as 'egg', 'quality')).toEqual({
       ok: false,
       reason: 'Unknown department',
     });

@@ -41,13 +41,19 @@ export interface DepartmentDefinition {
 }
 
 /**
- * Rollout 1 (PROG-04): tomatoes, eggs and corn are departments with one stand each; every
- * other product keeps self-service at its base price.
+ * One department per production family: the farm product (primary, listed first) and what is
+ * made from it. Rollout 2 covers all 15 existing products; tomatoes, eggs and corn, rollout 1,
+ * stay three departments (decision D2). No product is added.
  */
 export const DEPARTMENTS: readonly DepartmentDefinition[] = [
-  { id: 'tomato', name: 'Tomatoes', products: ['tomato'], startingStaff: 0 },
+  { id: 'tomato', name: 'Tomatoes', products: ['tomato', 'tomatoPaste'], startingStaff: 0 },
   { id: 'egg', name: 'Eggs', products: ['egg'], startingStaff: 1 },
-  { id: 'corn', name: 'Corn', products: ['corn'], startingStaff: 1 },
+  { id: 'corn', name: 'Corn', products: ['corn', 'grilledCorn'], startingStaff: 1 },
+  { id: 'coffee', name: 'Coffee', products: ['coffee', 'groundCoffee'], startingStaff: 1 },
+  { id: 'berry', name: 'Berries', products: ['strawberry', 'jam'], startingStaff: 1 },
+  { id: 'garden', name: 'Garden', products: ['carrot', 'carrotJuice'], startingStaff: 1 },
+  { id: 'bakery', name: 'Bakery', products: ['wheat', 'bread'], startingStaff: 1 },
+  { id: 'dairy', name: 'Dairy', products: ['milk', 'cheese'], startingStaff: 1 },
 ];
 
 export const DEPARTMENT_IDS: readonly DepartmentId[] = DEPARTMENTS.map(({ id }) => id);
