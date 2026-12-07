@@ -1,0 +1,504 @@
+# AP2A — Department progression and economy (contract proposal)
+
+Status: **draft for coordinator review, 7 December 2026.** Answers PROG-01–07 of
+[AP2_DEPARTMENT_PROGRESSION.md](AP2_DEPARTMENT_PROGRESSION.md). No runtime file changes:
+`src/` is untouched. Every number below is a proposal, measured on the real engine (layout 7)
+through a test-only adapter; none is a release value. The implementation (step 2) starts only
+after this contract is approved.
+
+Deliverables in this PR:
+
+| File                                                  | Purpose                                                                                                                                    |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `docs/AP2A_DEPARTMENT_ECONOMY.md`                     | This contract: model, curves, Brand retirement, saves, results, file plan, decisions.                                                      |
+| `tests/sim/ap2/economy.ts`                            | The proposal as data and pure functions (department registry, curves, exact bulk sums). Moves to `src/game/data/departments.ts` in step 2. |
+| `tests/sim/ap2/state.ts`                              | Proposal state and the two engine hooks (sale price, accountant trip).                                                                     |
+| `tests/sim/ap2/market.ts`                             | Test-only adapter: a generic department system for any number of staffed stands on the real engine.                                        |
+| `tests/sim/ap2/ap2Bot.ts`, `tests/sim/ap2/metrics.ts` | Simulation player (active or automation) and per-second probe.                                                                             |
+| `tests/ap2-economy.test.ts`                           | Unit tests of the curves and of x1/x10/MAX.                                                                                                |
+| `tests/ap2-economy-sim.test.ts`                       | Engine smoke test (always) and the opt-in simulation report (`AP2_SIM=<file>`).                                                            |
+
+## 1. Summary
+
+- **Premium Brand is retired in AP2 only.** No global price multiplier, no replacement.
+  Flight Edition and the AP1 economy keep Brand unchanged as the comparison baseline.
+- **Each department has exactly three purchases:** product quality, sellers and work speed.
+- **Quality is the value curve.** Each level adds 20 % of the base price. At 13 quality
+  milestones (10, 25, 50, 75, then every 50 up to 500) the department develops automatically:
+  - its prices double;
+  - it gets one more seller place (up to 6) and four more speed levels;
+  - its stand holds four more items (up to +24).
+- **Sale stays central.** Stands hand goods into the basket. Revenue, the 50 % personal tip
+  and XP still come only from the checkout or drive-through, through the one `salePrice` path.
+- **Rollout 1:** tomato, egg and corn become three departments. **Rollout 2:** all 15
+  existing products, grouped into 8 production families. No new products.
+- **Saves:** AP2 runs only in its own test mode, with its own save key and save version 3.
+  - Flight and AP1 saves are never read, converted or overwritten by AP2.
+  - Old builds protect and refuse an AP2 save.
+  - No Brand refund or conversion without a product-owner policy.
+- **Measured on layout 7 (rollout 2, active):** see §10 for the figures.
+  - The first purchase comes within the first minute.
+  - In every phase an upgrade is affordable most of the time.
+  - Checkouts and stands stay busy without walkouts.
+  - Active help pays clearly at every frozen checkpoint.
+  - Money grows from hundreds per minute to large amounts over hours, far below the
+    safe-integer limit.
+
+## 2. Department model
+
+### 2.1 Three purchases
+
+| Purchase                    | Effect                                                | Gate                                                             |
+| --------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------- |
+| **Quality** (product level) | Sale price of every stand of the department.          | Cap 500 in this proposal; more milestones can be appended later. |
+| **Sellers**                 | Parallel services at each of the department's stands. | Seller places = stage + 1, at most 6.                            |
+| **Speed**                   | One seller's time per item.                           | Open speed levels: 8 at stage 1, +4 per stage.                   |
+
+There is no fourth purchase:
+
+- no stand-size purchase;
+- no department-wide multiplier;
+- no Brand.
+
+Stand space, seller places and speed levels grow only through quality milestones.
+
+### 2.2 Milestones (automatic development)
+
+A **stage** is 1 + the number of milestones reached. Reaching a milestone is part of a quality
+purchase. It is never a separate purchase or a wait. Each new stage:
+
+- doubles the department's price factor;
+- opens one more seller place (to 6 at stage 5);
+- opens four more speed levels;
+- adds four items of stand space (to +24 at stage 7);
+- emits a typed stage event `{ id, oldStage, newStage }`. The renderer may show a visibly
+  bigger department; that is AP2B and ChatGPT's work.
+
+Milestones: `10, 25, 50, 75, 100, 150, 200, 250, 300, 350, 400, 450, 500` (stage 2 … 14).
+
+### 2.3 Service model (staffed stands)
+
+The model generalises the AP1 tomato stand
+([DEPARTMENT_CONTRACT.md](DEPARTMENT_CONTRACT.md)) to every department stand:
+
+- **Single ownership.**
+  - A service slot belongs to one shopper; a shopper holds at most one slot.
+  - Slots go to waiting shoppers in stable order (customer id).
+  - On completion the actual stock is moved into the basket once.
+  - Revenue and XP come only at checkout.
+- **Duration per item.** A service takes `items × itemServiceMs(speed)`:
+  - 3.5 s per item at speed 1, so a two-item shopper takes 7 s, as at the AP1 tomato stand;
+  - each speed level is 4.5 % faster, down to a 250 ms floor.
+  - Per-item time makes bigger baskets load the stand realistically; a per-shopper time left
+    sellers 3–14 % busy in the first trials.
+- **Player help.**
+  - Standing at the service spot adds the player's own rate (0.75 s per item) to slot 0.
+  - Before the first hire this is the only service; after hiring it speeds a seller up.
+  - Arriving or leaving never resets or slows the seller's progress, and there is no double
+    service.
+  - At a staffed checkout, help adds the existing assist rate plus the 50 % personal tip.
+- **Sellers per stand.** In a family with two stands (for example eggs alone, corn + grilled
+  corn), the seller count applies to **each** stand of the department.
+  - This keeps one purchase per department meaningful.
+  - The alternative, sellers shared between stands, is open decision D6.
+- **Stock and empty stands.**
+  - Service progresses only while the stand has stock.
+  - The shopper at the head of an empty stand leaves the stand through the existing out-of-stock
+    path.
+  - Logistics, harvest, helpers and machines are unchanged.
+
+### 2.4 Grouping
+
+One department per **production family**: the raw product and what is made from it.
+
+| Department | Stands                             | Rollout | Starting sellers                                      |
+| ---------- | ---------------------------------- | ------- | ----------------------------------------------------- |
+| Tomatoes   | tomato (+ tomato can in rollout 2) | 1       | 0: the player serves until the first hire, as in AP1  |
+| Eggs       | egg                                | 1       | 1 (comes with the purchase that opens the department) |
+| Corn       | corn (+ grilled corn in rollout 2) | 1       | 1                                                     |
+| Coffee     | coffee, ground coffee              | 2       | 1                                                     |
+| Berries    | strawberry, jam                    | 2       | 1                                                     |
+| Garden     | carrot, carrot juice               | 2       | 1                                                     |
+| Bakery     | wheat, bread                       | 2       | 1                                                     |
+| Dairy      | milk, cheese                       | 2       | 1                                                     |
+
+Why this grouping:
+
+- **Tomato, egg and corn stay three departments (D2).**
+  - They are the first three products, bought in that order within the first minutes.
+  - Each gives the player a new set of three upgrades at the moment the market grows.
+  - Merging them into one "farm" department would leave one panel for the whole early game and
+    remove the frequent small decisions PROG-03 asks for.
+- **Processed goods join their raw product's family.**
+  - The family's quality prices both stands by the same factor, so a tomato can stays 3× a tomato.
+  - One department per family means 8 implementations of one generic contract, not 15 bespoke
+    stands (PROG-04).
+- **In rollout 1 the processed members keep their AP1 rules:** self-service and base price.
+  They join their family in rollout 2 with the other families.
+- **Only the tomato stand starts without sellers.** It keeps the AP1 manual starter loop
+  (ENG-03). Later departments bring one seller with their opening purchase; otherwise each new
+  product would first stall the player at its stand.
+
+## 3. Curves
+
+`P0` is the base price of the department's primary product (tomato $5, egg $7, corn $10,
+coffee $12, strawberry $11, carrot $8, wheat $13, milk $14). `q` is quality, `stage(q)` as in §2.2.
+
+| Curve                | Formula                                                                                                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Price factor         | `f(q) = (1 + 0.2·(q − 1)) · 2^(stage(q) − 1)`                                                                    |
+| Sale price           | `round(basePrice(product) · f(q))`: whole dollars, base price at q = 1, at least +$1 per level for every product |
+| Quality q → q+1      | `ceil(6 · P0 · f(q) · 1.01^(q − 1))`: tied to the current price, so the payback time grows slowly                |
+| Seller n (n = 0 … 5) | `ceil(12 · P0 · 5^n)`                                                                                            |
+| Speed s → s+1        | `ceil(9 · P0 · 1.26^(s − 1))`                                                                                    |
+| Seller time per item | `max(250, round(3500 / 1.045^(s − 1)))` ms                                                                       |
+| Seller places        | `min(6, stage + 1)`                                                                                              |
+| Open speed levels    | `8 + 4 · (stage − 1)`                                                                                            |
+| Extra stand space    | `min(24, 4 · (stage − 1))` on top of today's shelf rows                                                          |
+
+The first purchases match the AP1 tomato stand: quality $30, first seller $60, speed $45.
+
+### 3.1 Value table
+
+Prices per item and the next quality level's cost (x1). Corn's costs are twice the tomato's, egg's 1.4×; later families scale with their `P0` the same way.
+
+| Quality | Stage | Price factor |  Tomato |     Egg |    Corn | Tomato can |  Cheese | Next quality level: tomato / egg / corn | Seller places | Speed levels | Extra stand space |
+| ------: | ----: | -----------: | ------: | ------: | ------: | ---------: | ------: | --------------------------------------: | ------------: | -----------: | ----------------: |
+|       1 |     1 |          1.0 |      $5 |      $7 |     $10 |        $15 |     $29 |                         $30 / $42 / $60 |             2 |            8 |                 0 |
+|       2 |     1 |          1.2 |      $6 |      $8 |     $12 |        $18 |     $35 |                         $37 / $51 / $73 |             2 |            8 |                 0 |
+|       5 |     1 |          1.8 |      $9 |     $13 |     $18 |        $27 |     $52 |                        $57 / $79 / $113 |             2 |            8 |                 0 |
+|       9 |     1 |          2.6 |     $13 |     $18 |     $26 |        $39 |     $75 |                       $85 / $119 / $169 |             2 |            8 |                 0 |
+|  **10** |     2 |          5.6 |     $28 |     $39 |     $56 |        $84 |    $162 |                      $184 / $258 / $368 |             3 |           12 |                 4 |
+|      24 |     2 |         11.2 |     $56 |     $78 |    $112 |       $168 |    $325 |                      $423 / $592 / $845 |             3 |           12 |                 4 |
+|  **25** |     3 |         23.2 |    $116 |    $162 |    $232 |       $348 |    $673 |                  $884 / $1,238 / $1,768 |             4 |           16 |                 8 |
+|      49 |     3 |         42.4 |    $212 |    $297 |    $424 |       $636 |  $1,230 |                $2,051 / $2,872 / $4,102 |             4 |           16 |                 8 |
+|  **50** |     4 |         86.4 |    $432 |    $605 |    $864 |     $1,296 |  $2,506 |                $4,221 / $5,909 / $8,442 |             5 |           20 |                12 |
+|  **75** |     5 |        252.8 |  $1,264 |  $1,770 |  $2,528 |     $3,792 |  $7,331 |                $15.8K / $22.2K / $31.7K |             6 |           24 |                16 |
+| **100** |     6 |        665.6 |  $3,328 |  $4,659 |  $6,656 |     $9,984 |  $19.3K |               $53.5K / $74.9K / $107.0K |             6 |           28 |                20 |
+| **150** |     7 |        1,971 |  $9,856 |  $13.8K |  $19.7K |     $29.6K |  $57.2K |             $260.5K / $364.6K / $520.9K |             6 |           32 |                24 |
+| **200** |     8 |        5,222 |  $26.1K |  $36.6K |  $52.2K |     $78.3K | $151.4K |                $1.13M / $1.59M / $2.27M |             6 |           36 |                24 |
+| **250** |     9 |       13,005 |  $65.0K |  $91.0K | $130.0K |    $195.1K | $377.1K |                $4.65M / $6.51M / $9.30M |             6 |           40 |                24 |
+| **300** |    10 |       31,130 | $155.6K | $217.9K | $311.3K |    $466.9K | $902.8K |             $18.30M / $25.62M / $36.59M |             6 |           44 |                24 |
+| **400** |    12 |      165,478 | $827.4K |  $1.16M |  $1.65M |     $2.48M |  $4.80M |             $263.1M / $368.3M / $526.2M |             6 |           52 |                24 |
+|     499 |    13 |      412,058 |  $2.06M |  $2.88M |  $4.12M |     $6.18M | $11.95M |                $1.75B / $2.46B / $3.51B |             6 |           56 |                24 |
+| **500** |    14 |      825,754 |  $4.13M |  $5.78M |  $8.26M |    $12.39M | $23.95M |                                 – (cap) |             6 |           60 |                24 |
+
+Bold rows are milestones.
+
+**Total quality spend to reach a level (tomato):**
+
+|  q10 |    q25 |    q50 |    q100 |   q150 |   q200 |  q300 |   q400 |   q500 |
+| ---: | -----: | -----: | ------: | -----: | -----: | ----: | -----: | -----: |
+| $515 | $4,998 | $40.7K | $705.8K | $5.03M | $24.7M | $438M | $6.58B | $91.0B |
+
+**Sellers** (tomato / egg / corn); seller places open with the stage:
+
+| Seller   |              1st |                2nd |                      3rd |                      4th |                      5th |                         6th |
+| -------- | ---------------: | -----------------: | -----------------------: | -----------------------: | -----------------------: | --------------------------: |
+| Cost     | $60 / $84 / $120 | $300 / $420 / $600 | $1,500 / $2,100 / $3,000 | $7,500 / $10.5K / $15.0K | $37.5K / $52.5K / $75.0K | $187.5K / $262.5K / $375.0K |
+| Opens at |          stage 1 |            stage 1 |                      q10 |                      q25 |                      q50 |                         q75 |
+
+The egg and corn departments get their first seller with the purchase that opens them, so their first paid seller is the 2nd in this table.
+
+**Speed** (tomato / egg / corn):
+
+| Speed level          |       1 |      2 |      4 |              8 |     12 |     16 |     20 |     28 |      40 |     52 |     60 |
+| -------------------- | ------: | -----: | -----: | -------------: | -----: | -----: | -----: | -----: | ------: | -----: | -----: |
+| Seller time per item |  3.50 s | 3.35 s | 3.07 s |         2.57 s | 2.16 s | 1.81 s | 1.52 s | 1.07 s |  0.63 s | 0.37 s | 0.26 s |
+| Next level (tomato)  |     $45 |    $57 |    $91 |           $227 |   $572 | $1,442 | $3,633 | $23.1K | $369.5K | $5.92M |      – |
+| Open from            | stage 1 |        |        | stage 1 (last) |    q10 |    q25 |    q50 |   q100 |    q250 |   q400 |   q500 |
+
+Why these shapes:
+
+- **Quality is the main sink and the main value curve.**
+  - A level costs a fixed number of sales at the current primary price:
+    `6 × 1.01^(q − 1)` items, so 16 items at q100, 118 at q300 and 865 at q500.
+  - The time to earn the next level therefore grows slowly and smoothly with q, never with a
+    sudden wall.
+  - At a milestone the price doubles, and so does the next level's cost. The milestone is the
+    big jump in income; the ratio of cost to price stays smooth.
+  - Hundreds of levels remain affordable without a global multiplier, with prices rising
+    from dollars to millions.
+- **Sellers are few and expensive (×5 each)** but open with the stage. Each seller is a clear
+  decision that a queue at the stand makes visible.
+- **Speed is cheap and frequent early.** It covers the "small, meaningful investment" between
+  quality levels while the stand is the bottleneck.
+
+## 4. Bulk purchases (x1, x10, MAX)
+
+`planBulk(definition, levels, kind, mode, money)` returns `{ levels, cost, gated }`:
+
+- **x1 and x10** buy that many levels, or fewer when a gate comes first:
+  - the gates are the quality cap, the seller places and the open speed levels;
+  - the button is available only when the whole summed cost is affordable.
+- **MAX** buys as many levels as the money covers, up to the gate.
+- **Milestones are not gates.** A purchase may cross several milestones; the department
+  develops once for every milestone crossed, in the same purchase.
+- **Cost** is the exact sum of the single-level costs, each rounded up to whole dollars. No
+  closed-form approximation, so x10 always equals ten x1 purchases.
+  - The loop stops before any sum would leave the safe integers.
+  - The ledger debits the sum in one step. If the debit fails, nothing changes.
+- **Every command re-plans from fresh state** at execution. UI-side cost labels are
+  informational only.
+
+Unit tests in `tests/ap2-economy.test.ts` cover:
+
+- an exact x10 sum across the milestone at 10;
+- MAX for several money amounts, including the exact boundary and $1 short;
+- the three gates.
+
+## 5. Economy flow and bottlenecks
+
+- **One settlement path.**
+  - Checkout, drive-through and career contracts keep calling `salePrice(state, product)`.
+  - In AP2 that function reads the department's quality and never Brand.
+  - Contract rewards and drive-through orders therefore follow department progress
+    automatically.
+  - There is no second price function and no basket quote.
+- **Checkout stays the shared bottleneck.**
+  - Store purchases are unchanged: checkout speed, second checkout, carts, marketing, helpers,
+    expansions and machines.
+  - With AP2 stands, the checkout serves bigger and more valuable baskets.
+- **Stands are the second bottleneck.** Sellers and speed decide how many shoppers a stand
+  serves per minute; quality decides what each item is worth.
+- **Active play.**
+  - Help at a stand: 0.75 s per item on top of the sellers.
+  - Help at the checkout: assist rate and 50 % tip.
+  - The help stays worth the walk because the tip and the stand rate scale with the price.
+- **Automation.** Sellers, cashier, helpers and the accountant keep the market earning
+  without the player.
+- **Accountant.**
+  - The AP1 trip is `level × 100 × 1.5^brand`, sized for Brand prices.
+  - AP2 proposal: `level × 100 × mean price factor of the open departments`. The trip grows
+    with what the market actually sells, without Brand.
+
+## 6. Premium Brand retirement (AP2 only)
+
+Every Brand consumer in `src/` today and the AP2 plan for it:
+
+| Consumer                                                                                                             | Today                                    | AP2 plan (step 2)                                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `src/game/data/upgrades.ts:436` `brand` upgrade (×1.5 per level, max 50)                                             | Purchasable from expansion 1.            | Not offered in AP2: `upgradeAvailable` false, no pad, no store row. The id stays in `UpgradeId` for Flight/AP1 saves. |
+| `src/game/data/upgrades.ts:553–567` `priceMultiplier`, `salePrice`                                                   | Base × 1.5^brand × tomato quality (AP1). | AP2 branch: base × department price factor (§3); no Brand factor. Flight/AP1 branch unchanged.                        |
+| `src/game/data/upgrades.ts:505` cost-tier list                                                                       | Brand uses the gentle advanced tier.     | Unchanged (Flight/AP1 only).                                                                                          |
+| `src/game/data/office.ts:94–97` accountant trip                                                                      | `level × 100 × 1.5^brand`.               | AP2: price factor of the open departments (§5).                                                                       |
+| `src/game/data/laterGoals.ts:27–34, 75–94` Brand goals 10–50                                                         | Money rewards $25K … $2.5T.              | Replaced by AP2 department goals (§8); Brand goals hidden.                                                            |
+| `src/game/data/laterGoals.ts:244–252` goal card                                                                      | "Grow your premium brand".               | AP2 card points at the next milestone of the cheapest department.                                                     |
+| `src/game/data/career.ts:283–287` goal card                                                                          | "Launch your premium brand".             | Same replacement.                                                                                                     |
+| `src/game/systems/CheckoutSystem.ts:76`, `DriveThroughSystem.ts:26`, `CareerSystem.ts:66`, `DepartmentSystem.ts:209` | Call `salePrice`.                        | No change: they follow the single path.                                                                               |
+| `src/main.ts:388–394, 452–453` store text                                                                            | Brand and accountant labels.             | Coordinator/ChatGPT: hide the Brand row and label the trip in AP2. **Not changed by Claude.**                         |
+| `src/i18n/office.ts:150–175`                                                                                         | Brand copy.                              | Unused in AP2; kept for Flight/AP1.                                                                                   |
+
+Rules:
+
+- A Brand level stored in an old save is never deleted, refunded or converted (§9).
+- AP2 markets start with Brand 0 and cannot buy it.
+
+## 7. Safe integers
+
+- **Item prices.** The dearest item at the cap (cheese, quality 500) costs $23.95M. A six-item
+  basket with tip is about $215M, more than 10⁷ times below `Number.MAX_SAFE_INTEGER`
+  (9.0 × 10¹⁵).
+- **Upgrade costs.**
+  - The dearest single level is the last corn quality level: $3.51B.
+  - Summed MAX plans are capped by the safe-integer check in `planBulk`.
+  - The unit test asserts every possible plan stays below `MAX_SAFE_INTEGER / 1000`.
+- **Balances.** The ledger keeps clamping balances (`EconomySystem`). The longest simulated
+  run (8 h) ends at <!-- PEAK --> peak cash or vault.
+- **Later milestones.** Appending them (for example to 1000) multiplies prices by 2 per
+  milestone. Twenty more milestones would reach about 10¹³ per item, so the curve would need a
+  gentler step past 500. That is a later decision; this proposal stops at 500.
+
+## 8. XP, levels and goals
+
+- **XP per order** stays `5 + 2 × items`. It counts items, not money, so AP2 prices do not
+  change levelling. Player-level gates on store upgrades and order gates on expansions
+  (20/65/140/260) and the drive-through (10) are unchanged.
+- **Goals in AP2:**
+  - Brand goals and the Brand-scale money rewards ($25K … $2.5T) do not fit AP2 and are
+    replaced.
+  - Proposal: department goals ("Reach stage 3 in a department", "All three departments at
+    stage 4", "First department at quality 100", "Six sellers in one department").
+  - AP2 keeps the earned and orders goals with thresholds re-measured on the AP2 curve.
+  - Each money reward is about three minutes of the income the simulation measures at that
+    point. Exact values follow in step 2 from the same report.
+- **No goal blocks a purchase.** Milestones and goals reward; they never gate.
+
+## 9. Saves and migration
+
+**Recommendation: a separate AP2 test save, no automatic migration.**
+
+|              | Flight Edition                | AP1 playtest                          | AP2 playtest (proposal)                               |
+| ------------ | ----------------------------- | ------------------------------------- | ----------------------------------------------------- |
+| Vite mode    | default                       | `ap1-test`                            | `ap2-test`                                            |
+| Storage key  | `mini-market-manager.save.v1` | `….save.v1.ap1`                       | `….save.v1.ap2`                                       |
+| Save version | 2                             | 2                                     | **3**, with `economy: 'ap2'` and an `economyRevision` |
+| Engine       | default (layout 6)            | `{ ap1: true }`; layout 7 with PR #22 | `{ ap1: true, layout: 7, economy: 'ap2' }`            |
+| Account sync | on                            | off (empty API URL)                   | off                                                   |
+| Brand        | yes                           | yes                                   | no                                                    |
+
+Why this is safe:
+
+1. **Old builds cannot misread an AP2 save.**
+   - `validateSave` accepts only versions 1 and 2 (`SaveSystem.ts:159`).
+   - An AP2 save therefore loads as "unsupported version" in any Flight or AP1 build; the
+     original is protected and never overwritten (`SaveSystem.load`, `protectOriginal`).
+   - Backup import refuses it with "This backup version is not supported. Your market has not
+     changed."
+2. **The AP2 build never touches Flight or AP1 data.**
+   - It uses its own key, so their saves, backups and recovery copies stay byte-identical.
+   - Importing a version 1/2 backup into AP2 is refused with a clear message. Nothing is
+     converted silently.
+3. **Nothing is deleted, devalued or converted.**
+   - No balance, Brand level, stock, unpaid basket, statistic or backup changes.
+   - Account sync is off in the test mode, as for AP1, so no AP2 data reaches the server.
+4. **Balancing revisions.**
+   - `economyRevision` records the curve version a save was made with.
+   - When the curves change during the playtest, a save keeps its levels and balance and simply
+     plays on the new curve.
+   - Nothing is re-priced or refunded retroactively; a reset is offered only as an explicit
+     player choice.
+
+**Later, only after a product-owner policy (D10):** an explicit "Start AP2 from this market"
+action could copy a Flight/AP1 save into the AP2 key and keep the original as recovery. Options
+to decide then:
+
+- (a) fresh start only;
+- (b) keep store purchases, machines, money and statistics, with departments starting at
+  quality 1 and the Brand level kept in a legacy record without effect;
+- (c) any Brand compensation.
+
+This PR proposes (a) for the playtest and makes no conversion.
+
+## 10. Simulation on the real engine (layout 7)
+
+<!-- RESULTS -->
+
+## 11. Ownership and file plan for step 2
+
+**Claude (engine, data, saves, tests):**
+
+| File                                                  | Change                                                                                                                                  |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/game/data/departments.ts`                        | Generic registry `DEPARTMENTS` (§2.4), curves (§3), `planBulk`, view types v2 (§12). AP1 `DepartmentId = 'tomato'` widens to the union. |
+| `src/game/systems/DepartmentSystem.ts`                | From one tomato stand to every department stand of the rollout. Per-item service, player help, stage event, bulk purchase command.      |
+| `src/game/systems/CustomerSystem.ts`                  | `staffedStand` reads the department registry instead of `id === 'tomato'`.                                                              |
+| `src/game/data/upgrades.ts`                           | `salePrice` AP2 branch without Brand; `upgradeAvailable('brand')` false in AP2.                                                         |
+| `src/game/data/office.ts`                             | Accountant trip from department prices in AP2.                                                                                          |
+| `src/game/data/laterGoals.ts`, `career.ts`            | AP2 goal list and goal cards (§8).                                                                                                      |
+| `src/game/systems/SaveSystem.ts`, `src/game/types.ts` | Save version 3, `economy`, `economyRevision`, AP2 department state; v1/v2 behaviour unchanged; v3 refused outside AP2.                  |
+| `src/game/systems/GameEngine.ts`                      | Option `economy: 'ap2'`; `getDepartmentViews()` v2; `purchaseDepartmentUpgrade(id, kind, mode)`.                                        |
+| `tests/`                                              | Engine tests for every rule above; Flight and AP1 snapshots unchanged; the simulation report rerun on the real code.                    |
+
+**Coordinator / ChatGPT:**
+
+- `main.ts` mode `ap2-test` with save key and account sync off;
+- the npm script;
+- store-row text;
+- the department panel with a bulk selector;
+- stage visuals in the renderer (AP2B).
+
+**Not touched by Claude:** `main.ts`, `GameRuntime.ts`, rendering, UI, CSS. The AP1D layout
+option, the `padPurchase` event and renderer ownership stay as they are.
+
+## 12. Interface proposal (v2 of the department contract)
+
+AP1 fields keep their meaning; new fields are additive.
+
+```ts
+type DepartmentId = 'tomato' | 'egg' | 'corn' | 'coffee' | 'berry' | 'garden' | 'bakery' | 'dairy';
+type DepartmentUpgrade = 'quality' | 'staff' | 'speed';
+type BulkMode = 1 | 10 | 'max';
+
+interface DepartmentDefinition {
+  id: DepartmentId;
+  products: readonly ProductId[]; // first = primary product; buying it opens the department
+  startingStaff: number;
+  rollout: 1 | 2;
+}
+
+interface BulkPlanView {
+  levels: number; // 0 when nothing can be bought
+  cost: number; // exact sum, whole dollars
+  available: boolean; // levels > 0 and affordable now
+}
+
+interface DepartmentUpgradeView {
+  kind: DepartmentUpgrade;
+  level: number;
+  maxLevel: number; // current gate: quality cap, seller places or open speed levels
+  cost: number | null; // x1, null at the gate (AP1 meaning)
+  available: boolean;
+  reason?: string;
+  bulk: Record<'1' | '10' | 'max', BulkPlanView>; // new
+}
+
+interface DepartmentStandView {
+  // new: one per stand of the department
+  productId: ProductId;
+  position: Vec2;
+  servicePosition: Vec2;
+  salePrice: number;
+  stock: number;
+  stockCapacity: number;
+  waitingCustomers: number;
+  activeServices: number;
+}
+
+interface DepartmentView {
+  id: DepartmentId;
+  productId: ProductId; // primary product (AP1: always 'tomato')
+  position: Vec2;
+  servicePosition: Vec2; // primary stand
+  qualityLevel: number;
+  staffCount: number;
+  speedLevel: number;
+  developmentStage: number;
+  nextStageQuality: number | null;
+  salePrice: number; // primary product
+  serviceDurationMs: number; // per item in AP2 (AP1: per shopper)
+  maxStaff: number;
+  stock: number;
+  stockCapacity: number;
+  waitingCustomers: number; // sum over stands
+  activeServices: number; // sum over stands
+  stands: readonly DepartmentStandView[]; // new
+  upgrades: readonly DepartmentUpgradeView[];
+}
+
+// GameEngine
+getDepartmentViews(): readonly DepartmentView[];
+purchaseDepartmentUpgrade(id: DepartmentId, kind: DepartmentUpgrade, mode?: BulkMode): DepartmentCommandResult;
+
+// Events: existing 'upgrade' event plus a typed payload
+// { department: DepartmentId, kind, levels, oldStage, newStage }
+```
+
+A compact income-per-minute indicator (PROG-07) is a candidate only:
+
+- proposed definition: revenue settled in the last 60 s of game time, as `EconomySystem` books
+  it (checkout, drive-through, contracts, tips);
+- it is not shown until decision D9.
+
+## 13. Decisions for the coordinator
+
+| #   | Decision                                                                                            | Proposal                                           |
+| --- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| D1  | Retire Brand in AP2 only; Flight/AP1 keep it.                                                       | Yes.                                               |
+| D2  | Rollout 1 = tomato, egg, corn as three departments; processed goods join their family in rollout 2. | Yes.                                               |
+| D3  | Quality: +20 % of base per level, ×2 at 13 milestones, cap 500.                                     | Yes, as a playtest value.                          |
+| D4  | Milestone effects: seller place, four speed levels, four stand-space items.                         | Yes.                                               |
+| D5  | Costs: quality tied to price (factor 6, growth 1.01); sellers ×5; speed ×1.26.                      | Yes, as a playtest value.                          |
+| D6  | Seller count applies to each stand of a family.                                                     | Yes; alternative: shared sellers.                  |
+| D7  | Per-item service time 3.5 s, player 0.75 s per item.                                                | Yes.                                               |
+| D8  | Bulk: x1/x10 exact and gated; MAX to the gate; milestones are not stops.                            | Yes; alternative: MAX stops at the next milestone. |
+| D9  | Income/min indicator definition (§12).                                                              | Defer to AP2B.                                     |
+| D10 | Saves: separate AP2 test save, version 3, no conversion.                                            | Yes; conversion policy later.                      |
+| D11 | AP2 goals replace Brand goals; rewards ≈ 3 min of measured income.                                  | Yes.                                               |
+| D12 | Accountant trip from department prices.                                                             | Yes.                                               |
+
+### Open questions
+
+- Rollout 1 markets still sell 12 products at flat base prices next to the three departments. Their share of income shrinks as quality grows (see §10); rollout 2 removes the issue. Should the playtest start directly with rollout 2?
+- Should a milestone purchase show a short development moment in the world (AP2B), and should x10/MAX pause at a milestone for that moment?
+- Is quality 500 the right first cap for the playtest, or should it stop at 300 until playtest data exists?
