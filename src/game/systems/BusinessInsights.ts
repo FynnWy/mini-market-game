@@ -3,7 +3,7 @@ import { OFFICE } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { PRODUCTS } from '../data/products';
 import { plotAt, standSpot } from '../data/layout';
-import { BUSINESS_MILESTONES, nextBusinessGoal } from '../data/career';
+import { businessMilestones, nextBusinessGoal } from '../data/career';
 import { cartCapacity, UPGRADES, upgradeAvailable } from '../data/upgrades';
 import { itemCount } from './InventorySystem';
 import type { GameState, UpgradeId, Vec2 } from '../types';
@@ -128,7 +128,9 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
   }
   if (state.career.pinnedGoal) return null;
   if (
-    BUSINESS_MILESTONES.some((m) => !state.career.claimed.includes(m.id) && m.progress(state) >= 1)
+    businessMilestones(state).some(
+      (m) => !state.career.claimed.includes(m.id) && m.progress(state) >= 1,
+    )
   )
     return null;
   const goal = nextBusinessGoal(state);

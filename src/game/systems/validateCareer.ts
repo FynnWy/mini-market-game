@@ -1,4 +1,4 @@
-import { BUSINESS_MILESTONES, createCareer, REGULARS, SHOP_STYLES } from '../data/career';
+import { businessMilestones, createCareer, REGULARS, SHOP_STYLES } from '../data/career';
 import { MACHINES } from '../data/machines';
 import { PRODUCTS, emptyItems } from '../data/products';
 import type { CareerState, GameState, ProductId, WorkerPriority } from '../types';
@@ -29,9 +29,9 @@ export function validateCareer(value: unknown, state: GameState): CareerState {
     state.totalServed,
     state.totalServed,
   );
-  result.claimed = BUSINESS_MILESTONES.filter(
-    (m) => Array.isArray(raw.claimed) && raw.claimed.includes(m.id),
-  ).map((m) => m.id);
+  result.claimed = businessMilestones(state)
+    .filter((m) => Array.isArray(raw.claimed) && raw.claimed.includes(m.id))
+    .map((m) => m.id);
   for (const { id } of PRODUCTS) {
     result.sold[id] = count(object(raw.sold)[id]);
     result.stockTargets[id] = count(object(raw.stockTargets)[id], 6, state.shelfCapacities[id]);
@@ -82,7 +82,7 @@ export function validateCareer(value: unknown, state: GameState): CareerState {
   }
   if (raw.pinnedGoal === 'contract' && result.contract) result.pinnedGoal = 'contract';
   else if (
-    BUSINESS_MILESTONES.some((m) => m.id === raw.pinnedGoal && !result.claimed.includes(m.id))
+    businessMilestones(state).some((m) => m.id === raw.pinnedGoal && !result.claimed.includes(m.id))
   )
     result.pinnedGoal = String(raw.pinnedGoal);
   return result;

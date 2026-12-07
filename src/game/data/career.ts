@@ -2,7 +2,8 @@ import { emptyItems, PRODUCTS } from './products';
 import { MACHINES } from './machines';
 import type { CareerState, GameState, ShopStyle, UpgradeId, Vec2 } from '../types';
 import { purchasePadPosition } from './purchasePads';
-import { ADVANCED_MILESTONES, laterGoal } from './laterGoals';
+import { AP2_CURVES, DEPARTMENTS } from './departmentEconomy';
+import { ADVANCED_MILESTONES, AP2_MILESTONES, departmentGoal, laterGoal } from './laterGoals';
 
 export const CHAPTERS = [
   { name: 'First stall', goal: 'Learn the harvest → shelf → checkout → cash loop.' },
@@ -103,7 +104,8 @@ export interface BusinessMilestone {
   englishOnly?: boolean;
 }
 
-export const BUSINESS_MILESTONES: BusinessMilestone[] = [
+/** The chapter goals every market shares. */
+const CHAPTER_MILESTONES: BusinessMilestone[] = [
   {
     id: 'first-sale',
     title: 'Your first customer',
@@ -176,9 +178,23 @@ export const BUSINESS_MILESTONES: BusinessMilestone[] = [
     rewardXp: 200,
     progress: (s) => Object.values(s.career.regularVisits).reduce((a, b) => a + b, 0) / 15,
   },
-  // Phase 3B: goals for the advanced market, English only (see laterGoals.ts).
+];
+
+/** Flight Edition and AP1 goals. Phase 3B goals for the advanced market are English only. */
+export const BUSINESS_MILESTONES: BusinessMilestone[] = [
+  ...CHAPTER_MILESTONES,
   ...ADVANCED_MILESTONES,
 ];
+
+/** AP2 goals: the shared chapters, then department goals instead of Premium brand. */
+export const AP2_BUSINESS_MILESTONES: BusinessMilestone[] = [
+  ...CHAPTER_MILESTONES,
+  ...AP2_MILESTONES,
+];
+
+/** The goals of this market: AP2 markets have their own list (laterGoals.ts). */
+export const businessMilestones = (state: Pick<GameState, 'ap2'>): BusinessMilestone[] =>
+  state.ap2 ? AP2_BUSINESS_MILESTONES : BUSINESS_MILESTONES;
 
 export function pinnedGoalView(s: GameState): { title: string; detail: string } | null {
   const id = s.career.pinnedGoal;
@@ -196,7 +212,7 @@ export function pinnedGoalView(s: GameState): { title: string; detail: string } 
             .join(' · ');
     return { title: 'Pinned contract', detail };
   }
-  const m = BUSINESS_MILESTONES.find((entry) => entry.id === id);
+  const m = businessMilestones(s).find((entry) => entry.id === id);
   if (!m || s.career.claimed.includes(id)) return null;
   const progress = Math.min(1, m.progress(s));
   const detail =
@@ -221,7 +237,7 @@ export function nextBusinessGoal(state: GameState): {
   target?: Vec2;
   upgrade?: UpgradeId;
 } {
-  const claim = BUSINESS_MILESTONES.find(
+  const claim = businessMilestones(state).find(
     (m) => !state.career.claimed.includes(m.id) && m.progress(state) >= 1,
   );
   if (claim)
@@ -280,7 +296,15 @@ export function nextBusinessGoal(state: GameState): {
       upgrade: 'pasteMachine',
       target: purchasePadPosition(state, 'pasteMachine'),
     };
-  if (!state.upgrades.brand)
+  // AP2 has no Premium brand: its first price step is a department milestone.
+  if (state.ap2) {
+    const market = state.ap2;
+    const developed = DEPARTMENTS.some(
+      ({ id }) => market.departments[id].quality >= AP2_CURVES.milestones[0],
+    );
+    const develop = !developed && departmentGoal(state);
+    if (develop) return develop;
+  } else if (!state.upgrades.brand)
     return {
       title: 'Launch your premium brand',
       detail: 'Every brand level raises all sale prices by 50%. Manage → Store.',
@@ -294,7 +318,7 @@ export function nextBusinessGoal(state: GameState): {
     };
   const later = laterGoal(state);
   if (later) return later;
-  const next = BUSINESS_MILESTONES.find((m) => !state.career.claimed.includes(m.id));
+  const next = businessMilestones(state).find((m) => !state.career.claimed.includes(m.id));
   return next
     ? { title: next.title, detail: next.description + ' See your chapter in Manage → Goals.' }
     : {

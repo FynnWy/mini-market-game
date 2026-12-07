@@ -1,4 +1,4 @@
-import { BUSINESS_MILESTONES, SHOP_STYLES } from '../data/career';
+import { SHOP_STYLES, businessMilestones } from '../data/career';
 import { PRODUCTS, emptyItems } from '../data/products';
 import { salePrice } from '../data/upgrades';
 import type { BusinessContract, GameEvent, GameState, ShopStyle } from '../types';
@@ -30,7 +30,7 @@ export class CareerSystem {
   ) {}
 
   claimMilestone(id: string): boolean {
-    const milestone = BUSINESS_MILESTONES.find((m) => m.id === id);
+    const milestone = businessMilestones(this.state).find((m) => m.id === id);
     if (!milestone || this.state.career.claimed.includes(id) || milestone.progress(this.state) < 1)
       return false;
     if (!this.economy.earn(milestone.rewardMoney)) return false;
@@ -101,7 +101,7 @@ export class CareerSystem {
     if (
       id === 'contract'
         ? !c.contract
-        : !BUSINESS_MILESTONES.some((m) => m.id === id && !c.claimed.includes(id))
+        : !businessMilestones(this.state).some((m) => m.id === id && !c.claimed.includes(id))
     )
       return false;
     c.pinnedGoal = c.pinnedGoal === id ? null : id;

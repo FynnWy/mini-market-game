@@ -6,6 +6,15 @@
  */
 import type { BusinessMilestone } from './career';
 import { formatMoney } from './currency';
+import {
+  AP2_CURVES,
+  DEPARTMENTS,
+  departmentOpen,
+  levelCost,
+  nextMilestone,
+  stageOf,
+} from './departmentEconomy';
+import { standSpot } from './layout';
 import { MACHINES } from './machines';
 import { purchasePadPosition, type PurchasePadId } from './purchasePads';
 import {
@@ -93,6 +102,132 @@ export const ADVANCED_MILESTONES: BusinessMilestone[] = [
   earnedGoal(1e12, 'Your first trillion', 50_000_000_000, 3000),
   brandGoal(50, 'Legendary market', 2_500_000_000_000, 5000),
 ];
+
+/** Highest department quality of an AP2 market (0 outside AP2). */
+const bestQuality = (s: GameState): number =>
+  s.ap2 ? Math.max(...DEPARTMENTS.map(({ id }) => s.ap2!.departments[id].quality)) : 0;
+const bestQualityGoal = (quality: number, title: string, money: number, xp: number) => ({
+  id: `ap2-quality-${quality}`,
+  title,
+  description: `Raise one department to quality ${quality}.`,
+  rewardMoney: money,
+  rewardXp: xp,
+  progress: (s: GameState) => bestQuality(s) / quality,
+  englishOnly: true,
+});
+/** Every department of the economy at this stage, counted department by department. */
+const everyStageGoal = (stage: number, title: string, money: number, xp: number) => ({
+  id: `ap2-every-stage-${stage}`,
+  title,
+  description: `Develop every department to stage ${stage}.`,
+  rewardMoney: money,
+  rewardXp: xp,
+  progress: (s: GameState) =>
+    s.ap2
+      ? DEPARTMENTS.filter(({ id }) => stageOf(s.ap2!.departments[id].quality) >= stage).length /
+        DEPARTMENTS.length
+      : 0,
+  englishOnly: true,
+});
+const ap2Earned = (amount: number, title: string, money: number, xp: number) => ({
+  ...earnedGoal(amount, title, money, xp),
+  id: `ap2-earned-${amount}`,
+});
+const ap2Orders = (orders: number, title: string, money: number, xp: number) => ({
+  ...ordersGoal(orders, title, money, xp),
+  id: `ap2-orders-${orders}`,
+});
+
+/**
+ * AP2 markets replace the Premium brand goals and their brand-scale rewards (decision D11).
+ * Department goals reward development; money rewards are about three minutes of the income
+ * the production-code simulation measures when a goal is usually reached, as fixed amounts,
+ * so a reward never grows with the market it speeds up (docs/AP2A_DEPARTMENT_ECONOMY.md §8).
+ */
+export const AP2_MILESTONES: BusinessMilestone[] = [
+  ordersGoal(100, 'A hundred happy baskets', 150, 150),
+  bestQualityGoal(AP2_CURVES.milestones[0], 'A department develops', 300, 200),
+  {
+    id: 'full-market',
+    title: 'The full market',
+    description: 'Open all four departments.',
+    rewardMoney: 1500,
+    rewardXp: 400,
+    progress: (s) => s.upgrades.expansion / 4,
+    englishOnly: true,
+  },
+  {
+    id: 'made-here',
+    title: 'Everything made here',
+    description: 'Build all seven machines.',
+    rewardMoney: 5000,
+    rewardXp: 600,
+    progress: (s) => MACHINES.filter((m) => s.upgrades[m.upgrade] > 0).length / MACHINES.length,
+    englishOnly: true,
+  },
+  bestQualityGoal(50, 'Known for quality', 20_000, 500),
+  ap2Earned(1e6, 'Your first million', 50_000, 500),
+  {
+    id: 'ap2-full-team',
+    title: 'A full team',
+    description: `Hire ${AP2_CURVES.maxStaff} sellers for one department.`,
+    rewardMoney: 100_000,
+    rewardXp: 800,
+    progress: (s) =>
+      s.ap2
+        ? Math.max(...DEPARTMENTS.map(({ id }) => s.ap2!.departments[id].staff)) /
+          AP2_CURVES.maxStaff
+        : 0,
+    englishOnly: true,
+  },
+  everyStageGoal(3, 'Every department grows', 150_000, 800),
+  ap2Orders(1000, 'A thousand baskets', 200_000, 800),
+  {
+    id: 'ap2-two-lanes',
+    title: 'Two lanes open',
+    description: 'Open the second checkout.',
+    rewardMoney: 300_000,
+    rewardXp: 1000,
+    progress: (s) => s.upgrades.secondCashier,
+    englishOnly: true,
+  },
+  bestQualityGoal(100, 'Market landmark', 1_000_000, 1000),
+  ap2Earned(1e8, 'A hundred million', 5_000_000, 1200),
+  everyStageGoal(6, 'A market of specialists', 10_000_000, 1500),
+  ap2Orders(5000, 'Five thousand baskets', 20_000_000, 2500),
+  bestQualityGoal(250, 'Famous department', 50_000_000, 2500),
+  ap2Earned(1e10, 'Ten billion', 200_000_000, 3000),
+  bestQualityGoal(AP2_CURVES.maxQuality, 'Legendary department', 500_000_000, 5000),
+];
+
+/**
+ * AP2 goal card: the open department whose next milestone is cheapest to reach, pointing at
+ * its stand. Null outside AP2 or when every department is at the quality cap.
+ */
+export function departmentGoal(state: GameState): GoalView | null {
+  const market = state.ap2;
+  if (!market) return null;
+  let best: { cost: number; view: GoalView } | null = null;
+  for (const definition of DEPARTMENTS) {
+    if (!departmentOpen(state, definition)) continue;
+    const quality = market.departments[definition.id].quality;
+    const milestone = nextMilestone(quality);
+    if (milestone === null) continue;
+    let cost = 0;
+    for (let level = quality; level < milestone; level++)
+      cost += levelCost(definition, 'quality', level);
+    if (best && cost >= best.cost) continue;
+    best = {
+      cost,
+      view: {
+        title: `Develop the ${definition.name.toLowerCase()} department`,
+        detail: `Quality ${quality}/${milestone}: each milestone doubles its prices and adds a seller place. ${formatMoney(cost)} to go; use the panel at its stand.`,
+        target: standSpot(state, definition.products[0]),
+      },
+    };
+  }
+  return best?.view ?? null;
+}
 
 /**
  * The later content in the order a market grows into it. The goal card names the
@@ -241,10 +376,14 @@ function nextUnlock(state: GameState): GoalView | null {
   };
 }
 
-/** The goal card after the coffee corner: the next unlock, then Premium brand. */
+/**
+ * The goal card after the coffee corner: the next unlock, then Premium brand (AP2: the next
+ * department milestone).
+ */
 export function laterGoal(state: GameState): GoalView | null {
   const unlock = nextUnlock(state);
   if (unlock) return unlock;
+  if (state.ap2) return departmentGoal(state);
   if (state.upgrades.brand < 50)
     return {
       title: 'Grow your premium brand',

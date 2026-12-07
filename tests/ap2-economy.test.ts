@@ -1,53 +1,55 @@
 /**
- * AP2A proposal (docs/AP2A_DEPARTMENT_ECONOMY.md): the department curves and the exact
- * x1/x10/MAX purchase sums. Pure functions; the engine runs are in ap2-economy-sim.test.ts.
+ * AP2 department economy (docs/AP2A_DEPARTMENT_ECONOMY.md): the registry, the curves and the
+ * exact x1/x10/MAX purchase sums of src/game/data/departmentEconomy.ts. Pure functions; the
+ * engine behaviour is in ap2-departments.test.ts, the simulation in ap2-economy-sim.test.ts.
  */
 import { describe, expect, it } from 'vitest';
 import { PRODUCTS, productById } from '../src/game/data/products';
 import { createInitialState } from '../src/game/systems/SaveSystem';
+import type { DepartmentUpgrade } from '../src/game/data/departments';
 import {
   AP2_CURVES,
-  AP2_DEPARTMENTS,
-  ROLLOUT_1_PRODUCTS,
+  DEPARTMENTS,
+  DEPARTMENT_STANDS,
   ap2Price,
+  ap2SalePrice,
   bulkAvailable,
-  departmentOf,
+  departmentOfProduct,
   extraStock,
   itemServiceMs,
   levelCost,
   maxSpeed,
   maxStaff,
+  milestonesCrossed,
   nextMilestone,
   planBulk,
   stageOf,
   upgradeGate,
-  type Ap2DepartmentLevels,
-  type Ap2Upgrade,
-} from './sim/ap2/economy';
-import { ap2SalePrice, createAp2State, type Ap2GameState } from './sim/ap2/state';
+  type DepartmentLevels,
+} from '../src/game/data/departmentEconomy';
 
-const KINDS: readonly Ap2Upgrade[] = ['quality', 'staff', 'speed'];
-const tomato = AP2_DEPARTMENTS[0];
-const top: Ap2DepartmentLevels = { quality: AP2_CURVES.maxQuality, staff: 0, speed: 1 };
+const KINDS: readonly DepartmentUpgrade[] = ['quality', 'staff', 'speed'];
+const tomato = DEPARTMENTS[0];
+const top: DepartmentLevels = { quality: AP2_CURVES.maxQuality, staff: 0, speed: 1 };
 
-describe('AP2A departments', () => {
-  it('group every existing product into one department, without new products', () => {
-    const grouped = AP2_DEPARTMENTS.flatMap((definition) => definition.products);
+describe('AP2 departments', () => {
+  it('group existing products into production families, without new products', () => {
+    const grouped = DEPARTMENTS.flatMap((definition) => definition.products);
     expect(new Set(grouped).size).toBe(grouped.length);
-    expect([...grouped].sort()).toEqual(PRODUCTS.map((product) => product.id).sort());
-    expect(
-      AP2_DEPARTMENTS.filter((definition) => definition.rollout === 1).map((d) => d.id),
-    ).toEqual(['tomato', 'egg', 'corn']);
-    expect(ROLLOUT_1_PRODUCTS.map((id) => departmentOf(id)!.id)).toEqual(['tomato', 'egg', 'corn']);
-    // The primary product opens the department; only the tomato stand starts without sellers.
-    for (const definition of AP2_DEPARTMENTS) {
+    expect(grouped).toEqual([...DEPARTMENT_STANDS]);
+    const known = PRODUCTS.map((product) => product.id);
+    for (const product of grouped) expect(known).toContain(product);
+    for (const product of grouped)
+      expect(departmentOfProduct(product)!.products).toContain(product);
+    // The primary product is a farm product; only the tomato stand starts without sellers.
+    for (const definition of DEPARTMENTS) {
       expect(productById(definition.products[0])!.kind).toBe('farm');
       expect(definition.startingStaff).toBe(definition.id === 'tomato' ? 0 : 1);
     }
   });
 });
 
-describe('AP2A curves', () => {
+describe('AP2 curves', () => {
   it('start at the base price and raise every product by at least $1 on every level', () => {
     for (const product of PRODUCTS) {
       expect(ap2Price(product.id, 1)).toBe(product.sellingPrice);
@@ -67,6 +69,8 @@ describe('AP2A curves', () => {
     expect(nextMilestone(1)).toBe(10);
     expect(nextMilestone(100)).toBe(150);
     expect(nextMilestone(500)).toBeNull();
+    expect(milestonesCrossed(7, 26)).toEqual([10, 25]);
+    expect(milestonesCrossed(10, 24)).toEqual([]);
     for (const milestone of AP2_CURVES.milestones) {
       // Price: the jump at a milestone is about double the level before, plus one level.
       const before = ap2Price('tomato', milestone - 1);
@@ -84,7 +88,7 @@ describe('AP2A curves', () => {
   });
 
   it('price every level in safe whole dollars, growing with the level', () => {
-    for (const definition of AP2_DEPARTMENTS)
+    for (const definition of DEPARTMENTS)
       for (const kind of KINDS) {
         const last = kind === 'quality' ? AP2_CURVES.maxQuality : upgradeGate(top, kind);
         let previous = 0;
@@ -104,7 +108,7 @@ describe('AP2A curves', () => {
   it('keep the most valuable basket and every purchase far below the safe-integer limit', () => {
     const basket = Math.max(...PRODUCTS.map((p) => ap2Price(p.id, AP2_CURVES.maxQuality))) * 6;
     expect(basket * 1.5).toBeLessThan(Number.MAX_SAFE_INTEGER / 1e6);
-    for (const definition of AP2_DEPARTMENTS)
+    for (const definition of DEPARTMENTS)
       for (const kind of KINDS) {
         const plan = planBulk(
           definition,
@@ -119,9 +123,9 @@ describe('AP2A curves', () => {
   });
 });
 
-describe('AP2A bulk purchases (x1, x10, MAX)', () => {
-  const levels: Ap2DepartmentLevels = { quality: 7, staff: 1, speed: 3 };
-  const sum = (kind: Ap2Upgrade, from: number, count: number) =>
+describe('AP2 bulk purchases (x1, x10, MAX)', () => {
+  const levels: DepartmentLevels = { quality: 7, staff: 1, speed: 3 };
+  const sum = (kind: DepartmentUpgrade, from: number, count: number) =>
     Array.from({ length: count }, (_, i) => levelCost(tomato, kind, from + i)).reduce(
       (a, b) => a + b,
       0,
@@ -171,17 +175,16 @@ describe('AP2A bulk purchases (x1, x10, MAX)', () => {
   });
 });
 
-describe('AP2A price path', () => {
+describe('AP2 price path', () => {
   it('prices department stands by quality and ignores Premium brand', () => {
-    const state = createInitialState() as Ap2GameState;
-    expect(ap2SalePrice(state, productById('tomato')!)).toBeUndefined();
-    state.ap2 = createAp2State(1);
-    state.ap2.departments.tomato.quality = 25;
+    const flight = createInitialState();
+    expect(ap2SalePrice(flight, 'tomato')).toBeUndefined();
+    const state = createInitialState('ap2');
+    state.ap2!.departments.tomato.quality = 25;
     state.upgrades.brand = 12;
-    expect(ap2SalePrice(state, productById('tomato')!)).toBe(ap2Price('tomato', 25));
-    // Rollout 1: the tomato can is not a department stand yet and keeps its base price.
-    expect(ap2SalePrice(state, productById('tomatoPaste')!)).toBe(15);
-    state.ap2.rollout = 2;
-    expect(ap2SalePrice(state, productById('tomatoPaste')!)).toBe(ap2Price('tomatoPaste', 25));
+    expect(ap2SalePrice(state, 'tomato')).toBe(ap2Price('tomato', 25));
+    for (const product of PRODUCTS)
+      if (!departmentOfProduct(product.id))
+        expect(ap2SalePrice(state, product.id)).toBe(product.sellingPrice);
   });
 });
