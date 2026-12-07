@@ -1,85 +1,75 @@
 /**
- * AP2A proposal on the real engine (layout 7, AP1 gate on). The sale price and the accountant's
- * trip are mocked with the proposal's functions; everything else is the shipped engine plus the
- * test-only department adapter in tests/sim/ap2/market.ts. Without AP2 state the mocks fall
- * back to the shipped functions, so the AP1 baseline runs unchanged in the same file.
+ * AP2 department economy on the production engine (layout 7): `createInitialState('ap2')` and
+ * `GameEngine` option `economy: 'ap2'`. No mocked price or accountant function and no swapped
+ * engine system: prices, service, purchases, goals and saves are the shipped code. The bot
+ * (tests/sim/ap2/ap2Bot.ts) reads only the engine's department contract.
  *
  * `AP2_SIM=docs/ap2a-simulation-report.md npx vitest run tests/ap2-economy-sim.test.ts` writes
- * the report quoted in docs/AP2A_DEPARTMENT_ECONOMY.md (about 20 minutes; format it with
- * Prettier afterwards). The runs are deterministic.
+ * the report quoted in docs/AP2A_DEPARTMENT_ECONOMY.md (about half an hour; format it with
+ * Prettier afterwards). `AP2_SIM_CALIBRATE=1` prints only the goal calibration table of a run
+ * without department rewards (`=claimed`: with them; `AP2_SIM_REWARD_SCALE` scales the rewards
+ * for that experiment only, never in the report). The runs
+ * are deterministic.
  */
 import { writeFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('../src/game/data/upgrades', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../src/game/data/upgrades')>();
-  const { ap2SalePrice } = await import('./sim/ap2/state');
-  return {
-    ...original,
-    salePrice: (...args: Parameters<typeof original.salePrice>) =>
-      ap2SalePrice(...args) ?? original.salePrice(...args),
-  };
-});
-vi.mock('../src/game/data/office', async (importOriginal) => {
-  const original = await importOriginal<typeof import('../src/game/data/office')>();
-  const { ap2AccountantCapacity } = await import('./sim/ap2/state');
-  return {
-    ...original,
-    accountantCapacity: (...args: Parameters<typeof original.accountantCapacity>) =>
-      ap2AccountantCapacity(...args) ?? original.accountantCapacity(...args),
-  };
-});
-
-import { productById, PRODUCTS } from '../src/game/data/products';
-import { playerLevel, salePrice } from '../src/game/data/upgrades';
-import { GameEngine } from '../src/game/systems/GameEngine';
-import { createInitialState } from '../src/game/systems/SaveSystem';
-import type { GameState, ProductId } from '../src/game/types';
-import { playAp2Market, type Ap2Purchase } from './sim/ap2/ap2Bot';
+import { describe, expect, it } from 'vitest';
+import { AP2_BUSINESS_MILESTONES } from '../src/game/data/career';
 import {
   AP2_CURVES,
-  AP2_DEPARTMENTS,
+  DEPARTMENTS,
   ap2Price,
   levelCost,
   stageOf,
-  type Ap2DepartmentId,
-} from './sim/ap2/economy';
-import { installAp2 } from './sim/ap2/market';
+} from '../src/game/data/departmentEconomy';
+import type { DepartmentId } from '../src/game/data/departments';
+import { AP2_MILESTONES } from '../src/game/data/laterGoals';
+import { PRODUCTS, productById } from '../src/game/data/products';
+import { playerLevel, salePrice } from '../src/game/data/upgrades';
+import { GameEngine } from '../src/game/systems/GameEngine';
+import { createInitialState } from '../src/game/systems/SaveSystem';
+import type { GameState } from '../src/game/types';
+import { playAp2Market, type Ap2Purchase } from './sim/ap2/ap2Bot';
 import { Ap2Collector, type WindowSummary } from './sim/ap2/metrics';
-import { standProducts, type Ap2GameState } from './sim/ap2/state';
 import { playMarket } from './sim/marketBot';
 
 const REPORT = process.env.AP2_SIM;
-const LAYOUT = 7 as const;
+/** Goal calibration: '1' runs without department rewards, 'claimed' with them. */
+const CALIBRATE = process.env.AP2_SIM_CALIBRATE;
+/** Calibration experiments only: scales every AP2 goal reward in this process. */
+const REWARD_SCALE = Number(process.env.AP2_SIM_REWARD_SCALE ?? '1');
 
-const newAp2Market = (rollout: 1 | 2) => {
-  const engine = new GameEngine(createInitialState(), { ap1: true, layout: LAYOUT });
-  return { engine, departments: installAp2(engine, rollout) };
-};
+const newMarket = () => new GameEngine(createInitialState('ap2'), { economy: 'ap2' });
 
-describe('AP2A proposal on the real engine (layout 7)', () => {
+describe('AP2 economy on the production engine (layout 7)', () => {
   it('plays a new market with staffed stands and quality prices, without Premium brand', () => {
-    const { engine, departments } = newAp2Market(1);
-    const state = engine.state as Ap2GameState;
-    const report = playAp2Market({ engine, departments, durationMs: 8 * 60_000 });
+    const engine = newMarket();
+    const { state } = engine;
+    const report = playAp2Market({ engine, durationMs: 8 * 60_000 });
     const ap2 = state.ap2!;
+    expect(state.layoutVersion).toBe(7);
     expect(state.totalServed).toBeGreaterThan(60);
     expect(state.totalWalkouts).toBe(0);
     expect(state.upgrades.brand).toBe(0);
     // The egg department opened with its seller and sold through service, not self-service.
-    expect(ap2.departments.egg.open).toBe(true);
+    expect(state.unlockedProducts).toContain('egg');
     expect(ap2.departments.egg.staff).toBeGreaterThanOrEqual(1);
     expect(state.career.sold.egg).toBeGreaterThan(0);
     expect(report.purchases.some((purchase) => purchase.id === 'tomato:quality')).toBe(true);
     // One price path: checkout, drive-through and contracts read the department's quality.
-    for (const id of ['tomato', 'egg', 'corn'] as const)
-      expect(salePrice(state, productById(id)!)).toBe(ap2Price(id, ap2.departments[id].quality));
-    expect(salePrice(state, productById('tomatoPaste')!)).toBe(15);
-    // Stand space grows with the stage on top of the shelf rows.
-    expect(state.shelfCapacities.tomato).toBeGreaterThanOrEqual(12);
+    for (const definition of DEPARTMENTS)
+      for (const product of definition.products)
+        expect(salePrice(state, productById(product)!)).toBe(
+          ap2Price(product, ap2.departments[definition.id].quality),
+        );
+    expect(Number.isSafeInteger(state.money)).toBe(true);
+    expect(Number.isSafeInteger(state.totalEarned)).toBe(true);
   });
 
-  it.runIf(Boolean(REPORT))('writes the AP2A simulation report', () => writeReport(), 3_600_000);
+  it.runIf(Boolean(REPORT) || CALIBRATE)(
+    'writes the AP2 simulation report',
+    () => writeReport(),
+    7_200_000,
+  );
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -103,6 +93,7 @@ const clock = (ms: number | undefined) => {
     ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')} h`
     : `${minutes}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
 };
+const signedClock = (ms: number) => (ms < 0 ? `−${clock(-ms)}` : clock(ms));
 const table = (head: string[], rows: string[][]) =>
   [
     `| ${head.join(' | ')} |`,
@@ -114,12 +105,15 @@ interface Checkpoint {
   minute: number;
   window: WindowSummary;
   earned: number;
+  /** Booked sales only: total earned minus goal rewards. */
+  sales: number;
+  rewards: number;
   served: number;
   money: number;
   /** Cash the accountant has carried to the office and the player has not collected yet. */
   vault: number;
   level: number;
-  departments: Array<{ id: Ap2DepartmentId; quality: number; staff: number; speed: number }>;
+  departments: Array<{ id: DepartmentId; quality: number; staff: number; speed: number }>;
   store: string;
   purchases: number;
   levels: number;
@@ -127,34 +121,41 @@ interface Checkpoint {
   maxNextCost: number;
   /** Seconds between consecutive purchases in the window: median and longest. */
   gap: { median: number; longest: number };
-  /** Share of the items' value sold since the last checkpoint that came from department stands. */
-  departmentShare: number;
+}
+
+interface GoalReach {
+  at: number;
+  /** Booked revenue in the 60 s before (income meter). */
+  incomePerMin: number;
 }
 
 interface Run {
   name: string;
   checkpoints: Checkpoint[];
   purchases: Ap2Purchase[];
-  stages: Partial<Record<Ap2DepartmentId, Record<number, number>>>;
+  stages: Partial<Record<DepartmentId, Record<number, number>>>;
   snapshots: Record<number, GameState>;
   peakMoney: number;
+  /** First time each goal's progress reached 1, with the income then. */
+  goals: Record<string, GoalReach>;
+  /** Sales thresholds: first time booked sales reached them. */
+  salesAt: Record<number, number>;
 }
+
+const SALES_THRESHOLDS = [1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10] as const;
+const CHECKPOINTS = [5, 10, 20, 30, 60, 120, 240, 480] as const;
 
 function runScenario(
   name: string,
-  rollout: 1 | 2,
-  mode: 'active' | 'automation',
+  options: { mode: 'active' | 'automation'; claimGoals: boolean },
   minutes: readonly number[],
   snapshotAt: readonly number[] = [],
 ): Run {
-  const { engine, departments } = newAp2Market(rollout);
-  const state = engine.state as Ap2GameState;
-  const collector = new Ap2Collector(engine, departments);
+  const engine = newMarket();
+  const { state } = engine;
+  const collector = new Ap2Collector(engine);
   let peakMoney = 0;
-  const onStep = () => {
-    collector.onStep();
-    peakMoney = Math.max(peakMoney, state.money, state.office.vault);
-  };
+  let rewards = 0;
   const run: Run = {
     name,
     checkpoints: [],
@@ -162,21 +163,41 @@ function runScenario(
     stages: {},
     snapshots: {},
     peakMoney: 0,
+    goals: {},
+    salesAt: {},
+  };
+  let nextProbe = 0;
+  const onStep = () => {
+    collector.onStep();
+    peakMoney = Math.max(peakMoney, state.money, state.office.vault);
+    if (state.elapsed < nextProbe) return;
+    nextProbe = state.elapsed + 1000;
+    const sales = state.totalEarned - rewards;
+    for (const threshold of SALES_THRESHOLDS)
+      if (sales >= threshold) run.salesAt[threshold] ??= state.elapsed;
+    for (const goal of AP2_BUSINESS_MILESTONES)
+      if (!run.goals[goal.id] && goal.progress(state) >= 1)
+        run.goals[goal.id] = {
+          at: state.elapsed,
+          incomePerMin: engine.getIncomeRate().perMinute,
+        };
   };
   let previous = 0;
-  let soldBefore = { ...state.career.sold };
   for (const minute of minutes) {
     const report = playAp2Market({
       engine,
-      departments,
       durationMs: (minute - previous) * 60_000,
-      mode,
-      onStep,
+      mode: options.mode,
+      claimGoals: options.claimGoals,
+      onStep: () => {
+        onStep();
+      },
     });
+    rewards += report.rewards.reduce((sum, reward) => sum + reward.money, 0);
     run.purchases.push(...report.purchases);
     for (const purchase of report.purchases)
       if (purchase.stage) {
-        const id = purchase.id.split(':')[0] as Ap2DepartmentId;
+        const id = purchase.id.split(':')[0] as DepartmentId;
         const stages = (run.stages[id] ??= {});
         for (let stage = purchase.stage.from + 1; stage <= purchase.stage.to; stage++)
           stages[stage] ??= purchase.at;
@@ -189,42 +210,32 @@ function runScenario(
     const gaps = times.slice(1).map((time, i) => time - times[i]);
     gaps.push(minute * 60 - (times[times.length - 1] ?? from * 60));
     gaps.sort((a, b) => a - b);
-    const open = AP2_DEPARTMENTS.filter((definition) => state.ap2!.departments[definition.id].open);
-    // Value at today's prices of what was sold since the last checkpoint.
-    const value = (products: readonly ProductId[]) =>
-      products.reduce(
-        (sum, id) =>
-          sum + (state.career.sold[id] - soldBefore[id]) * salePrice(state, productById(id)!),
-        0,
-      );
-    const departmentValue = value(standProducts(state.ap2!));
-    const allValue = value(PRODUCTS.map((product) => product.id));
-    soldBefore = { ...state.career.sold };
+    const views = engine.getDepartmentViews();
     run.checkpoints.push({
       minute,
       window: collector.window(from, minute),
       earned: state.totalEarned,
+      sales: state.totalEarned - rewards,
+      rewards,
       served: state.totalServed,
       money: state.money,
       vault: state.office.vault,
       level: playerLevel(state.xp),
-      departments: open.map((definition) => ({
-        id: definition.id,
-        ...state.ap2!.departments[definition.id],
+      departments: views.map((view) => ({
+        id: view.id,
+        quality: view.qualityLevel,
+        staff: view.staffCount,
+        speed: view.speedLevel,
       })),
       store: `checkout ${state.upgrades.cashier}${state.upgrades.secondCashier ? ' + 2nd' : ''}, helpers ${state.upgrades.helpers}, carts ${state.upgrades.carts}, marketing ${state.upgrades.customers}, expansion ${state.upgrades.expansion}`,
       purchases: inWindow.length,
       levels: inWindow.reduce((sum, purchase) => sum + purchase.levels, 0),
       maxPrice: Math.max(...PRODUCTS.map((product) => salePrice(state, product))),
       maxNextCost: Math.max(
-        ...open.flatMap((definition) =>
-          (['quality', 'staff', 'speed'] as const).map(
-            (kind) => departments.plan(definition.id, kind, 1).cost,
-          ),
-        ),
+        0,
+        ...views.flatMap((view) => view.upgrades.map((upgrade) => upgrade.cost ?? 0)),
       ),
       gap: { median: gaps[Math.floor(gaps.length / 2)] ?? 0, longest: gaps[gaps.length - 1] ?? 0 },
-      departmentShare: allValue ? departmentValue / allValue : 0,
     });
     if (snapshotAt.includes(minute)) run.snapshots[minute] = structuredClone(engine.state);
     previous = minute;
@@ -235,43 +246,122 @@ function runScenario(
 
 /**
  * Continue a frozen market for five minutes without purchases or cash pickups: staff only, the
- * player helping at the till or the busiest stand, the player staying at checkout 1 (tip), or
- * the full active player (supply and help).
+ * player helping at the till or the busiest stand, the player staying at checkout 1, or the
+ * full active player (supply and help). Revenue is split into basket value and tips with the
+ * income meter, read at every full minute.
  */
-function branch(
-  frozen: GameState,
-  rollout: 1 | 2,
-  mode: 'active' | 'automation' | 'help' | 'till',
-) {
-  const engine = new GameEngine(structuredClone(frozen), { ap1: true, layout: LAYOUT });
-  const departments = installAp2(engine, rollout);
-  const start = { earned: engine.state.totalEarned, served: engine.state.totalServed };
-  playAp2Market({ engine, departments, durationMs: 5 * 60_000, mode, invest: false });
+function branch(frozen: GameState, mode: 'active' | 'automation' | 'help' | 'till') {
+  const engine = new GameEngine(structuredClone(frozen), { economy: 'ap2' });
+  const { state } = engine;
+  const start = { earned: state.totalEarned, served: state.totalServed };
+  let tips = 0;
+  let next = state.elapsed + 60_000;
+  playAp2Market({
+    engine,
+    durationMs: 5 * 60_000,
+    mode,
+    invest: false,
+    onStep: () => {
+      if (state.elapsed < next) return;
+      next += 60_000;
+      tips += engine.getIncomeRate().tipsPerMinute;
+    },
+  });
+  const income = state.totalEarned - start.earned;
   return {
-    income: engine.state.totalEarned - start.earned,
-    orders: engine.state.totalServed - start.served,
-    walkouts: engine.state.totalWalkouts - frozen.totalWalkouts,
+    income,
+    tips,
+    basket: income - tips,
+    orders: state.totalServed - start.served,
+    walkouts: state.totalWalkouts - frozen.totalWalkouts,
   };
 }
 
+function goalTable(run: Run, claimed?: Run): string {
+  return table(
+    [
+      'Goal',
+      'Reached (no department rewards)',
+      'Income/min then',
+      'Reward',
+      'Reward ÷ income/min',
+      ...(claimed ? ['Reached (rewards claimed)', 'Earlier by'] : []),
+    ],
+    AP2_MILESTONES.map((goal) => {
+      const reach = run.goals[goal.id];
+      const early = claimed?.goals[goal.id];
+      return [
+        goal.id,
+        clock(reach?.at),
+        reach ? money(reach.incomePerMin) : '–',
+        money(goal.rewardMoney),
+        reach && reach.incomePerMin
+          ? `${(goal.rewardMoney / reach.incomePerMin).toFixed(1)} min`
+          : '–',
+        ...(claimed
+          ? [
+              clock(early?.at),
+              reach && early
+                ? `${pct(1 - early.at / reach.at)} (${signedClock(reach.at - early.at)})`
+                : '–',
+            ]
+          : []),
+      ];
+    }),
+  );
+}
+
 function writeReport(): void {
-  const early = [5, 10, 20, 30, 60] as const;
-  const hours = [...early, 120, 240, 480] as const;
+  if (CALIBRATE) {
+    const claimGoals = CALIBRATE === 'claimed';
+    if (claimGoals && REWARD_SCALE !== 1)
+      for (const goal of AP2_MILESTONES)
+        goal.rewardMoney = Math.round(goal.rewardMoney * REWARD_SCALE);
+    const plain = runScenario(
+      claimGoals ? 'Active, goal rewards claimed' : 'Active, no department goal rewards',
+      { mode: 'active', claimGoals },
+      CHECKPOINTS,
+    );
+    console.log(goalTable(plain));
+    console.log(
+      SALES_THRESHOLDS.map(
+        (threshold) => `sales ${money(threshold)} at ${clock(plain.salesAt[threshold])}`,
+      ).join('\n'),
+    );
+    console.log(
+      plain.checkpoints
+        .map(
+          (c) =>
+            `${c.minute} min: sales ${money(c.sales)}, rewards ${money(c.rewards)}, ${money(c.window.incomePerMin)}/min, ${c.departments
+              .map((d) => `${d.id} ${d.quality}/${d.staff}/${d.speed}`)
+              .join(' ')}`,
+        )
+        .join('\n'),
+    );
+    return;
+  }
   const runs = {
-    r1Active: runScenario('Rollout 1, active', 1, 'active', [...early, 120, 240]),
-    r1Auto: runScenario(
-      'Rollout 1, automation',
-      1,
-      'automation',
-      [...early, 120, 240],
-      [20, 60, 240],
+    active: runScenario(
+      'Active, goal rewards claimed',
+      { mode: 'active', claimGoals: true },
+      CHECKPOINTS,
     ),
-    r2Active: runScenario('Rollout 2, active', 2, 'active', hours),
-    r2Auto: runScenario('Rollout 2, automation', 2, 'automation', hours, [20, 60, 240, 480]),
+    plain: runScenario(
+      'Active, no department goal rewards',
+      { mode: 'active', claimGoals: false },
+      CHECKPOINTS,
+    ),
+    auto: runScenario(
+      'Automation, goal rewards claimed',
+      { mode: 'automation', claimGoals: true },
+      CHECKPOINTS,
+      [20, 60, 240, 480],
+    ),
   };
-  const lines: string[] = ['# AP2A simulation report', ''];
+  const lines: string[] = ['# AP2 simulation report (production code)', ''];
   lines.push(
-    'Real engine, layout 7, AP1 gate on, 50 ms steps. Proposal curves from tests/sim/ap2/economy.ts.',
+    'Production engine, layout 7, `economy: "ap2"`, rollout 2 (8 departments, 15 stands), 50 ms steps.',
+    'No mocks: prices, service, purchases (x1) and goal rewards are the shipped code.',
     'Windows are the last five minutes before each checkpoint (or since the previous one).',
     '',
   );
@@ -282,8 +372,10 @@ function writeReport(): void {
       table(
         [
           'Minute',
-          'Earned',
+          'Sales',
+          'Rewards',
           'Income/min',
+          'Tip share',
           'Orders/min',
           'Purchases (levels)',
           'Gap median / max',
@@ -298,8 +390,10 @@ function writeReport(): void {
         ],
         run.checkpoints.map((c) => [
           String(c.minute),
-          money(c.earned),
+          money(c.sales),
+          money(c.rewards),
           money(c.window.incomePerMin),
+          pct(c.window.tipShare),
           c.window.ordersPerMin.toFixed(1),
           `${c.purchases} (${c.levels})`,
           `${Math.round(c.gap.median)} / ${Math.round(c.gap.longest)} s`,
@@ -319,12 +413,11 @@ function writeReport(): void {
       table(
         [
           'Minute',
-          'Departments: quality (stage) / sellers / speed',
+          'Departments: quality (stage) / sellers per stand / speed',
           'Store',
           'Level',
           'Top price',
           'Dearest next level',
-          'Department share of sales',
           'Cash / office vault',
         ],
         run.checkpoints.map((c) => [
@@ -336,7 +429,6 @@ function writeReport(): void {
           String(c.level),
           money(c.maxPrice),
           money(c.maxNextCost),
-          pct(c.departmentShare),
           `${money(c.money)} / ${money(c.vault)}`,
         ]),
       ),
@@ -345,10 +437,51 @@ function writeReport(): void {
   };
   for (const run of Object.values(runs)) describeRun(run);
 
+  lines.push('## Goal rewards (D11): with and without claiming the department goals', '');
+  lines.push(goalTable(runs.plain, runs.active), '');
+  lines.push(
+    table(
+      ['Booked sales reached', 'Rewards claimed', 'No department rewards', 'Time saved'],
+      SALES_THRESHOLDS.map((threshold) => {
+        const a = runs.active.salesAt[threshold];
+        const b = runs.plain.salesAt[threshold];
+        return [
+          money(threshold),
+          clock(a),
+          clock(b),
+          a !== undefined && b !== undefined ? pct(1 - a / b) : '–',
+        ];
+      }),
+    ),
+    '',
+  );
+  lines.push(
+    table(
+      [
+        'Minute',
+        'Sales, rewards claimed',
+        'Sales, no department rewards',
+        'Ratio',
+        'Rewards ÷ sales',
+      ],
+      runs.active.checkpoints.map((c, i) => {
+        const p = runs.plain.checkpoints[i];
+        return [
+          String(c.minute),
+          money(c.sales),
+          money(p.sales),
+          (c.sales / Math.max(1, p.sales)).toFixed(2),
+          pct(c.rewards / Math.max(1, c.sales)),
+        ];
+      }),
+    ),
+    '',
+  );
+
   lines.push('## Stage reached (first time)', '');
   const stageRows: string[][] = [];
-  for (const run of [runs.r1Active, runs.r1Auto, runs.r2Active, runs.r2Auto])
-    for (const definition of AP2_DEPARTMENTS) {
+  for (const run of Object.values(runs))
+    for (const definition of DEPARTMENTS) {
       const stages = run.stages[definition.id];
       if (!stages) continue;
       stageRows.push([
@@ -365,59 +498,57 @@ function writeReport(): void {
     '',
   );
 
-  lines.push('## Active help: one frozen market, next five minutes, no purchases', '');
+  lines.push('## Active work: one frozen market, next five minutes, no purchases', '');
   const branchRows: string[][] = [];
   const gain = (value: number, base: number) =>
     `${Math.round((value / Math.max(1, base) - 1) * 100)} %`;
-  for (const [run, rollout] of [
-    [runs.r1Auto, 1],
-    [runs.r2Auto, 2],
-  ] as const)
-    for (const [minute, frozen] of Object.entries(run.snapshots)) {
-      const idle = branch(frozen, rollout, 'automation');
-      const help = branch(frozen, rollout, 'help');
-      const till = branch(frozen, rollout, 'till');
-      const active = branch(frozen, rollout, 'active');
-      branchRows.push([
-        `rollout ${rollout}, minute ${minute}`,
-        `${idle.orders} · ${money(idle.income)} · ${idle.walkouts}`,
-        `${help.orders} · ${money(help.income)} · ${help.walkouts}`,
-        gain(help.income, idle.income),
-        `${till.orders} · ${money(till.income)} · ${till.walkouts}`,
-        gain(till.income, idle.income),
-        `${active.orders} · ${money(active.income)} · ${active.walkouts}`,
-        gain(active.income, idle.income),
-      ]);
-    }
+  for (const [minute, frozen] of Object.entries(runs.auto.snapshots)) {
+    const idle = branch(frozen, 'automation');
+    const cells = (result: ReturnType<typeof branch>) => [
+      `${result.orders} · ${money(result.basket)} + ${money(result.tips)} · ${result.walkouts}`,
+      gain(result.basket, idle.basket),
+      gain(result.income, idle.income),
+    ];
+    branchRows.push([
+      `minute ${minute}`,
+      `${idle.orders} · ${money(idle.basket)} + ${money(idle.tips)} · ${idle.walkouts}`,
+      ...cells(branch(frozen, 'help')),
+      ...cells(branch(frozen, 'till')),
+      ...cells(branch(frozen, 'active')),
+    ]);
+  }
   lines.push(
     table(
       [
-        'Frozen market',
-        'Staff only: orders · income · walkouts',
+        'Frozen market (automation run)',
+        'Staff only: orders · basket + tips · walkouts',
         'Player helps at till or stand',
-        'Gain',
+        'Throughput gain',
+        'Revenue gain',
         'Player stays at checkout 1',
-        'Gain',
+        'Throughput gain',
+        'Revenue gain',
         'Active player (supply and help)',
-        'Gain',
+        'Throughput gain',
+        'Revenue gain',
       ],
       branchRows,
     ),
     '',
   );
+  lines.push(
+    'Throughput gain compares basket value (orders × prices, no tips); revenue gain adds the personal-service tip.',
+    '',
+  );
 
   lines.push('## AP1 baseline (Premium brand, same layout, tests/sim/marketBot.ts)', '');
-  const baseline = new GameEngine(createInitialState(), { ap1: true, layout: LAYOUT });
+  const baseline = new GameEngine(createInitialState(), { ap1: true, layout: 7 });
   const baseRows: string[][] = [];
   let before = 0;
   let lastEarned = 0;
-  for (const minute of early) {
+  for (const minute of [5, 10, 20, 30, 60]) {
     // playMarket runs until this game time (an end time, not a duration).
-    const report = playMarket({
-      durationMs: minute * 60_000,
-      engine: baseline,
-      bottlenecks: true,
-    });
+    const report = playMarket({ durationMs: minute * 60_000, engine: baseline, bottlenecks: true });
     const state = baseline.state;
     baseRows.push([
       String(minute),
@@ -439,29 +570,26 @@ function writeReport(): void {
   );
 
   lines.push('## Money safety', '');
-  const safety: string[][] = Object.values(runs).map((run) => {
-    const last = run.checkpoints[run.checkpoints.length - 1];
-    return [
-      run.name,
-      `${last.minute} min`,
-      money(last.earned),
-      money(run.peakMoney),
-      money(last.maxPrice),
-      money(last.maxNextCost),
-    ];
-  });
   lines.push(
     table(
       ['Run', 'At', 'Earned', 'Peak cash or vault', 'Top item price', 'Dearest next level'],
-      safety,
+      Object.values(runs).map((run) => {
+        const last = run.checkpoints[run.checkpoints.length - 1];
+        return [
+          run.name,
+          `${last.minute} min`,
+          money(last.earned),
+          money(run.peakMoney),
+          money(last.maxPrice),
+          money(last.maxNextCost),
+        ];
+      }),
     ),
     '',
   );
   const capBasket = Math.max(...PRODUCTS.map((p) => ap2Price(p.id, AP2_CURVES.maxQuality))) * 6;
   const capLevel = Math.max(
-    ...AP2_DEPARTMENTS.map((definition) =>
-      levelCost(definition, 'quality', AP2_CURVES.maxQuality - 1),
-    ),
+    ...DEPARTMENTS.map((definition) => levelCost(definition, 'quality', AP2_CURVES.maxQuality - 1)),
   );
   lines.push(
     `At the quality cap (${AP2_CURVES.maxQuality}) the dearest item is ${money(capBasket / 6)}, a full six-item basket ${money(capBasket)} (with tip ${money(capBasket * 1.5)}), and the last quality level ${money(capLevel)}. The ledger limit is ${money(Number.MAX_SAFE_INTEGER)}.`,

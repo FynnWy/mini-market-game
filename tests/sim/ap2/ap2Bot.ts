@@ -1,20 +1,29 @@
 /**
- * Headless bot for the AP2A proposal. It follows tests/sim/marketBot.ts (harvest → stock →
- * serve → collect → invest, same steering and supply rules) with three differences:
+ * Headless bot for the AP2 department economy on the production engine. It follows
+ * tests/sim/marketBot.ts (harvest → stock → serve → collect → invest, same steering and supply
+ * rules) with three differences:
  *
  * - it serves and helps at every department stand, not only the tomato stand;
- * - it never buys Premium brand and claims only the early goal rewards (the later ones are
- *   sized for Brand prices and are replaced in AP2, see the contract);
+ * - it never buys Premium brand (AP2 does not offer it); it claims the goals of the market's
+ *   own list, or only the shared chapter goals when `claimGoals` is false (decision D11 check);
  * - besides openers, goals and bottlenecks it buys the quality level with the best return:
  *   price gain × items the department sold in the last minute, per dollar.
  *
- * It is not optimal. It shows where an average player waits and how far a market gets.
+ * It reads only the engine's public department contract (views and the purchase command). It
+ * is not optimal. It shows where an average player waits and how far a market gets.
  */
-import { BUSINESS_MILESTONES, nextBusinessGoal } from '../../../src/game/data/career';
+import { businessMilestones, nextBusinessGoal } from '../../../src/game/data/career';
 import { CASH_POINTS, cashPointOpen } from '../../../src/game/data/cashPoints';
+import {
+  DEPARTMENTS,
+  ap2Price,
+  stageOf,
+  type BulkMode,
+} from '../../../src/game/data/departmentEconomy';
+import type { DepartmentId, DepartmentUpgrade } from '../../../src/game/data/departments';
 import { GAME_CONFIG } from '../../../src/game/data/gameConfig';
 import { farmSpot, machineSpot, standSpot, trashPosition } from '../../../src/game/data/layout';
-import { ADVANCED_MILESTONES } from '../../../src/game/data/laterGoals';
+import { AP2_MILESTONES } from '../../../src/game/data/laterGoals';
 import { MACHINES } from '../../../src/game/data/machines';
 import { OFFICE } from '../../../src/game/data/office';
 import { PRODUCTS, plotCount } from '../../../src/game/data/products';
@@ -30,15 +39,6 @@ import type { GameEngine } from '../../../src/game/systems/GameEngine';
 import { itemCount } from '../../../src/game/systems/InventorySystem';
 import { walkRoute } from '../../../src/game/systems/Navigation';
 import type { PlayerInput, ProductId, UpgradeId, Vec2 } from '../../../src/game/types';
-import {
-  AP2_DEPARTMENTS,
-  ap2Price,
-  type Ap2DepartmentId,
-  type Ap2Upgrade,
-  type BulkMode,
-} from './economy';
-import type { Ap2DepartmentSystem } from './market';
-import type { Ap2GameState } from './state';
 
 const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -58,9 +58,9 @@ const OPENERS: ReadonlySet<UpgradeId> = new Set([
   'driveCashier',
   ...MACHINES.map((machine) => machine.upgrade),
 ]);
-const LATE_GOALS = new Set(ADVANCED_MILESTONES.map((milestone) => milestone.id));
+const DEPARTMENT_GOALS = new Set(AP2_MILESTONES.map((milestone) => milestone.id));
 
-export type Ap2PurchaseId = UpgradeId | `${Ap2DepartmentId}:${Ap2Upgrade}`;
+export type Ap2PurchaseId = UpgradeId | `${DepartmentId}:${DepartmentUpgrade}`;
 
 export interface Ap2Purchase {
   at: number;
@@ -74,7 +74,6 @@ export interface Ap2Purchase {
 
 export interface Ap2BotOptions {
   engine: GameEngine;
-  departments: Ap2DepartmentSystem;
   durationMs: number;
   stepMs?: number;
   /**
@@ -90,6 +89,8 @@ export interface Ap2BotOptions {
   invest?: boolean;
   /** Bulk button the bot uses for quality: x1, x10 or MAX. */
   qualityBulk?: BulkMode;
+  /** false: claim only the shared chapter goals, never the AP2 department goals. */
+  claimGoals?: boolean;
   /** Called after every engine step. */
   onStep?: (engine: GameEngine) => void;
 }
@@ -97,21 +98,24 @@ export interface Ap2BotOptions {
 export interface Ap2BotReport {
   purchases: Ap2Purchase[];
   timeline: Record<string, number>;
+  /** Goal rewards claimed: money and the time of each claim. */
+  rewards: Array<{ at: number; id: string; money: number }>;
 }
 
 export function playAp2Market({
   engine,
-  departments,
   durationMs,
   stepMs = 50,
   mode = 'active',
   invest = true,
   qualityBulk = 1,
+  claimGoals = true,
   onStep,
 }: Ap2BotOptions): Ap2BotReport {
-  const state = engine.state as Ap2GameState;
+  const state = engine.state;
   const ap2 = state.ap2!;
   const purchases: Ap2Purchase[] = [];
+  const rewards: Ap2BotReport['rewards'] = [];
   const timeline: Record<string, number> = {};
   const mark = (key: string) => (timeline[key] ??= state.elapsed);
   const end = state.elapsed + durationMs;
@@ -146,10 +150,22 @@ export function playAp2Market({
     (state.cashStacks[id].collectionArmed ||
       distance(state.player, CASH_POINTS.find((point) => point.id === id)!.position) >
         GAME_CONFIG.cashCollectRadius + 25);
-  const stands = () => departments.standViews();
+  const stands = () =>
+    engine.getDepartmentViews().flatMap((view) =>
+      view.stands.map((stand) => ({
+        product: stand.productId,
+        department: view.id,
+        waiting: stand.waitingCustomers,
+        staff: stand.sellers,
+      })),
+    );
+  const servicePosition = (product: ProductId) => engine.departments.servicePosition(product);
   const staffed = () =>
     state.cashier && state.upgrades.helpers > 0 && stands().every((stand) => stand.staff > 0);
-  const load = (product: ProductId) => departments.waiting(product).length;
+  const load = (product: ProductId) =>
+    state.customers.filter(
+      (customer) => customer.targetProduct === product && customer.state === 'WAITING_FOR_PRODUCT',
+    ).length;
   const tillLoad = () =>
     orderedQueue(state).filter((customer) => ['QUEUEING', 'PAYING'].includes(customer.state))
       .length;
@@ -179,7 +195,7 @@ export function playAp2Market({
     else if (till > current + 1 || helping === 'till') helping = 'till';
     if (helping !== 'till' && !stands().some((stand) => stand.product === helping))
       helping = 'till';
-    return helping === 'till' ? GAME_CONFIG.cashierSpot : departments.servicePosition(helping);
+    return helping === 'till' ? GAME_CONFIG.cashierSpot : servicePosition(helping);
   };
 
   const decide = (): Vec2 => {
@@ -191,7 +207,7 @@ export function playAp2Market({
     const unstaffed = stands().find(
       (stand) => stand.staff === 0 && load(stand.product) > 0 && state.shelves[stand.product] > 0,
     );
-    if (handsOn && unstaffed) return departments.servicePosition(unstaffed.product);
+    if (handsOn && unstaffed) return servicePosition(unstaffed.product);
     if (mode === 'help' && staffed()) return helpSpot();
     if (mode === 'till' && staffed()) return GAME_CONFIG.cashierSpot;
     if (mode === 'active' && (state.cashier || stands().some((stand) => stand.staff > 0))) {
@@ -270,19 +286,17 @@ export function playAp2Market({
     const busiest = stands()
       .filter((stand) => stand.staff > 0)
       .sort((a, b) => load(b.product) - load(a.product))[0];
-    if (busiest && load(busiest.product) > tillLoad())
-      return departments.servicePosition(busiest.product);
+    if (busiest && load(busiest.product) > tillLoad()) return servicePosition(busiest.product);
     return GAME_CONFIG.cashierSpot;
   };
 
   // Items each department sold over the last minute, from the career's sold counters.
   const soldHistory: Array<Record<ProductId, number>> = [];
-  const soldPerMinute = (id: Ap2DepartmentId, product: ProductId): number => {
+  const soldPerMinute = (product: ProductId): number => {
     const first = soldHistory[0];
     const last = soldHistory[soldHistory.length - 1];
     if (!first || !last) return 0;
     const minutes = Math.max(1, soldHistory.length - 1) / 60;
-    void id;
     return (last[product] - first[product]) / minutes;
   };
   const seen: Array<{
@@ -325,7 +339,7 @@ export function playAp2Market({
           wanted.add(product.plotUpgrade);
       }
     }
-    for (const definition of AP2_DEPARTMENTS)
+    for (const definition of DEPARTMENTS)
       if (share((entry) => entry.stand[definition.id] ?? 0) >= 2)
         for (const kind of ['staff', 'speed'] as const) wanted.add(`${definition.id}:${kind}`);
     if (share((entry) => entry.carts) >= 0.9 && share((entry) => entry.till) < 0.6)
@@ -346,52 +360,46 @@ export function playAp2Market({
         state.upgrades[upgrade.id] < upgrade.maxLevel &&
         upgradeAvailable(state, upgrade.id),
     ).map((upgrade) => ({ id: upgrade.id, cost: upgradeCost(state, upgrade.id) }));
-    for (const definition of AP2_DEPARTMENTS) {
-      const department = ap2.departments[definition.id];
-      if (!department.open) continue;
-      for (const kind of ['quality', 'staff', 'speed'] as const) {
-        const plan = departments.plan(definition.id, kind, 1);
+    for (const view of engine.getDepartmentViews())
+      for (const upgrade of view.upgrades) {
+        const plan = upgrade.bulk['1'];
         if (!plan.levels) continue;
-        const offer: Offer = { id: `${definition.id}:${kind}`, cost: plan.cost };
-        if (kind === 'quality') {
-          const gain = departments
-            .openStands()
-            .filter((stand) => stand.definition.id === definition.id)
-            .reduce(
-              (sum, { product }) =>
-                sum +
-                soldPerMinute(definition.id, product) *
-                  (ap2Price(product, department.quality + 1) -
-                    ap2Price(product, department.quality)),
-              0,
-            );
+        const offer: Offer = { id: `${view.id}:${upgrade.kind}`, cost: plan.cost };
+        if (upgrade.kind === 'quality') {
+          const gain = view.stands.reduce(
+            (sum, { productId }) =>
+              sum +
+              soldPerMinute(productId) *
+                (ap2Price(productId, view.qualityLevel + 1) -
+                  ap2Price(productId, view.qualityLevel)),
+            0,
+          );
           offer.value = Math.max(gain, 0.01) / plan.cost;
         }
         open.push(offer);
       }
-    }
     return open;
   };
 
   const buy = (offer: Offer): boolean => {
     if (offer.id.includes(':')) {
-      const [id, kind] = offer.id.split(':') as [Ap2DepartmentId, Ap2Upgrade];
+      const [id, kind] = offer.id.split(':') as [DepartmentId, DepartmentUpgrade];
       const bulk: BulkMode = kind === 'quality' ? qualityBulk : 1;
-      const result = departments.purchase(id, kind, bulk);
+      const oldStage = stageOf(ap2.departments[id].quality);
+      const result = engine.purchaseDepartmentUpgrade(id, kind, bulk);
       if (!result.ok) return false;
+      const newStage = stageOf(ap2.departments[id].quality);
       const level = ap2.departments[id][kind];
       purchases.push({
         at: state.elapsed,
         id: offer.id,
-        levels: result.plan.levels,
+        levels: result.levels ?? 1,
         level,
-        cost: result.plan.cost,
-        ...(result.newStage !== result.oldStage
-          ? { stage: { from: result.oldStage, to: result.newStage } }
-          : {}),
+        cost: result.cost ?? offer.cost,
+        ...(newStage !== oldStage ? { stage: { from: oldStage, to: newStage } } : {}),
       });
       mark(`${offer.id}:${level}`);
-      if (result.newStage !== result.oldStage) mark(`${id}:stage${result.newStage}`);
+      if (newStage !== oldStage) mark(`${id}:stage${newStage}`);
       return true;
     }
     const id = offer.id as UpgradeId;
@@ -411,8 +419,11 @@ export function playAp2Market({
   const invest_ = () => {
     if (!invest) return;
     const wanted = bottlenecks();
-    for (const milestone of BUSINESS_MILESTONES)
-      if (!LATE_GOALS.has(milestone.id)) engine.career.claimMilestone(milestone.id);
+    for (const milestone of businessMilestones(state)) {
+      if (!claimGoals && DEPARTMENT_GOALS.has(milestone.id)) continue;
+      if (engine.career.claimMilestone(milestone.id))
+        rewards.push({ at: state.elapsed, id: milestone.id, money: milestone.rewardMoney });
+    }
     // Several purchases per second: quality levels are cheap and many.
     for (let round = 0; round < 12; round++) {
       const open = offers();
@@ -422,7 +433,7 @@ export function playAp2Market({
           (entry) =>
             (entry.id === 'cashier' && state.upgrades.cashier === 0) ||
             (entry.id.endsWith(':staff') &&
-              ap2.departments[entry.id.split(':')[0] as Ap2DepartmentId].staff === 0),
+              ap2.departments[entry.id.split(':')[0] as DepartmentId].staff === 0),
         )
         .sort((a, b) => a.cost - b.cost)[0];
       const quality = open
@@ -474,5 +485,5 @@ export function playAp2Market({
     onStep?.(engine);
     mark(`level:${playerLevel(state.xp)}`);
   }
-  return { purchases, timeline };
+  return { purchases, timeline, rewards };
 }

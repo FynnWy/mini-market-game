@@ -1,6 +1,8 @@
 /**
- * Per-second probe for AP2A runs: income, orders, checkout and stand utilisation, shortages,
- * full cart racks, affordable upgrades and where the player works. Windows summarise it.
+ * Per-second probe for AP2 runs on the production engine: income, orders, checkout and stand
+ * utilisation, shortages, full cart racks, affordable upgrades and where the player works.
+ * Revenue and tips come from the engine's income meter (IncomeMeter.ts), read at every full
+ * minute so the 60 s windows add up exactly. Windows summarise it.
  */
 import { GAME_CONFIG } from '../../../src/game/data/gameConfig';
 import {
@@ -12,9 +14,6 @@ import {
 import { orderedQueue } from '../../../src/game/systems/CustomerSystem';
 import type { GameEngine } from '../../../src/game/systems/GameEngine';
 import type { Vec2 } from '../../../src/game/types';
-import { AP2_DEPARTMENTS } from './economy';
-import type { Ap2DepartmentSystem } from './market';
-import type { Ap2GameState } from './state';
 
 interface Sample {
   at: number;
@@ -36,6 +35,8 @@ interface Sample {
   affordable: number;
   /** The player stands at the till or a department stand. */
   helping: boolean;
+  /** At full minutes only: revenue and tips booked in the minute before (income meter). */
+  minute?: { revenue: number; tips: number };
 }
 
 export interface WindowSummary {
@@ -57,6 +58,8 @@ export interface WindowSummary {
   /** Share of seconds with at least one affordable upgrade. */
   canInvest: number;
   helping: number;
+  /** Share of the window's booked revenue that is personal-service tips. */
+  tipShare: number;
 }
 
 const near = (a: Vec2, b: Vec2) =>
@@ -66,19 +69,16 @@ export class Ap2Collector {
   readonly samples: Sample[] = [];
   private nextAt: number;
 
-  constructor(
-    private readonly engine: GameEngine,
-    private readonly departments: Ap2DepartmentSystem,
-  ) {
+  constructor(private readonly engine: GameEngine) {
     this.nextAt = engine.state.elapsed;
   }
 
   onStep = (): void => {
-    const state = this.engine.state as Ap2GameState;
+    const state = this.engine.state;
     if (state.elapsed < this.nextAt) return;
     this.nextAt = state.elapsed + 1000;
-    const stands = this.departments.standViews();
-    const ap2 = state.ap2!;
+    const views = this.engine.getDepartmentViews();
+    const stands = views.flatMap((view) => view.stands);
     let affordable = UPGRADES.filter(
       (upgrade) =>
         upgrade.id !== 'brand' &&
@@ -87,12 +87,9 @@ export class Ap2Collector {
         upgradeAvailable(state, upgrade.id) &&
         upgradeCost(state, upgrade.id) <= state.money,
     ).length;
-    for (const definition of AP2_DEPARTMENTS)
-      if (ap2.departments[definition.id].open)
-        for (const kind of ['quality', 'staff', 'speed'] as const) {
-          const plan = this.departments.plan(definition.id, kind, 1);
-          if (plan.levels && plan.cost <= state.money) affordable++;
-        }
+    for (const view of views)
+      for (const upgrade of view.upgrades) if (upgrade.bulk['1'].available) affordable++;
+    const income = state.elapsed % 60_000 === 0 ? this.engine.getIncomeRate() : undefined;
     const front = orderedQueue(state)[0];
     this.samples.push({
       at: state.elapsed,
@@ -104,9 +101,12 @@ export class Ap2Collector {
       till2: state.upgrades.secondCashier
         ? state.customers.some((customer) => customer.state === 'SECOND_PAYING')
         : null,
-      sellersBusy: stands.reduce((sum, stand) => sum + Math.min(stand.active, stand.staff), 0),
-      sellers: stands.reduce((sum, stand) => sum + stand.staff, 0),
-      waiting: stands.reduce((sum, stand) => sum + stand.waiting, 0),
+      sellersBusy: stands.reduce(
+        (sum, stand) => sum + Math.min(stand.activeServices, stand.sellers),
+        0,
+      ),
+      sellers: stands.reduce((sum, stand) => sum + stand.sellers, 0),
+      waiting: stands.reduce((sum, stand) => sum + stand.waitingCustomers, 0),
       shortage: state.customers.some(
         (customer) =>
           customer.state === 'WAITING_FOR_PRODUCT' && state.shelves[customer.targetProduct] === 0,
@@ -114,8 +114,8 @@ export class Ap2Collector {
       cartsFull: state.customers.length >= cartCapacity(state),
       affordable,
       helping:
-        near(state.player, GAME_CONFIG.cashierSpot) ||
-        stands.some((stand) => near(state.player, this.departments.servicePosition(stand.product))),
+        near(state.player, GAME_CONFIG.cashierSpot) || stands.some((stand) => stand.playerServing),
+      ...(income ? { minute: { revenue: income.perMinute, tips: income.tipsPerMinute } } : {}),
     });
   };
 
@@ -155,6 +155,13 @@ export class Ap2Collector {
       affordableAvg: share((sample) => sample.affordable),
       canInvest: share((sample) => sample.affordable > 0),
       helping: share((sample) => sample.helping),
+      tipShare: (() => {
+        const minutes = inside.filter((sample) => sample.minute);
+        const revenue = minutes.reduce((sum, sample) => sum + sample.minute!.revenue, 0);
+        return revenue
+          ? minutes.reduce((sum, sample) => sum + sample.minute!.tips, 0) / revenue
+          : 0;
+      })(),
     };
   }
 }
