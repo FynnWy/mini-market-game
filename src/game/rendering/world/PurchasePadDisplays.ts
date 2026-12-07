@@ -1,3 +1,5 @@
+import { compactLayout, plotAt } from '../../data/layout';
+import { productById } from '../../data/products';
 import { ap1Enabled } from '../../data/departments';
 import { upgradeById } from '../../data/upgrades';
 import {
@@ -109,8 +111,32 @@ export class PurchasePadDisplays {
   private readonly bursts: Burst[] = [];
   private compactLabels = false;
 
-  constructor(private readonly scene: Scene) {
-    for (const area of LOCKED_AREAS) this.barriers.push(this.createBarrier(area));
+  constructor(
+    private readonly scene: Scene,
+    state: GameState,
+  ) {
+    for (const area of LOCKED_AREAS) {
+      if (!compactLayout(state)) this.barriers.push(this.createBarrier(area));
+      else if (area.id === 'eggYard') {
+        // The pad is indoors in layout 7. The decorative fence belongs to the outdoor plots.
+        const first = plotAt(state, 'egg', 0);
+        const plots = Array.from({ length: productById('egg')!.maxPlots }, (_, index) =>
+          plotAt(state, 'egg', index),
+        );
+        this.barriers.push(
+          this.createBarrier({
+            ...area,
+            rect: {
+              left: Math.min(...plots.map(({ x }) => x)) - 50,
+              right: Math.max(...plots.map(({ x }) => x)) + 50,
+              top: first.y - 50,
+              bottom: Math.max(...plots.map(({ y }) => y)) + 50,
+            },
+            gate: { side: 'north', from: first.x - 55, to: first.x + 55 },
+          }),
+        );
+      }
+    }
   }
 
   setCompactLabels(compact: boolean): void {

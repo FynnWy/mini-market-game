@@ -116,6 +116,7 @@ test('AP1 build: earn the first seller, improve the stand, assist and reopen off
     await page.goto(url);
     await ready(page);
     await expect(page).toHaveTitle('Mini Market · AP1 Playtest');
+    expect(await page.evaluate(() => window.__MARKET__.engine.state.layoutVersion)).toBe(7);
     expect(await view(page)).toMatchObject({
       qualityLevel: 1,
       staffCount: 0,
@@ -356,6 +357,16 @@ test('AP1 build: earn the first seller, improve the stand, assist and reopen off
     });
     expect(await restarted.evaluate(() => window.__MARKET__.engine.state.money)).toBe(saved.money);
     expect(
+      await restarted.evaluate(() => {
+        const { engine, world } = window.__MARKET__;
+        return {
+          layout: engine.state.layoutVersion,
+          scene: Boolean(world.scene.getObjectByName('market-shell')),
+          animating: Boolean(world.scene.getObjectByName('market-construction')),
+        };
+      }),
+    ).toEqual({ layout: 7, scene: true, animating: false });
+    expect(
       await restarted.evaluate((key) => localStorage.getItem(key), GAME_CONFIG.saveKey),
     ).toBeNull();
   } finally {
@@ -387,6 +398,8 @@ test('normal Flight build leaves the department off', async ({ page }) => {
       oldShelf: window.__MARKET__.world.scene.getObjectByName('shelf-tomato')?.visible,
       prototype: Boolean(window.__MARKET__.world.scene.getObjectByName('department:tomato')),
       views: window.__MARKET__.engine.getDepartmentViews().length,
+      layout: window.__MARKET__.engine.state.layoutVersion,
+      compact: Boolean(window.__MARKET__.world.scene.getObjectByName('market-shell')),
     })),
-  ).toEqual({ oldShelf: true, prototype: false, views: 0 });
+  ).toEqual({ oldShelf: true, prototype: false, views: 0, layout: 6, compact: false });
 });

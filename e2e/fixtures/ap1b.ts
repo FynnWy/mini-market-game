@@ -18,8 +18,8 @@ import { DepartmentTrigger } from '../../src/game/ui/DepartmentTrigger';
 const host = document.querySelector<HTMLElement>('#world')!;
 const locale = new URLSearchParams(location.search).get('locale') === 'de' ? 'de' : 'en';
 await Promise.all([loadMarketArt(), loadPlayerArt()]);
-const world = new WorldRenderer(host);
 const state = createInitialState();
+const world = new WorldRenderer(host, state);
 
 const counter = PRODUCTS[0].shelf;
 const busy: DepartmentView = {

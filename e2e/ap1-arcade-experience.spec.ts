@@ -63,7 +63,7 @@ test('AP1 shows stock, a compact HUD and contextual pad prices at phone size', a
   await expect.poll(pile).toEqual({ visible: true, count: 5, exact: '12/12' });
   await page.evaluate((position) => {
     const { state } = window.__MARKET__.engine;
-    state.player = { x: position.x + 70, y: position.y };
+    state.player = { x: position.x - 70, y: position.y };
     state.lowPower = false;
   }, CASHIER_PAD);
   await expect

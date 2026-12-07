@@ -1,6 +1,5 @@
 import { OfficeDisplays } from './world/OfficeDisplays';
 import { OFFICE } from '../data/office';
-import { shelfStandSpot } from '../data/standSpots';
 import { t } from '../../i18n';
 import {
   AmbientLight,
@@ -10,6 +9,7 @@ import {
   Group,
   HemisphereLight,
   InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   OrthographicCamera,
@@ -29,8 +29,14 @@ import { REGULARS, SHOP_STYLES } from '../data/career';
 import { CAMERA_ZOOM, clampCameraZoom } from '../data/cameraConfig';
 import { PRODUCTS, emptyItems } from '../data/products';
 import { cartCapacity, checkoutDuration } from '../data/upgrades';
-import { STORE_WALLS } from '../data/worldLayout';
-import { queuePosition } from '../systems/CustomerSystem';
+import {
+  compactLayout,
+  plotAt,
+  queueSlot,
+  standSpot,
+  storeWalls,
+  trashPosition,
+} from '../data/layout';
 import { remainingCustomerNeed } from '../systems/CustomerSystem';
 import { customerEmoji } from '../systems/CustomerReactions';
 import type { GameEvent, GameState, ItemCounts, ProductId, Vec2 } from '../types';
@@ -38,6 +44,7 @@ import { driveThroughRemaining } from '../systems/DriveThroughSystem';
 import { createCharacter, createProduce, createTree } from './Models';
 import { CartWalk, loadCartWalk, PUSH_CART } from './CartWalk';
 import { addMarketProp } from './MarketArt';
+import { GrowingMarket } from './world/GrowingMarket';
 import { StoreDisplays } from './world/StoreDisplays';
 import { CashSecurityDisplays } from './world/CashSecurityDisplays';
 import { PurchasePadDisplays } from './world/PurchasePadDisplays';
@@ -210,11 +217,13 @@ export class WorldRenderer {
   private storeDoorOpen = 0;
   private lowPower = false;
   private brand?: WorldLabel;
+  private growingMarket?: GrowingMarket;
 
   constructor(
     private readonly host: HTMLElement,
-    arcade = false,
+    state: GameState,
   ) {
+    const compact = compactLayout(state);
     this.renderer = new WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -233,10 +242,15 @@ export class WorldRenderer {
     sun.position.set(-6, 14, 7);
     sun.castShadow = false;
     this.scene.add(sun);
-    this.drawEnvironment();
-    this.drawMarket(arcade);
-    this.trashProgress = this.drawTrashBin();
+    this.drawEnvironment(compact);
+    if (!compact) this.drawMarket(state);
+    this.trashProgress = this.drawTrashBin(trashPosition(state));
     this.batchStaticWorld();
+    if (compact) {
+      this.growingMarket = new GrowingMarket(this.scene, toWorld);
+      const entrance = this.drawBrand(GAME_CONFIG.entrance, 1.48);
+      entrance.scale.setScalar(0.55);
+    }
     this.rewards = new RewardEffects(this.scene);
     const storeEntrance = this.drawStoreEntrance();
     this.storeDoorLeft = storeEntrance.left;
@@ -244,10 +258,10 @@ export class WorldRenderer {
     const cartStation = this.drawCartStation();
     this.cartStationLabel = cartStation.label;
     this.parkedCarts = cartStation.carts;
-    this.displays = new StoreDisplays(this.scene);
+    this.displays = new StoreDisplays(this.scene, state);
     this.officeDisplays = new OfficeDisplays(this.scene);
-    this.purchasePads = new PurchasePadDisplays(this.scene);
-    const checkout = this.drawCheckout();
+    this.purchasePads = new PurchasePadDisplays(this.scene, state);
+    const checkout = this.drawCheckout(state);
     this.checkoutRing = checkout.ring;
     this.checkoutProgress = checkout.progress;
     this.checkoutLabel = checkout.label;
@@ -405,6 +419,7 @@ export class WorldRenderer {
   ): void {
     this.lastState = state;
     const prototype = ap1Enabled(state);
+    this.growingMarket?.update(state, timeMs, this.departmentReducedMotion);
     const department = this.departmentViews[0];
     const serviceCue = Boolean(
       department?.stock && (department.waitingCustomers || department.activeServices),
@@ -419,6 +434,7 @@ export class WorldRenderer {
     this.departmentDisplays.update(this.departmentViews, timeMs, {
       lowPower: state.lowPower,
       reducedMotion: this.departmentReducedMotion,
+      compact: compactLayout(state),
       atService,
     });
     this.checkoutCue.update(
@@ -474,7 +490,7 @@ export class WorldRenderer {
     );
     this.cashDisplays.update(state, timeMs, this.rewards);
     if (state.upgrades.secondCashier && !this.secondCheckout) {
-      const checkout = this.drawCheckout(true);
+      const checkout = this.drawCheckout(state, true);
       const cashier = createCharacter('cashier', C.peach);
       cashier.group.position.copy(toWorld(GAME_CONFIG.secondCashierSpot));
       cashier.setFacing(-1, 0);
@@ -860,6 +876,7 @@ export class WorldRenderer {
   }
 
   dispose(): void {
+    this.growingMarket?.dispose();
     this.departmentDisplays.dispose();
     this.checkoutCue.dispose();
     this.player.dispose?.();
@@ -969,8 +986,8 @@ export class WorldRenderer {
 
   private updateObjective(state: GameState, timeMs: number): void {
     let destination: Vec2 | undefined;
-    if (state.tutorialStep <= 1) destination = PRODUCTS[0].farm;
-    else if (state.tutorialStep === 2) destination = shelfStandSpot(PRODUCTS[0], 61);
+    if (state.tutorialStep <= 1) destination = plotAt(state, 'tomato', 0);
+    else if (state.tutorialStep === 2) destination = standSpot(state, PRODUCTS[0], 61);
     else if (state.tutorialStep <= 4)
       destination = this.departmentViews.length
         ? guidanceTarget(state)?.position
@@ -991,24 +1008,26 @@ export class WorldRenderer {
     }
   }
 
-  private drawEnvironment(): void {
+  private drawEnvironment(compact: boolean): void {
     block(this.scene, 0, -0.14, 0, 60, 0.2, 60, C.grass, false);
     const path = (x: number, y: number, width: number, depth: number) => {
       const p = toWorld({ x, y });
       block(this.scene, p.x, -0.015, p.z, width / 100, 0.06, depth / 100, 0xe8dfc7);
     };
     path(1100, 1155, 2060, 90);
-    // A protected main route: no harvest or machine interaction circles touch it.
-    path(1100, 1770, 220, 1240);
-    for (const y of [1450, 1740, 2030, 2320]) path(1100, y, 2040, 90);
-    path(525, 1770, 90, 1240);
-    path(1750, 1770, 100, 1240);
-    for (const x of [65, 2225]) {
-      for (let y = 1220; y < 2320; y += 70) {
-        if ([1450, 1740, 2030, 2320].some((cross) => Math.abs(y - cross) < 70)) continue;
-        const p = toWorld({ x, y });
-        block(this.scene, p.x, 0.2, p.z, 0.06, 0.4, 0.06, C.cream);
-        block(this.scene, p.x, 0.24, p.z + 0.25, 0.045, 0.045, 0.5, C.cream);
+    if (!compact) {
+      // A protected main route: no harvest or machine interaction circles touch it.
+      path(1100, 1770, 220, 1240);
+      for (const y of [1450, 1740, 2030, 2320]) path(1100, y, 2040, 90);
+      path(525, 1770, 90, 1240);
+      path(1750, 1770, 100, 1240);
+      for (const x of [65, 2225]) {
+        for (let y = 1220; y < 2320; y += 70) {
+          if ([1450, 1740, 2030, 2320].some((cross) => Math.abs(y - cross) < 70)) continue;
+          const p = toWorld({ x, y });
+          block(this.scene, p.x, 0.2, p.z, 0.06, 0.4, 0.06, C.cream);
+          block(this.scene, p.x, 0.24, p.z + 0.25, 0.045, 0.045, 0.5, C.cream);
+        }
       }
     }
     for (const [x, y, scale] of [
@@ -1068,7 +1087,7 @@ export class WorldRenderer {
     });
   }
 
-  private drawMarket(arcade: boolean): void {
+  private drawMarket(state: GameState): void {
     const bounds = GAME_CONFIG.storeBounds;
     const center = toWorld({
       x: (bounds.left + bounds.right) / 2,
@@ -1077,7 +1096,7 @@ export class WorldRenderer {
     block(this.scene, center.x, -0.015, center.z, 20, 0.12, 9.7, C.cream).name =
       'compact-store-floor';
     block(this.scene, center.x, 0.05, center.z, 19.8, 0.015, 9.5, C.tile);
-    const grout = arcade ? 0xebe7db : C.grout;
+    const grout = ap1Enabled(state) ? 0xebe7db : C.grout;
     for (let x = 130; x < 2090; x += 55) {
       const p = toWorld({ x, y: 615 });
       block(this.scene, p.x, 0.062, p.z, 0.01, 0.009, 9.45, grout, false);
@@ -1086,7 +1105,7 @@ export class WorldRenderer {
       const p = toWorld({ x: 1100, y });
       block(this.scene, p.x, 0.062, p.z, 19.8, 0.009, 0.01, grout, false);
     }
-    for (const wall of STORE_WALLS) {
+    for (const wall of storeWalls(state)) {
       const p = toWorld({ x: (wall.left + wall.right) / 2, y: (wall.top + wall.bottom) / 2 });
       const back = wall.top === 120;
       const height = back ? 0.95 : wall.top === 1090 ? 0.19 : 0.38;
@@ -1111,8 +1130,19 @@ export class WorldRenderer {
         C.green,
       );
     }
+    this.drawBrand({ x: 1100, y: 137 }, 1.15);
+    // Keep the work area and queue visibly distinct without oversized floating signs.
+    const checkout = toWorld({ x: 1700, y: 930 });
+    block(this.scene, checkout.x, 0.075, checkout.z, 6.2, 0.012, 2.7, 0xe3edd8);
+    const service = new Group();
+    service.position.copy(toWorld(GAME_CONFIG.serviceDoor));
+    this.scene.add(service);
+    block(service, 0, 0.035, 0, 0.7, 0.025, 1.05, 0xb6d7b8);
+  }
+
+  private drawBrand(position: Vec2, height: number): Group {
     const sign = new Group();
-    sign.position.copy(toWorld({ x: 1100, y: 137 }, 1.15));
+    sign.position.copy(toWorld(position, height));
     this.scene.add(sign);
     block(sign, 0, 0, 0, 3.4, 0.45, 0.09, C.green);
     const brand = label(sign, 'MINI MARKET', 3.05, 0.34, {
@@ -1123,18 +1153,12 @@ export class WorldRenderer {
     });
     this.brand = brand;
     brand.object.position.set(0, 0, 0.052);
-    // Keep the work area and queue visibly distinct without oversized floating signs.
-    const checkout = toWorld({ x: 1700, y: 930 });
-    block(this.scene, checkout.x, 0.075, checkout.z, 6.2, 0.012, 2.7, 0xe3edd8);
-    const service = new Group();
-    service.position.copy(toWorld(GAME_CONFIG.serviceDoor));
-    this.scene.add(service);
-    block(service, 0, 0.035, 0, 0.7, 0.025, 1.05, 0xb6d7b8);
+    return sign;
   }
 
-  private drawTrashBin(): Mesh {
+  private drawTrashBin(position: Vec2): Mesh {
     const bin = new Group();
-    bin.position.copy(toWorld(GAME_CONFIG.trash));
+    bin.position.copy(toWorld(position));
     bin.name = 'trash-bin';
     this.scene.add(bin);
     if (!addMarketProp(bin, 'bin')) {
@@ -1409,7 +1433,10 @@ export class WorldRenderer {
     return { group, car, bike, board, status, id: -1, slots };
   }
 
-  private drawCheckout(second = false): {
+  private drawCheckout(
+    state: GameState,
+    second = false,
+  ): {
     ring: Mesh;
     progress: Mesh;
     label: WorldLabel;
@@ -1446,9 +1473,14 @@ export class WorldRenderer {
     highlight.position.y = 0.095;
     const progress = ring(spot, 0.4, C.green, 0.064);
     progress.position.y = 0.102;
-    for (let index = 0; index < (second ? 0 : GAME_CONFIG.customerMax); index += 1) {
-      const point = toWorld(queuePosition(index));
-      block(this.scene, point.x, 0.077, point.z, 0.27, 0.012, 0.055, 0xd1c8ad);
+    if (!second) {
+      const strip = block(new Group(), 0, 0, 0, 0.27, 0.012, 0.055, 0xd1c8ad);
+      const slots = new InstancedMesh(strip.geometry, strip.material, GAME_CONFIG.customerMax);
+      const matrix = new Matrix4().makeScale(0.27, 0.012, 0.055);
+      slots.name = 'checkout-queue-slots';
+      for (let index = 0; index < slots.count; index++)
+        slots.setMatrixAt(index, matrix.setPosition(toWorld(queueSlot(state, index), 0.077)));
+      this.scene.add(slots);
     }
     return { ring: highlight, progress, label: checkoutLabel, counter, spot };
   }
