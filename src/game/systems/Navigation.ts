@@ -1,7 +1,7 @@
 import { VAULT_DOOR, VAULT_RESTRICTED, type VaultAccess } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { MACHINES } from '../data/machines';
-import { crossesRect, worldSolids } from '../data/worldLayout';
+import { geometryKey, layoutSolids } from '../data/layout';
+import { crossesRect } from '../data/worldLayout';
 import type { Rect } from '../data/worldLayout';
 import type { GameState, Vec2 } from '../types';
 
@@ -10,14 +10,9 @@ type Graph = { solids: Rect[]; nodes: Vec2[]; edges: number[][] };
 let topologyKey = '';
 const cached = new Map<boolean, Graph>();
 function graph(state: GameState, access: VaultAccess) {
-  const key = [
-    state.upgrades.expansion,
-    state.upgrades.secondCashier,
-    state.upgrades.driveThrough,
-    state.upgrades.strawberryBeds > 0,
-    state.upgrades.wheatPlots > 0,
-    ...MACHINES.map(({ upgrade }) => state.upgrades[upgrade] > 0),
-  ].join(':');
+  // Every geometry input, the layout version included: Flight and AP1 engines can share
+  // this module, and a stand or wall that appears must never be missing from the graph.
+  const key = geometryKey(state);
   if (key !== topologyKey) {
     cached.clear();
     topologyKey = key;
@@ -25,7 +20,7 @@ function graph(state: GameState, access: VaultAccess) {
   const authorized = access !== 'public';
   const previous = cached.get(authorized);
   if (previous) return previous;
-  const solids = [...worldSolids(state), ...(authorized ? [] : [VAULT_RESTRICTED])];
+  const solids = [...layoutSolids(state), ...(authorized ? [] : [VAULT_RESTRICTED])];
   const nodes = solids
     .flatMap((r) => [
       { x: r.left - 10, y: r.top - 10 },
@@ -69,7 +64,24 @@ export const clearWalk = (
   access: VaultAccess = 'public',
 ): boolean => !graph(state, access).solids.some((r) => crossesRect(from, to, r));
 
-/** A new department can add furniture across an actor's already-planned route. */
+/** The closest free spot within 200 units, searched in rings of 10; null if there is none. */
+export function nearestStandable(
+  state: GameState,
+  point: Vec2,
+  access: VaultAccess = 'public',
+): Vec2 | null {
+  for (let radius = 10; radius <= 200; radius += 10)
+    for (let i = 0; i < 16; i++) {
+      const candidate = {
+        x: point.x + Math.cos((i * Math.PI) / 8) * radius,
+        y: point.y + Math.sin((i * Math.PI) / 8) * radius,
+      };
+      if (canStand(state, candidate, access)) return candidate;
+    }
+  return null;
+}
+
+/** A new department, stand or wall can appear on an actor or across its planned route. */
 export function repairWalk(
   state: GameState,
   actor: Vec2 & { path: Vec2[] },
@@ -77,18 +89,10 @@ export function repairWalk(
 ): void {
   let changed = false;
   if (!clearWalk(state, actor, actor, access)) {
-    search: for (let radius = 10; radius <= 200; radius += 10) {
-      for (let i = 0; i < 16; i++) {
-        const candidate = {
-          x: actor.x + Math.cos((i * Math.PI) / 8) * radius,
-          y: actor.y + Math.sin((i * Math.PI) / 8) * radius,
-        };
-        if (canStand(state, candidate, access)) {
-          Object.assign(actor, candidate);
-          changed = true;
-          break search;
-        }
-      }
+    const free = nearestStandable(state, actor, access);
+    if (free) {
+      Object.assign(actor, free);
+      changed = true;
     }
   }
   let from: Vec2 = actor;

@@ -82,23 +82,28 @@ describe('AP1 engagement simulation', () => {
   }, 120_000);
 
   it('pays to help a staffed market: same market, same minutes, more sales', () => {
-    const { state } = prepareMarket(true, 10);
-    expect(state.cashier && state.departments.tomato.staff > 0 && state.upgrades.helpers > 0).toBe(
-      true,
-    );
-    const idle = runBranch(state, { ap1: true, policy: 'idle', minutes: 5 });
-    const active = runBranch(state, { ap1: true, policy: 'active', minutes: 5 });
-    expect(active.served).toBeGreaterThanOrEqual(idle.served * 1.15);
-    expect(active.income).toBeGreaterThanOrEqual(idle.income * 1.25);
-    expect(idle.walkouts + active.walkouts).toBe(0);
-    // The busy till is the bottleneck: one more cashier level serves more shoppers.
-    const cashier = runBranch(state, {
-      ap1: true,
-      policy: 'idle',
-      minutes: 5,
-      adjust: CAPACITY_GRANTS['cashier +1'],
-    });
-    expect(cashier.served).toBeGreaterThan(idle.served);
+    for (const layout of [6, 7] as const) {
+      const { state } = prepareMarket(true, 10, layout);
+      expect(
+        state.cashier && state.departments.tomato.staff > 0 && state.upgrades.helpers > 0,
+      ).toBe(true);
+      const idle = runBranch(state, { ap1: true, policy: 'idle', minutes: 5, layout });
+      const active = runBranch(state, { ap1: true, policy: 'active', minutes: 5, layout });
+      expect(active.served).toBeGreaterThanOrEqual(idle.served * 1.15);
+      expect(active.income).toBeGreaterThanOrEqual(idle.income * 1.25);
+      expect(idle.walkouts + active.walkouts).toBe(0);
+      // Relieving the measured bottleneck serves more shoppers. On the AP1C map (layout 6) the
+      // busy till limits sales after 10 minutes. The compact map (layout 7) has opened the
+      // production wing by then, with more carts, and one helper's supplies limit sales.
+      const relief = runBranch(state, {
+        ap1: true,
+        policy: 'idle',
+        minutes: 5,
+        layout,
+        adjust: CAPACITY_GRANTS[layout === 6 ? 'cashier +1' : 'helper +1'],
+      });
+      expect(relief.served).toBeGreaterThan(idle.served);
+    }
   }, 120_000);
 
   it.skipIf(!process.env.SIM_REPORT)(

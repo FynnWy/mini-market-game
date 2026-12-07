@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Object3D } from 'three';
 import { departmentServicePosition, type DepartmentUpgrade } from '../src/game/data/departments';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
-import { plotPosition } from '../src/game/data/products';
+import { plotAt } from '../src/game/data/layout';
 import { walkRoute } from '../src/game/systems/Navigation';
 import type { Vec2 } from '../src/game/types';
 
@@ -18,7 +18,6 @@ test.use({
 const flightUrl = process.env.AP1_FLIGHT_URL;
 const ap1SaveKey = `${GAME_CONFIG.saveKey}.ap1`;
 const tomatoService = departmentServicePosition();
-const tomatoField = plotPosition('tomato', 0);
 const trigger = (page: Page) => page.getByRole('button', { name: 'Tomato stand · Upgrades' });
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Tomato stand' });
 
@@ -47,6 +46,12 @@ async function go(page: Page, target: Vec2) {
     { points, speed: GAME_CONFIG.playerSpeed },
   );
   expect(Math.hypot(end.x - target.x, end.y - target.y)).toBeLessThan(3);
+}
+
+/** The first tomato plot on the layout the running engine uses (AP1D: layout 7). */
+async function tomatoField(page: Page): Promise<Vec2> {
+  const layoutVersion = await page.evaluate(() => window.__MARKET__.engine.state.layoutVersion);
+  return plotAt({ layoutVersion }, 'tomato', 0);
 }
 
 async function advance(page: Page, milliseconds: number) {
@@ -153,7 +158,7 @@ test('AP1 build: earn the first seller, improve the stand, assist and reopen off
     });
     let balance = 0;
     for (let trip = 0; trip < 8 && balance < 60; trip++) {
-      await go(page, tomatoField);
+      await go(page, await tomatoField(page));
       await advance(page, 3500);
       if (trip === 0)
         expect(
@@ -270,7 +275,7 @@ test('AP1 build: earn the first seller, improve the stand, assist and reopen off
       .toEqual([2, '5 sellers']);
 
     await page.evaluate(() => window.__MARKET__.setPaused(true));
-    await go(page, tomatoField);
+    await go(page, await tomatoField(page));
     await advance(page, 3500);
     await go(page, tomatoService);
     await advance(page, 240);

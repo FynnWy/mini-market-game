@@ -1,9 +1,10 @@
-import { OFFICE_WALLS, OFFICE_FURNITURE } from './office';
-import { GAME_CONFIG } from './gameConfig';
-import { MACHINES } from './machines';
-import { PRODUCTS, shelfBuilt } from './products';
-import type { GameState, Vec2 } from '../types';
+import type { Vec2 } from '../types';
 
+/**
+ * Layout primitives and the layout-6 (Flight Edition) store walls. What blocks walking in a
+ * given state, for either layout, comes from layoutSolids() in layout.ts.
+ */
+/** Layout of new markets and of every engine by default; only `{ ap1: true, layout: 7 }` moves to 7. */
 export const LAYOUT_VERSION = 6 as const;
 export interface Rect {
   left: number;
@@ -25,29 +26,6 @@ export const rectangle = (point: Vec2, halfWidth: number, halfDepth: number): Re
   top: point.y - halfDepth,
   bottom: point.y + halfDepth,
 });
-export function worldSolids(state: GameState): Rect[] {
-  const solids = [...STORE_WALLS, ...OFFICE_WALLS, ...OFFICE_FURNITURE];
-  for (const product of PRODUCTS)
-    if (shelfBuilt(state, product)) {
-      const side = Boolean(product.shelf.facing);
-      solids.push(rectangle(product.shelf, side ? 44 : 78, side ? 78 : 44));
-    }
-  for (const machine of MACHINES)
-    if (state.upgrades[machine.upgrade]) solids.push(rectangle(machine.position, 118, 36));
-  for (const counter of [
-    GAME_CONFIG.checkout,
-    ...(state.upgrades.secondCashier ? [GAME_CONFIG.secondCheckout] : []),
-  ])
-    solids.push({
-      left: counter.x - 37,
-      right: counter.x + 37,
-      top: counter.y - 53,
-      bottom: counter.y + 35,
-    });
-  if (state.upgrades.driveThrough) solids.push(rectangle(GAME_CONFIG.driveThroughWindow, 36, 45));
-  solids.push(rectangle(GAME_CONFIG.trash, 32, 32));
-  return solids;
-}
 export function crossesRect(start: Vec2, end: Vec2, rect: Rect): boolean {
   let enter = 0,
     exit = 1;

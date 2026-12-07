@@ -1,7 +1,19 @@
 import { OfficeSystem } from './OfficeSystem';
 import { sprintDuration } from '../data/movement';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { PRODUCTS, plotCount, plotPosition, productById } from '../data/products';
+import { PRODUCTS, plotCount, productById } from '../data/products';
+import {
+  COMPACT_LAYOUT,
+  FLIGHT_LAYOUT,
+  compactLayout,
+  layoutVersionOf,
+  machineLoadingSpot,
+  machinePosition,
+  plotAt,
+  shelfPosition,
+  trashPosition,
+  type LayoutVersion,
+} from '../data/layout';
 import { MACHINES } from '../data/machines';
 import { crossedCrop, walkThroughCrop } from '../data/walkThroughCrops';
 import type {
@@ -36,13 +48,30 @@ import type {
   DepartmentUpgrade,
   DepartmentView,
 } from '../data/departments';
-import { canStand, clearMovement, repairWalk, secureVaultVisitors } from './Navigation';
+import {
+  canStand,
+  clearMovement,
+  nearestStandable,
+  repairWalk,
+  secureVaultVisitors,
+} from './Navigation';
+import { relayout } from './migrateLayout';
 
 type PlayerTravel = { from: Vec2; to: Vec2 };
 export interface GameEngineOptions {
   /** AP1 department prototype with active demand (default off: Flight Edition behavior). */
   ap1?: boolean;
+  /**
+   * AP1 only: the world layout. 6 (the AP1C map, which the renderer draws) is the default;
+   * layout 7 (compact growth) runs only when asked for explicitly, until the renderer draws it.
+   * Flight Edition engines always use layout 6. A save in the other layout is moved once, here,
+   * keeping its economy; see migrateLayout.ts.
+   */
+  layout?: LayoutVersion;
 }
+/** The layout an engine with these options runs on: 7 only for `{ ap1: true, layout: 7 }`. */
+export const engineLayout = (options: GameEngineOptions = {}): LayoutVersion =>
+  options.ap1 && options.layout === COMPACT_LAYOUT ? COMPACT_LAYOUT : FLIGHT_LAYOUT;
 type BlockedInteraction = GameEvent & { zone: string };
 
 /** The renderer owns no game rules. This headless simulation runs in browser and tests. */
@@ -86,6 +115,7 @@ export class GameEngine {
     // The gate belongs to this engine, never to a save; prototype tests enable it explicitly.
     if (options.ap1) state.features = { ap1: true };
     else delete state.features;
+    if (layoutVersionOf(state) !== engineLayout(options)) relayout(state, engineLayout(options));
     secureVaultVisitors(state);
     if (!this.canWalk(state.player)) state.player = { ...GAME_CONFIG.playerStart };
     const emit = (event: GameEvent) => this.events.push(event);
@@ -125,9 +155,15 @@ export class GameEngine {
     // Place them at its loading side instead of trapping them inside new collision geometry.
     if (purchased && !this.canWalk(this.state.player)) {
       const machine = MACHINES.find((entry) => entry.upgrade === id);
-      const loadingSide = machine && { x: machine.position.x, y: machine.position.y + 65 };
+      const loadingSide = machine && machineLoadingSpot(this.state, machine);
+      // Layout 7: a zone's new wall or stand moves the player one step aside, not to the start.
+      const aside = compactLayout(this.state)
+        ? nearestStandable(this.state, this.state.player, 'manager')
+        : null;
       this.state.player =
-        loadingSide && this.canWalk(loadingSide) ? loadingSide : { ...GAME_CONFIG.playerStart };
+        loadingSide && this.canWalk(loadingSide)
+          ? loadingSide
+          : (aside ?? { ...GAME_CONFIG.playerStart });
     }
     if (purchased) {
       const { customers, workers, security } = this.state;
@@ -168,7 +204,8 @@ export class GameEngine {
   }
 
   private updateTrash(deltaMs: number): void {
-    const nearby = distance(this.state.player, GAME_CONFIG.trash) <= GAME_CONFIG.interactionRadius;
+    const trash = trashPosition(this.state);
+    const nearby = distance(this.state.player, trash) <= GAME_CONFIG.interactionRadius;
     if (!nearby) {
       this.trashElapsed = 0;
       this.trashUsedThisVisit = false;
@@ -186,7 +223,7 @@ export class GameEngine {
     this.events.push({
       type: 'discard',
       text: `Discarded ${discarded} item${discarded === 1 ? '' : 's'}`,
-      ...GAME_CONFIG.trash,
+      ...trash,
     });
   }
 
@@ -281,7 +318,7 @@ export class GameEngine {
       if (walking || this.harvestStillMs >= 200) {
         const count = plotCount(this.state, product.id);
         for (let index = 0; index < count; index++) {
-          const position = plotPosition(product.id, index);
+          const position = plotAt(this.state, product.id, index);
           const inReach = walking
             ? crossedCrop(product.id, position, walking.from, walking.to)
             : distance(this.state.player, position) <= 55;
@@ -290,8 +327,9 @@ export class GameEngine {
           if (!walking) break;
         }
       }
+      const shelf = shelfPosition(this.state, product);
       if (
-        distance(this.state.player, product.shelf) <= GAME_CONFIG.interactionRadius &&
+        distance(this.state.player, shelf) <= GAME_CONFIG.interactionRadius &&
         this.stockElapsed >= GAME_CONFIG.stockInterval &&
         this.inventory.stock(product.id)
       ) {
@@ -302,28 +340,29 @@ export class GameEngine {
         this.events.push({
           type: 'stock',
           text: `+1 ${product.name}`,
-          ...product.shelf,
+          ...shelf,
           handoff: { actor: 'player', product: product.id, action: 'place' },
         });
       }
       if (
-        distance(this.state.player, product.shelf) <= GAME_CONFIG.interactionRadius &&
+        distance(this.state.player, shelf) <= GAME_CONFIG.interactionRadius &&
         this.state.inventory[product.id] > 0 &&
         this.state.shelves[product.id] >= this.state.shelfCapacities[product.id]
       ) {
         blocked = {
           type: 'notice',
           text: `${product.name} shelf full`,
-          ...product.shelf,
+          ...shelf,
           zone: `shelf:${product.id}`,
         };
       }
     }
     if (this.machineElapsed >= GAME_CONFIG.harvestInterval) {
       for (const machine of MACHINES) {
+        const position = machinePosition(this.state, machine);
         if (
           !this.machines.isUnlocked(machine.id) ||
-          distance(this.state.player, machine.position) > GAME_CONFIG.interactionRadius
+          distance(this.state.player, position) > GAME_CONFIG.interactionRadius
         )
           continue;
         const supplied = this.machines.supply(machine.id, this.state.inventory, 1);
@@ -343,7 +382,7 @@ export class GameEngine {
               product: collected ? machine.output : machine.input,
               action: collected ? 'take' : 'place',
             },
-            ...machine.position,
+            ...position,
           });
         }
       }

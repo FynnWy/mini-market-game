@@ -1,0 +1,373 @@
+{
+  "source": "Recorded on commit cafa412 (before the shared layout module) by tests/flight-layout-snapshot.test.ts",
+  "state0": {
+    "grid": "b9ee3f407440db77",
+    "legs": "714c96f1171e21be",
+    "pads": [
+      "tomatoPlant@640,1280",
+      "chickenCoop@400,1190",
+      "cashier@1700,960",
+      "helper@1100,1300",
+      "expansion@1550,1205",
+      "marketing@-695,505",
+      "accountant@-55,485"
+    ],
+    "goal": null,
+    "guide": {
+      "position": {
+        "x": 750,
+        "y": 1280
+      },
+      "label": "Tomatoes"
+    }
+  },
+  "state1": {
+    "grid": "abf6a35272746aa9",
+    "legs": "c32b54798eb6ebcf",
+    "pads": [
+      "tomatoPlant@640,1280",
+      "chickenCoop@190,1280",
+      "cashier@1700,960",
+      "helper@1100,1300",
+      "expansion@1550,1205",
+      "cornFarm@300,1570",
+      "marketing@-695,505",
+      "accountant@-55,485"
+    ],
+    "goal": null,
+    "guide": {
+      "position": {
+        "x": 750,
+        "y": 1280
+      },
+      "label": "Tomatoes"
+    }
+  },
+  "state2": {
+    "grid": "abf6a35272746aa9",
+    "legs": "c32b54798eb6ebcf",
+    "pads": [
+      "tomatoPlant@640,1280",
+      "chickenCoop@410,1280",
+      "cashier@1700,960",
+      "helper@1100,1300",
+      "expansion@1550,1205",
+      "cornPlot@190,1570",
+      "secondCheckout@1830,990",
+      "marketing@-695,505",
+      "accountant@-55,485"
+    ],
+    "goal": null,
+    "guide": {
+      "position": {
+        "x": 750,
+        "y": 1280
+      },
+      "label": "Tomatoes"
+    }
+  },
+  "state3": {
+    "grid": "2ae7b126c9841c32",
+    "legs": "6691c8637ef3ce8b",
+    "pads": [
+      "tomatoPlant@640,1280",
+      "chickenCoop@190,1280",
+      "cashier@1700,960",
+      "helper@1100,1300",
+      "expansion@1950,1190",
+      "cornFarm@300,1570",
+      "driveThrough@1230,2250",
+      "marketing@-695,505",
+      "accountant@-55,485"
+    ],
+    "goal": null,
+    "guide": {
+      "position": {
+        "x": 750,
+        "y": 1280
+      },
+      "label": "Tomatoes"
+    }
+  },
+  "state4": {
+    "grid": "1ed08889cdbdf61b",
+    "legs": "f733f73df99a2025",
+    "pads": [
+      "tomatoPlant@640,1280",
+      "chickenCoop@190,1280",
+      "helper@1100,1300",
+      "expansion@600,1570",
+      "cornPlot@190,1570",
+      "coffeePlant@190,1860",
+      "strawberryBed@190,2150",
+      "driveThrough@1230,2250",
+      "marketing@-695,505",
+      "accountant@-55,485"
+    ],
+    "goal": null,
+    "guide": {
+      "position": {
+        "x": 750,
+        "y": 1280
+      },
+      "label": "Tomatoes"
+    }
+  },
+  "state5": {
+    "grid": "f0ccd7731dcf9870",
+    "legs": "efd535a67add4058",
+    "pads": [
+      "tomatoPlant@640,1280",
+      "chickenCoop@190,1280",
+      "cashier@1700,960",
+      "helper@1100,1300",
+      "expansion@750,1860",
+      "cornPlot@190,1570",
+      "coffeePlant@190,1860",
+      "strawberryBed@300,2150",
+      "carrotBed@700,1570",
+      "wheatField@640,2150",
+      "pasteMachine@1550,1385",
+      "coffeeMachine@1950,1385",
+      "driveRunner@1230,2250",
+      "driveCashier@1230,2120",
+      "marketing@-695,505",
+      "accountant@-55,485"
+    ],
+    "goal": null,
+    "guide": {
+      "position": {
+        "x": 750,
+        "y": 1280
+      },
+      "label": "Tomatoes"
+    }
+  },
+  "state6": {
+    "grid": "7aae52bdcc536888",
+    "legs": "6b6d1e3c860ec7bc",
+    "pads": [
+      "tomatoPlant@640,1280",
+      "cornPlot@190,1570",
+      "coffeePlant@190,1860",
+      "strawberryBed@190,2150",
+      "carrotBed@700,1570",
+      "wheatField@640,2150",
+      "dairyCow@640,1860",
+      "driveRunner@1230,2250",
+      "driveCashier@1230,2120",
+      "marketing@-695,505",
+      "accountant@-55,485"
+    ],
+    "goal": null,
+    "guide": {
+      "position": {
+        "x": 750,
+        "y": 1280
+      },
+      "label": "Tomatoes"
+    }
+  },
+  "queue": [
+    {
+      "x": 1453,
+      "y": 915
+    },
+    {
+      "x": 1453,
+      "y": 877
+    },
+    {
+      "x": 1453,
+      "y": 839
+    },
+    {
+      "x": 1453,
+      "y": 801
+    },
+    {
+      "x": 1453,
+      "y": 763
+    },
+    {
+      "x": 1403,
+      "y": 763
+    },
+    {
+      "x": 1403,
+      "y": 801
+    },
+    {
+      "x": 1403,
+      "y": 839
+    },
+    {
+      "x": 1403,
+      "y": 877
+    },
+    {
+      "x": 1403,
+      "y": 915
+    },
+    {
+      "x": 1353,
+      "y": 915
+    },
+    {
+      "x": 1353,
+      "y": 877
+    },
+    {
+      "x": 1353,
+      "y": 839
+    },
+    {
+      "x": 1353,
+      "y": 801
+    },
+    {
+      "x": 1353,
+      "y": 763
+    },
+    {
+      "x": 1353,
+      "y": 725
+    },
+    {
+      "x": 1353,
+      "y": 687
+    },
+    {
+      "x": 1353,
+      "y": 649
+    },
+    {
+      "x": 1353,
+      "y": 611
+    },
+    {
+      "x": 1425,
+      "y": 611
+    },
+    {
+      "x": 1425,
+      "y": 649
+    },
+    {
+      "x": 1425,
+      "y": 687
+    },
+    {
+      "x": 1425,
+      "y": 725
+    },
+    {
+      "x": 1497,
+      "y": 725
+    },
+    {
+      "x": 1497,
+      "y": 687
+    },
+    {
+      "x": 1497,
+      "y": 649
+    },
+    {
+      "x": 1497,
+      "y": 611
+    },
+    {
+      "x": 1569,
+      "y": 611
+    },
+    {
+      "x": 1569,
+      "y": 649
+    },
+    {
+      "x": 1569,
+      "y": 687
+    },
+    {
+      "x": 1569,
+      "y": 725
+    },
+    {
+      "x": 1641,
+      "y": 725
+    },
+    {
+      "x": 1641,
+      "y": 687
+    },
+    {
+      "x": 1641,
+      "y": 649
+    },
+    {
+      "x": 1641,
+      "y": 611
+    },
+    {
+      "x": 1713,
+      "y": 611
+    },
+    {
+      "x": 1713,
+      "y": 649
+    },
+    {
+      "x": 1713,
+      "y": 687
+    },
+    {
+      "x": 1713,
+      "y": 725
+    },
+    {
+      "x": 1785,
+      "y": 725
+    },
+    {
+      "x": 1785,
+      "y": 687
+    },
+    {
+      "x": 1785,
+      "y": 649
+    },
+    {
+      "x": 1785,
+      "y": 611
+    },
+    {
+      "x": 1857,
+      "y": 611
+    },
+    {
+      "x": 1857,
+      "y": 649
+    },
+    {
+      "x": 1857,
+      "y": 687
+    },
+    {
+      "x": 1857,
+      "y": 725
+    },
+    {
+      "x": 1929,
+      "y": 725
+    },
+    {
+      "x": 1929,
+      "y": 687
+    },
+    {
+      "x": 1929,
+      "y": 649
+    }
+  ]
+}

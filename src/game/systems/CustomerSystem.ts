@@ -1,9 +1,9 @@
-import { customerShelfSpot } from '../data/standSpots';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { AP1_ENGAGEMENT, DEPARTMENT_CONFIG, ap1Enabled } from '../data/departments';
 import { emptyItems, productById } from '../data/products';
 import { cartCapacity } from '../data/upgrades';
 import { REGULARS } from '../data/career';
+import { flightQueueSlot, queueApproach, queueSlot, shopperSpot } from '../data/layout';
 import type { CustomerData, GameState, ProductId, Vec2 } from '../types';
 import { InventorySystem, itemCount } from './InventorySystem';
 import { canStand, clearWalk, walkRoute, vaultAccessAllows } from './Navigation';
@@ -33,23 +33,9 @@ export const shoppersPerStand = (state: GameState): number =>
 /** With AP1 on, staff at the tomato stand hand out the goods; shoppers no longer self-serve. */
 export const staffedStand = (state: GameState, id: ProductId): boolean =>
   ap1Enabled(state) && id === DEPARTMENT_CONFIG.tomato.productId;
+/** Layout-6 (Flight Edition) queue slot. The engine uses queueSlot(state, index) from layout.ts. */
 export function queuePosition(index: number): Vec2 {
-  const safe = Math.max(0, Math.min(GAME_CONFIG.customerMax - 1, index));
-  if (safe >= 15) {
-    const n = safe - 15,
-      column = Math.floor(n / 4),
-      slot = n % 4;
-    return {
-      x: GAME_CONFIG.queueStart.x - 100 + column * 72,
-      y: 725 - (column % 2 === 0 ? slot : 3 - slot) * GAME_CONFIG.queueSpacing,
-    };
-  }
-  const column = Math.floor(safe / 5),
-    slot = safe % 5;
-  return {
-    x: GAME_CONFIG.queueStart.x - column * 50,
-    y: GAME_CONFIG.queueStart.y - (column % 2 === 0 ? slot : 4 - slot) * GAME_CONFIG.queueSpacing,
-  };
+  return flightQueueSlot(index);
 }
 
 function move(customer: CustomerData, deltaMs: number): void {
@@ -153,7 +139,7 @@ export class CustomerSystem {
       0,
       this.shoppersFor(product.id).findIndex((entry) => entry.id === customer.id),
     );
-    return customerShelfSpot(product, index);
+    return shopperSpot(this.state, product, index);
   }
 
   private routeToShelf(customer: CustomerData): void {
@@ -207,16 +193,10 @@ export class CustomerSystem {
     const queue = orderedQueue(this.state);
     const index = queue.findIndex((entry) => entry.id === customer.id);
     this.queueIndices.set(customer.id, index);
-    const target = queuePosition(index);
-    // Shoppers from the starter stands by the entrance join the snake through the
-    // aisle below it instead of walking around the whole queue (flight edition).
-    const fromFront = customer.y > GAME_CONFIG.queueStart.y + 20 && index < 15;
-    const approach = { x: target.x - 30, y: fromFront ? GAME_CONFIG.queueStart.y + 45 : 610 };
-    customer.path = [
-      ...walkRoute(this.state, customer, approach),
-      { x: approach.x, y: target.y },
-      target,
-    ];
+    // A route to the first waypoint, then straight lanes beside the snake that pass only
+    // free slots (layout.ts queueApproach; tests keep every lane clear of furniture).
+    const [first, ...lanes] = queueApproach(this.state, customer, index);
+    customer.path = [...walkRoute(this.state, customer, first), ...lanes];
     customer.waitTime = 0;
   }
 
@@ -374,7 +354,7 @@ export class CustomerSystem {
     customer.x = best.x;
     customer.y = best.y;
     // Keep the assigned slot as the destination, so the shopper returns after the earlier one passes.
-    if (!customer.path.length) customer.path = [queuePosition(index)];
+    if (!customer.path.length) customer.path = [queueSlot(this.state, index)];
     customer.state = 'MOVING_TO_CHECKOUT';
     return true;
   }
@@ -467,14 +447,14 @@ export class CustomerSystem {
       if (customer.state === 'SECOND_QUEUEING' || customer.state === 'SECOND_PAYING') continue;
       if (isInQueue(customer)) {
         const index = queue.findIndex((entry) => entry.id === customer.id);
-        const target = queuePosition(index);
+        const target = queueSlot(this.state, index);
         const previous = this.queueIndices.get(customer.id);
         if (previous !== index) {
           // Append each vacated slot instead of rewriting the previous endpoint.
           // In particular, the left-to-right bend must survive several rapid sales.
           if (previous !== undefined && previous > index) {
             for (let slot = previous - 1; slot >= index; slot -= 1)
-              customer.path.push(queuePosition(slot));
+              customer.path.push(queueSlot(this.state, slot));
           } else customer.path = [target];
           this.queueIndices.set(customer.id, index);
           customer.state = 'MOVING_TO_CHECKOUT';

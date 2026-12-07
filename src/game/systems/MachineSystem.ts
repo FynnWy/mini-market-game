@@ -1,4 +1,5 @@
 import { MACHINES, machineDuration } from '../data/machines';
+import { machinePosition } from '../data/layout';
 import type { GameEvent, GameState, ItemCounts, MachineId } from '../types';
 import { InventorySystem, itemCount } from './InventorySystem';
 
@@ -87,7 +88,11 @@ export class MachineSystem {
         machine.output += completed;
         machine.processing = 0;
         machine.elapsed = 0;
-        this.emit({ type: 'stock', text: `+${completed} ready`, ...definition.position });
+        this.emit({
+          type: 'stock',
+          text: `+${completed} ready`,
+          ...machinePosition(this.state, definition),
+        });
       }
     }
   }

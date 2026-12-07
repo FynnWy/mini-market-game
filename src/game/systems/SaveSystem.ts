@@ -27,6 +27,7 @@ import { applyUpgradeEffects } from './UpgradeSystem';
 import { RUSH } from './RushHourSystem';
 import { CUSTOMER_PATIENCE_MS } from './PatienceSystem';
 import { LAYOUT_VERSION } from '../data/worldLayout';
+import { COMPACT_LAYOUT, FLIGHT_LAYOUT, helperHubPosition } from '../data/layout';
 import { migrateLayout } from './migrateLayout';
 import { createCareer, REGULARS } from '../data/career';
 import { validateCareer, workerPriority } from './validateCareer';
@@ -157,6 +158,12 @@ export function validateSave(value: unknown): GameState | null {
   const raw = object(value);
   if (raw.version !== 1 && raw.version !== 2) return null;
   const state = createInitialState();
+  // Layout 6 and 7 saves keep their layout here; the engine moves a save to its own layout
+  // once (GameEngine constructor). Older saves are moved onto layout 6 below.
+  const legacyLayout = !(
+    raw.layoutVersion === FLIGHT_LAYOUT || raw.layoutVersion === COMPACT_LAYOUT
+  );
+  if (raw.layoutVersion === COMPACT_LAYOUT) state.layoutVersion = COMPACT_LAYOUT;
   const upgrades = object(raw.upgrades);
   for (const upgrade of UPGRADES)
     state.upgrades[upgrade.id] = integer(upgrades[upgrade.id], 0, upgrade.maxLevel);
@@ -277,10 +284,8 @@ export function validateSave(value: unknown): GameState | null {
   state.workers = Array.from({ length: state.upgrades.helpers }, (_, index): WorkerData => {
     const id = index + 1;
     const original = object(rawWorkers.find((entry) => object(entry).id === id));
-    const position = point(original, {
-      x: GAME_CONFIG.helperHub.x + index * 25,
-      y: GAME_CONFIG.helperHub.y,
-    });
+    const hub = helperHubPosition(state);
+    const position = point(original, { x: hub.x + index * 25, y: hub.y });
     const basket = emptyItems();
     const storedBasket = object(original.basket);
     let room = workerCapacity;
@@ -469,7 +474,7 @@ export function validateSave(value: unknown): GameState | null {
   const activeDriveOrder = state.driveThroughOrders.find(
     (order) =>
       ['WAITING_FOR_ITEMS', 'READY_TO_PAY', 'PAYING'].includes(order.state) &&
-      (raw.layoutVersion !== LAYOUT_VERSION || order.x === GAME_CONFIG.driveThroughVehicleSpot.x),
+      (legacyLayout || order.x === GAME_CONFIG.driveThroughVehicleSpot.x),
   );
   state.driveThroughHandoffProgress =
     activeDriveOrder?.state === 'WAITING_FOR_ITEMS'
@@ -516,7 +521,7 @@ export function validateSave(value: unknown): GameState | null {
         phase === 'CAUGHT' && state.workers.some(({ id }) => id === guardId) ? guardId : null;
     }
   }
-  if (raw.layoutVersion !== LAYOUT_VERSION) migrateLayout(state);
+  if (legacyLayout) migrateLayout(state);
   restoreOffice(raw.office, state);
   state.career = validateCareer(raw.career, state);
   return state;

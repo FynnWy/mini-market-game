@@ -2,11 +2,27 @@ import { customerShelfSpot } from '../data/standSpots';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { cashPosition } from '../data/cashPoints';
 import { productById } from '../data/products';
-import type { GameState } from '../types';
+import {
+  helperHubPosition,
+  layoutVersionOf,
+  machineLoadingSpot,
+  plotAt,
+  queueApproach,
+  queueSlot,
+  shelfPosition,
+  shopperSpot,
+  standSpot,
+  type LayoutVersion,
+} from '../data/layout';
+import type { VaultAccess } from '../data/office';
+import type { GameState, Vec2, WorkerData } from '../types';
 import { orderedQueue, queuePosition } from './CustomerSystem';
-import { exitRoute, walkRoute } from './Navigation';
+import { canStand, clearWalk, exitRoute, repairWalk, walkRoute } from './Navigation';
 
-/** One-time relocation only. Balances, goods, purchases, XP and encounter outcomes stay intact. */
+/**
+ * Legacy saves (before layout 6): one-time relocation onto the layout-6 map. Balances, goods,
+ * purchases, XP and encounter outcomes stay intact.
+ */
 export function migrateLayout(state: GameState): void {
   state.player = { ...GAME_CONFIG.playerStart };
   state.workers.forEach((worker, index) => {
@@ -74,4 +90,97 @@ export function migrateLayout(state: GameState): void {
         thief.phase === 'ESCORTED' ? exitRoute(state, state.security.police) : [];
     }
   }
+}
+
+/** Where a helper's current job takes place in a layout, or null for no job. */
+function jobTarget(layout: Pick<GameState, 'layoutVersion'>, worker: WorkerData): Vec2 | null {
+  if (worker.task === 'idle' || !worker.product) return null;
+  if (worker.task === 'harvest') return plotAt(layout, worker.product, worker.plotIndex ?? 0);
+  if (worker.task === 'stock') return standSpot(layout, worker.product, 65);
+  return worker.machine ? machineLoadingSpot(layout, worker.machine) : null;
+}
+
+/**
+ * One-time move between layout 6 and layout 7 (GameEngine constructor, see engineLayout). Unlike the
+ * legacy migration it moves only what has to move: actors that stand in a wall or stand, or
+ * cannot reach the shop any more, and actors whose target moved (a shelf, plot, machine or queue
+ * slot). Money, goods, baskets, plots, machine buffers, levels, orders, a paying customer's
+ * checkout progress, AP1 stand services and drive-through orders stay exactly as saved.
+ */
+export function relayout(state: GameState, to: LayoutVersion): void {
+  const before = { layoutVersion: layoutVersionOf(state) };
+  if (before.layoutVersion === to) return;
+  state.layoutVersion = to;
+  const reachable = (point: Vec2, access: VaultAccess = 'public'): boolean =>
+    canStand(state, point, access) &&
+    (clearWalk(state, point, GAME_CONFIG.playerStart, access) ||
+      walkRoute(state, point, GAME_CONFIG.playerStart, access).length > 0);
+  const same = (a: Vec2, b: Vec2) => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5;
+
+  if (!reachable(state.player, 'manager')) state.player = { ...GAME_CONFIG.playerStart };
+
+  const hub = helperHubPosition(state);
+  state.workers.forEach((worker, index) => {
+    if (!reachable(worker)) {
+      Object.assign(worker, { x: hub.x + index * 25, y: hub.y });
+      worker.path = [];
+      if (worker.task === 'idle') worker.target = { x: worker.x, y: worker.y };
+    }
+    const target = jobTarget(state, worker);
+    if (target && !same(target, worker.target)) {
+      // Same job (and the same goods in the basket), new place.
+      worker.target = target;
+      worker.actionElapsed = 0;
+      worker.path = walkRoute(state, worker, target);
+      if (!worker.path.length && !same(worker, target)) {
+        worker.task = 'idle';
+        worker.product = null;
+      }
+    } else repairWalk(state, worker);
+  });
+
+  const queue = orderedQueue(state);
+  const shoppers = (product: string) =>
+    state.customers
+      .filter(
+        (entry) =>
+          entry.targetProduct === product &&
+          ['ENTERING', 'MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(entry.state),
+      )
+      .sort((a, b) => a.id - b.id);
+  for (const customer of state.customers) {
+    const queueIndex = queue.indexOf(customer);
+    if (queueIndex >= 0) {
+      const old = queueSlot(before, queueIndex);
+      const slot = queueSlot(state, queueIndex);
+      if (same(old, slot)) repairWalk(state, customer);
+      else if (customer.state === 'MOVING_TO_CHECKOUT' && reachable(customer)) {
+        const [first, ...lanes] = queueApproach(state, customer, queueIndex);
+        customer.path = [...walkRoute(state, customer, first), ...lanes];
+      } else {
+        // Waiting in a slot that moved: take the same place in the new snake.
+        Object.assign(customer, slot);
+        customer.path = [];
+        if (customer.state !== 'PAYING') customer.state = 'QUEUEING';
+      }
+    } else if (['MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(customer.state)) {
+      const product = productById(customer.targetProduct)!;
+      if (same(shelfPosition(before, product), shelfPosition(state, product))) {
+        repairWalk(state, customer);
+        continue;
+      }
+      // The stand moved: wait at its new pocket, or walk there.
+      const index = shoppers(product.id).indexOf(customer);
+      if (customer.state === 'WAITING_FOR_PRODUCT' || !reachable(customer)) {
+        Object.assign(customer, shopperSpot(state, product, index));
+        customer.path = [];
+        customer.state = 'WAITING_FOR_PRODUCT';
+      } else customer.path = walkRoute(state, customer, shopperSpot(state, product, index));
+    } else repairWalk(state, customer);
+  }
+
+  const { thief, police } = state.security;
+  if (thief) repairWalk(state, thief);
+  if (police) repairWalk(state, police);
+  repairWalk(state, state.office.accountant, 'accountant');
 }

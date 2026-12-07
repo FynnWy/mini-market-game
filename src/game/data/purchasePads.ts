@@ -1,6 +1,7 @@
 import { formatMoney } from './currency';
 import { MACHINES } from './machines';
 import { plotCount, plotPosition } from './products';
+import { COMPACT_PADS, compactLayout, machinePosition, plotAt } from './layout';
 import {
   playerLevel,
   requiredOrders,
@@ -97,7 +98,7 @@ function plotPad(id: PurchasePadId, product: ProductId, upgrade: UpgradeId): Pur
     upgrade,
     untilLevel: upgradeById(upgrade).maxLevel,
     title: () => upgradeById(upgrade).name,
-    position: (state) => plotPosition(product, plotCount(state, product)),
+    position: (state) => plotAt(state, product, plotCount(state, product)),
   };
 }
 
@@ -108,7 +109,7 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: upgradeById('tomatoPlots').maxLevel,
     title: () => 'Tomato plant',
     // The starter plant is plot 0, so the next plant grows on the pad's own spot.
-    position: (state) => plotPosition('tomato', 1 + state.upgrades.tomatoPlots),
+    position: (state) => plotAt(state, 'tomato', 1 + state.upgrades.tomatoPlots),
   },
   {
     id: 'chickenCoop',
@@ -116,7 +117,11 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: upgradeById('eggPlots').maxLevel,
     title: (state) => (state.upgrades.eggPlots ? 'Chicken nest' : 'Chicken coop'),
     position: (state) =>
-      state.upgrades.eggPlots ? plotPosition('egg', state.upgrades.eggPlots) : COOP_GATE,
+      state.upgrades.eggPlots
+        ? plotAt(state, 'egg', state.upgrades.eggPlots)
+        : compactLayout(state)
+          ? { ...COMPACT_PADS.chickenCoop }
+          : COOP_GATE,
   },
   {
     id: 'cashier',
@@ -124,7 +129,7 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     // Hire, then the seven original service levels.
     untilLevel: 8,
     title: () => 'Cashier',
-    position: () => CASHIER_PAD,
+    position: (state) => (compactLayout(state) ? { ...COMPACT_PADS.cashier } : CASHIER_PAD),
   },
   {
     id: 'helper',
@@ -132,14 +137,19 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     // The first three helpers; the advanced team grows in Manage.
     untilLevel: 3,
     title: () => 'Harvest helper',
-    position: () => HELPER_PAD,
+    position: (state) => (compactLayout(state) ? { ...COMPACT_PADS.helper } : HELPER_PAD),
   },
   {
     id: 'expansion',
     upgrade: 'expansion',
     untilLevel: EXPANSION_AREAS.length,
     title: (state) => EXPANSION_AREAS[Math.min(3, state.upgrades.expansion)].title,
-    position: (state) => EXPANSION_AREAS[Math.min(3, state.upgrades.expansion)].position,
+    position: (state) => {
+      const level = Math.min(3, state.upgrades.expansion);
+      return compactLayout(state)
+        ? { ...COMPACT_PADS.expansion[level] }
+        : EXPANSION_AREAS[level].position;
+    },
   },
   // Phase 3B. Titles reuse the upgrade names, which every language already has.
   {
@@ -147,7 +157,7 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     upgrade: 'corn',
     untilLevel: 1,
     title: () => upgradeById('corn').name,
-    position: () => plotPosition('corn', 0),
+    position: (state) => plotAt(state, 'corn', 0),
     // The corn lot lies past the egg yard, so it shows once the coop is open.
     when: (state) => state.upgrades.eggPlots > 0,
   },
@@ -164,14 +174,18 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: 1,
     title: () => upgradeById(machine.upgrade).name,
     // South of the machine's ground plate, clear of its stand spot once it is built.
-    position: () => ({ x: machine.position.x, y: machine.position.y + 105 }),
+    position: (state) => {
+      const at = machinePosition(state, machine);
+      return { x: at.x, y: at.y + 105 };
+    },
   })),
   {
     id: 'secondCheckout',
     upgrade: 'secondCashier',
     untilLevel: 1,
     title: () => upgradeById('secondCashier').name,
-    position: () => SECOND_CHECKOUT_PAD,
+    position: (state) =>
+      compactLayout(state) ? { ...COMPACT_PADS.secondCheckout } : SECOND_CHECKOUT_PAD,
   },
   {
     id: 'driveThrough',
