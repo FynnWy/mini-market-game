@@ -20,7 +20,7 @@ import {
 } from 'three';
 import type { BufferGeometry, Material, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { DEPARTMENT_SERVICE_RADIUS, type DepartmentView } from '../data/departments';
+import { ap1Enabled, DEPARTMENT_SERVICE_RADIUS, type DepartmentView } from '../data/departments';
 import { guidanceTarget } from '../systems/BusinessInsights';
 import { DepartmentDisplays } from './world/DepartmentDisplays';
 import { CheckoutQueueCue } from './world/CheckoutQueueCue';
@@ -400,10 +400,8 @@ export class WorldRenderer {
   ): void {
     this.lastState = state;
     const department = this.departmentViews[0];
-    const pendingService = Boolean(department && state.departments.tomato.services.length);
     const serviceCue = Boolean(
-      department?.stock &&
-      (department.waitingCustomers || department.activeServices || pendingService),
+      department?.stock && (department.waitingCustomers || department.activeServices),
     );
     const atService = Boolean(
       department &&
@@ -415,7 +413,6 @@ export class WorldRenderer {
     this.departmentDisplays.update(this.departmentViews, timeMs, {
       lowPower: state.lowPower,
       reducedMotion: this.departmentReducedMotion,
-      pendingService,
       atService,
     });
     this.checkoutCue.update(
@@ -439,7 +436,12 @@ export class WorldRenderer {
     const moving = Math.hypot(dx, dy) > 0.03;
     this.player.group.position.copy(toWorld(state.player));
     if (moving) this.player.setFacing(dx, dy);
-    this.player.setInventory(this.visibleInventory(state.inventory, timeMs));
+    this.player.setInventory(
+      this.visibleInventory(state.inventory, timeMs),
+      ap1Enabled(state)
+        ? { lowPower: state.lowPower, reducedMotion: this.departmentReducedMotion }
+        : undefined,
+    );
     this.player.animate(timeMs, moving);
     this.previousPlayer = { ...state.player };
     const marker = this.scene.getObjectByName('player-marker')!;

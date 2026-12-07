@@ -14,7 +14,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import type { ItemCounts, ProductId } from '../types';
 import { emptyItems, PRODUCTS } from '../data/products';
 import { createPlayerCharacter } from './PlayerCharacter';
-import { placePlayerGoods } from './CarriedGoods';
+import { CarriedGoods, type CarriedGoodsOptions } from './CarriedGoods';
 import { PUSH_CART } from './CartWalk';
 import { ReachMotion, type HandAction } from './ReachMotion';
 import { addMarketProp, marketGeometry } from './MarketArt';
@@ -302,7 +302,7 @@ export interface CharacterModel {
   setRegularApron(color: number | null): void;
   group: Group;
   animate(time: number, moving: boolean, clipActive?: boolean): void;
-  setInventory(items: Partial<ItemCounts>): void;
+  setInventory(items: Partial<ItemCounts>, options?: CarriedGoodsOptions): void;
   setColor(color: number): void;
   setFacing(dx: number, dy: number): void;
 }
@@ -427,8 +427,8 @@ export function createCharacter(
   cargo.name = 'carried-produce';
   cargo.visible = false;
   const tray = at(cargo, roundedBox(0.31, 0.035, 0.19, 0.012, 0xe7bb7c), 0, 0, 0);
-  const cargoItems = new Group();
-  if (kind === 'player') cargoItems.name = 'player-tray-items';
+  const playerGoods = kind === 'player' ? new CarriedGoods(createProduce, false) : undefined;
+  const cargoItems = playerGoods?.contents ?? new Group();
   cargo.add(cargoItems);
   const productPool = new Map<ProductId, Group[]>();
   let inventoryKey = '';
@@ -458,6 +458,10 @@ export function createCharacter(
       }
     },
     animate(time, moving, clipActive = false) {
+      if (playerGoods) {
+        playerGoods.animate(time);
+        cargo.visible = tray.visible = playerGoods.visible;
+      }
       const delta = lastTime === 0 ? 1 / 60 : Math.min(0.1, Math.max(0, (time - lastTime) / 1000));
       lastTime = time;
       const turn = Math.atan2(
@@ -522,7 +526,13 @@ export function createCharacter(
       cargo.rotation.x = moving ? stride * 0.035 : 0;
       cargo.rotation.z = moving ? stride * 0.04 : 0;
     },
-    setInventory(items) {
+    setInventory(items, options) {
+      if (playerGoods) {
+        playerGoods.setInventory(items, options);
+        carrying = playerGoods.carrying;
+        cargo.visible = tray.visible = playerGoods.visible;
+        return;
+      }
       const counts = { ...emptyItems(), ...items };
       const key = PRODUCTS.map(({ id }) => counts[id] ?? 0).join(':');
       if (key === inventoryKey) return;
@@ -546,16 +556,9 @@ export function createCharacter(
         const poolIndex = used[id]++;
         const product = pool[poolIndex] ?? createProduce(id);
         pool[poolIndex] = product;
-        if (kind === 'player') placePlayerGoods(product, index, products.length);
-        else {
-          product.scale.setScalar(0.65);
-          product.position.set(
-            ((index % 3) - 1) * 0.09,
-            0.065,
-            (Math.floor(index / 3) - 0.5) * 0.09,
-          );
-          product.rotation.y = index * 1.6;
-        }
+        product.scale.setScalar(0.65);
+        product.position.set(((index % 3) - 1) * 0.09, 0.065, (Math.floor(index / 3) - 0.5) * 0.09);
+        product.rotation.y = index * 1.6;
         cargoItems.add(product);
       });
     },
