@@ -17,7 +17,6 @@ type Locate = (point: Point, height?: number) => Vector3;
 interface DisplayOptions {
   lowPower: boolean;
   reducedMotion: boolean;
-  pendingService?: boolean;
   atService?: boolean;
 }
 
@@ -113,9 +112,7 @@ export class DepartmentDisplays {
     stand.staffCount.object.visible = view.staffCount > 0;
     if (view.staffCount) stand.staffCount.setText(this.copy.staff(view.staffCount));
 
-    stand.service.visible = Boolean(
-      view.stock && (view.waitingCustomers || view.activeServices || options.pendingService),
-    );
+    stand.service.visible = Boolean(view.stock && (view.waitingCustomers || view.activeServices));
     if (stand.service.visible) {
       const assisting = options.atService && view.activeServices > 0;
       const prompt = view.staffCount
