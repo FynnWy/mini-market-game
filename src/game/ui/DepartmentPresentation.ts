@@ -1,37 +1,5 @@
-/**
- * AP1B's structural input, kept local until integration can import Claude's
- * DepartmentView directly. The renderer never computes costs or availability.
- */
-export interface DepartmentView {
-  id: 'tomato';
-  productId: 'tomato';
-  position: { x: number; y: number };
-  servicePosition: { x: number; y: number };
-  qualityLevel: number;
-  staffCount: number;
-  speedLevel: number;
-  developmentStage: number;
-  nextStageQuality: number | null;
-  salePrice: number;
-  serviceDurationMs: number;
-  maxStaff: number;
-  stock: number;
-  stockCapacity: number;
-  waitingCustomers: number;
-  activeServices: number;
-  upgrades: readonly DepartmentUpgradeView[];
-}
+import type { DepartmentView } from '../data/departments';
 
-export type DepartmentUpgrade = 'quality' | 'staff' | 'speed';
-export interface DepartmentUpgradeView {
-  kind: DepartmentUpgrade;
-  level: number;
-  maxLevel: number;
-  cost: number | null;
-  available: boolean;
-  reason?: string;
-}
-export type DepartmentCommandResult = { ok: true } | { ok: false; reason: string };
 export type DepartmentLocale = 'en' | 'de';
 
 export function departmentCondition(view: DepartmentView) {
@@ -49,6 +17,9 @@ export const departmentCopy = {
     close: 'Close',
     upgrade: 'Upgrades',
     price: 'Sale price',
+    staff: (count: number) => `${count} seller${count === 1 ? '' : 's'}`,
+    servingHere: 'Serving',
+    helpingHere: 'Helping',
     stage: 'Stand stage',
     nextStage: (level: number) => `Next stand improvement at quality ${level}`,
     stageComplete: 'All stand stages unlocked',
@@ -74,6 +45,9 @@ export const departmentCopy = {
     close: 'Schließen',
     upgrade: 'Upgrades',
     price: 'Verkaufspreis',
+    staff: (count: number) => `${count} Verkäufer`,
+    servingHere: 'Du bedienst',
+    helpingHere: 'Du hilfst mit',
     stage: 'Standstufe',
     nextStage: (level: number) => `Nächster Ausbau ab Qualität ${level}`,
     stageComplete: 'Alle Standstufen freigeschaltet',

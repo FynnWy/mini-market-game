@@ -18,6 +18,14 @@ export function offlineBuild(): Plugin {
       const worker = await readFile(resolve(config.root, 'scripts/service-worker.js'), 'utf8');
       await copyFile(resolve(config.root, 'LICENSE'), join(output, 'LICENSE'));
       await writeFile(join(output, '.nojekyll'), '');
+      if (config.mode === 'ap1-test') {
+        const path = join(output, 'manifest.webmanifest');
+        const manifest = JSON.parse(await readFile(path, 'utf8'));
+        manifest.id = './?edition=ap1';
+        manifest.name = 'Mini Market · AP1 Playtest';
+        manifest.short_name = 'Market AP1';
+        await writeFile(path, JSON.stringify(manifest));
+      }
       const assets = (
         await Promise.all(
           (await readdir(output, { recursive: true, withFileTypes: true }))

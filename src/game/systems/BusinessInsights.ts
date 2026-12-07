@@ -1,3 +1,4 @@
+import { ap1Enabled, departmentServicePosition } from '../data/departments';
 import { OFFICE } from '../data/office';
 import { shelfStandSpot } from '../data/standSpots';
 import { GAME_CONFIG } from '../data/gameConfig';
@@ -19,7 +20,9 @@ export function businessInsight(state: GameState): {
   if (!state.totalServed)
     return {
       title: 'Make your first sale',
-      detail: 'Harvest, fill a shelf, then stand beside checkout. Collect the cash afterward.',
+      detail: ap1Enabled(state)
+        ? 'Harvest tomatoes, fill the stand and serve shoppers there. Then help them pay at checkout.'
+        : 'Harvest, fill a shelf, then stand beside checkout. Collect the cash afterward.',
       upgrades: ['inventory'],
     };
   if (!state.cashier)
@@ -83,6 +86,8 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
   ) {
     if (!state.cashier && state.customers.some((c) => ['QUEUEING', 'PAYING'].includes(c.state)))
       return { position: GAME_CONFIG.cashierSpot, label: 'Serve here' };
+    if (ap1Enabled(state) && state.tutorialStep < 5 && state.shelves.tomato > 0)
+      return { position: departmentServicePosition(), label: 'Serve at the stand' };
     const carried = PRODUCTS.find(
       (p) => state.inventory[p.id] > 0 && state.shelves[p.id] < state.shelfCapacities[p.id],
     );

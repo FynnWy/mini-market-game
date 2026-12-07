@@ -1,3 +1,4 @@
+import { ap1Enabled } from '../data/departments';
 import { keyLabel } from '../data/movement';
 import { html, t } from '../../i18n';
 import { PRODUCTS } from '../data/products';
@@ -303,13 +304,18 @@ export class Hud {
     ];
     const waiting = state.customers.some((c) => ['QUEUEING', 'PAYING'].includes(c.state));
     const hint =
-      hints[
-        state.tutorialStep === 3 || state.tutorialStep === 4
-          ? waiting
-            ? 4
-            : 3
-          : Math.min(state.tutorialStep, hints.length - 1)
-      ];
+      ap1Enabled(state) && (state.tutorialStep === 3 || state.tutorialStep === 4) && !waiting
+        ? [
+            'Serve at the tomato stand',
+            'Step onto its circle to hand tomatoes to waiting shoppers. Restock as needed.',
+          ]
+        : hints[
+            state.tutorialStep === 3 || state.tutorialStep === 4
+              ? waiting
+                ? 4
+                : 3
+              : Math.min(state.tutorialStep, hints.length - 1)
+          ];
     const goal =
       pin ??
       (state.career.cashierStockLesson

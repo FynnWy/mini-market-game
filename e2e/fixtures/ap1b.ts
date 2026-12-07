@@ -12,7 +12,7 @@ import { queuePosition } from '../../src/game/systems/CustomerSystem';
 import { createInitialState } from '../../src/game/systems/SaveSystem';
 import type { CustomerData, GameEvent } from '../../src/game/types';
 import { DepartmentPanel } from '../../src/game/ui/DepartmentPanel';
-import type { DepartmentUpgrade, DepartmentView } from '../../src/game/ui/DepartmentPresentation';
+import type { DepartmentUpgrade, DepartmentView } from '../../src/game/data/departments';
 import { DepartmentTrigger } from '../../src/game/ui/DepartmentTrigger';
 
 const host = document.querySelector<HTMLElement>('#world')!;

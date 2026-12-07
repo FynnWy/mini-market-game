@@ -1,33 +1,36 @@
+import type { DepartmentView } from '../../data/departments';
 import { Group, Vector3, type Mesh, type MeshBasicMaterial, type Object3D } from 'three';
 import {
   departmentCondition,
   departmentCopy,
   type DepartmentLocale,
-  type DepartmentView,
 } from '../../ui/DepartmentPresentation';
 import { createCharacter, createProduce, type CharacterModel } from '../Models';
 import { block, label, material, PALETTE as C, ring, type WorldLabel } from './WorldKit';
 
 const STOCK_MODELS = 6;
 const SELLER_MODELS = 3;
-const STAGE_COLORS = [0x328768, 0x275f82, 0x815eab] as const;
+const STAGE_COLORS = [0x328768, 0x275f82, 0x815eab, 0xb8762f] as const;
 type Point = DepartmentView['position'];
 type Locate = (point: Point, height?: number) => Vector3;
 
 interface DisplayOptions {
   lowPower: boolean;
   reducedMotion: boolean;
+  pendingService?: boolean;
+  atService?: boolean;
 }
 
 interface Stand {
   root: Group;
   service: Group;
   trim: Mesh;
-  extension: Group;
+  extensions: Group[];
   stock: Group[];
   staff: CharacterModel[];
   heading: WorldLabel;
   queue: WorldLabel;
+  staffCount: WorldLabel;
   prompt: WorldLabel;
   serviceRing: Mesh;
   stage: number;
@@ -63,7 +66,10 @@ export class DepartmentDisplays {
     }
     const stage = Math.min(STAGE_COLORS.length - 1, Math.max(0, view.developmentStage - 1));
     stand.trim.material = material(STAGE_COLORS[stage]);
-    stand.extension.visible = stage > 0;
+    stand.root.userData.developmentStage = view.developmentStage;
+    stand.extensions.forEach((group, index) => {
+      group.visible = stage > index;
+    });
     const age = (time - stand.developedAt) / 320;
     stand.trim.scale.y =
       !options.reducedMotion && age < 1 ? 0.12 + Math.sin(age * Math.PI) * 0.035 : 0.12;
@@ -104,9 +110,27 @@ export class DepartmentDisplays {
         .join(' · ');
       stand.queue.setText(queue, '#ffffff', view.stock === 0 ? '#923c26' : '#27614c');
     }
-    stand.service.visible = condition === 'serve' || condition === 'help';
-    stand.prompt.object.visible = condition !== 'ready';
-    if (stand.service.visible) stand.prompt.setText(this.copy[condition]);
+    stand.staffCount.object.visible = view.staffCount > 0;
+    if (view.staffCount) stand.staffCount.setText(this.copy.staff(view.staffCount));
+
+    stand.service.visible = Boolean(
+      view.stock && (view.waitingCustomers || view.activeServices || options.pendingService),
+    );
+    if (stand.service.visible) {
+      const assisting = options.atService && view.activeServices > 0;
+      const prompt = view.staffCount
+        ? assisting
+          ? this.copy.helpingHere
+          : this.copy.help
+        : assisting
+          ? this.copy.servingHere
+          : this.copy.serve;
+      stand.prompt.setText(
+        prompt,
+        assisting ? '#fffdf5' : '#684814',
+        assisting ? '#27614c' : '#fff0bd',
+      );
+    }
     if (condition === 'restock') stand.heading.setText(this.copy.restock, '#fffdf5', '#923c26');
     else stand.heading.setText(this.copy.title);
     const pulse =
@@ -121,7 +145,7 @@ export class DepartmentDisplays {
     if (!stand) return;
     stand.root.removeFromParent();
     stand.service.removeFromParent();
-    for (const { object } of [stand.heading, stand.queue, stand.prompt]) {
+    for (const { object } of [stand.heading, stand.queue, stand.staffCount, stand.prompt]) {
       const surface = object.material as MeshBasicMaterial;
       surface.map?.dispose();
       surface.dispose();
@@ -140,10 +164,18 @@ export class DepartmentDisplays {
     block(root, 0, 0.24, 0, 1.45, 0.48, 0.72, C.wood);
     block(root, 0, 0.5, 0, 1.55, 0.1, 0.77, C.cream);
     const trim = block(root, 0, 0.37, 0.36, 1.46, 0.12, 0.055, STAGE_COLORS[0]);
-    const extension = new Group();
-    root.add(extension);
-    block(extension, -0.61, 0.62, -0.21, 0.19, 0.14, 0.3, C.wood);
-    block(extension, 0.61, 0.62, -0.21, 0.19, 0.14, 0.3, C.wood);
+    const extensions = [new Group(), new Group(), new Group()];
+    extensions.forEach((group, index) => {
+      group.name = `department-tomato-stage-${index + 2}`;
+      root.add(group);
+    });
+    const [trays, raisedDisplay, counterPanels] = extensions;
+    block(trays, -0.61, 0.62, -0.21, 0.19, 0.14, 0.3, C.wood);
+    block(trays, 0.61, 0.62, -0.21, 0.19, 0.14, 0.3, C.wood);
+    block(raisedDisplay, 0, 0.63, -0.2, 0.84, 0.12, 0.27, C.wood);
+    block(raisedDisplay, 0, 0.7, -0.31, 0.84, 0.1, 0.06, STAGE_COLORS[2]);
+    for (const x of [-0.48, 0, 0.48])
+      block(counterPanels, x, 0.22, 0.363, 0.37, 0.23, 0.04, STAGE_COLORS[3]);
     const stock = Array.from({ length: STOCK_MODELS }, (_, index) => {
       const item = createProduce('tomato');
       item.name = 'department-stock-item';
@@ -178,18 +210,27 @@ export class DepartmentDisplays {
       background: '#fff0bd',
       foreground: '#684814',
     });
-    prompt.object.position.y = 0.17;
+    prompt.object.position.set(0.71, 0.25, 0.04);
+    const staffCount = label(root, '', 0.91, 0.15, {
+      id: 'department:tomato:staff-count',
+      kind: 'status',
+      mount: 'billboard',
+      background: '#fffaf0',
+      foreground: '#234c3b',
+    });
+    staffCount.object.position.set(0.66, 1.14, -0.32);
     const serviceRing = ring(service, 0.31, C.gold);
     serviceRing.name = 'department-service-ring';
     return {
       root,
       service,
       trim,
-      extension,
+      extensions,
       stock,
       staff: [],
       heading,
       queue,
+      staffCount,
       prompt,
       serviceRing,
       stage,

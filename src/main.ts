@@ -3,6 +3,8 @@ import { loadPlayerArt } from './game/rendering/PlayerCharacter';
 import { loadMarketArt } from './game/rendering/MarketArt';
 import { confirmAction } from './game/ui/ConfirmDialog';
 import '../styles/main.css';
+import '../styles/department-panel.css';
+import { ap1Enabled } from './game/data/departments';
 import { AccountController } from './auth/AccountController';
 import { helpContent } from './game/ui/HelpPanel';
 import { AuthClient } from './auth/AuthClient';
@@ -11,6 +13,8 @@ import { MACHINES, equipmentSpeed } from './game/data/machines';
 import { plotCount, PRODUCTS } from './game/data/products';
 import {
   playerLevel,
+  startCarts,
+  cartCapacity,
   UPGRADES,
   upgradeAvailable,
   upgradeById,
@@ -27,7 +31,7 @@ import {
 } from './game/data/upgrades';
 import { formatLedger, formatMoney } from './game/data/currency';
 import { accountantCapacity, accountantTripCapacity } from './game/data/office';
-import { helperSpeedMultiplier } from './game/systems/WorkerSystem';
+import { helperCapacity, helperSpeedMultiplier } from './game/systems/WorkerSystem';
 import { GameRuntime } from './game/GameRuntime';
 import { AudioManager } from './game/managers/AudioManager';
 import { GameEngine } from './game/systems/GameEngine';
@@ -58,16 +62,19 @@ await initializeLanguage();
 document.querySelector('#app')!.textContent = t('Opening the market…');
 await Promise.all([loadMarketArt(), loadPlayerArt()]);
 
+const ap1Test = import.meta.env.MODE === 'ap1-test';
+const saveKey = ap1Test ? `${GAME_CONFIG.saveKey}.ap1` : GAME_CONFIG.saveKey;
+if (ap1Test) document.title = 'Mini Market · AP1 Playtest';
 const save = new SaveSystem({
-  read: () => localStorage.getItem(GAME_CONFIG.saveKey),
-  write: (value) => localStorage.setItem(GAME_CONFIG.saveKey, value),
-  clear: () => localStorage.removeItem(GAME_CONFIG.saveKey),
-  backup: (value) => localStorage.setItem(`${GAME_CONFIG.saveKey}.backup`, value),
-  readBackup: () => localStorage.getItem(`${GAME_CONFIG.saveKey}.backup`),
-  backupRecovery: (value) => localStorage.setItem(`${GAME_CONFIG.saveKey}.recovery`, value),
-  readRecovery: () => localStorage.getItem(`${GAME_CONFIG.saveKey}.recovery`),
+  read: () => localStorage.getItem(saveKey),
+  write: (value) => localStorage.setItem(saveKey, value),
+  clear: () => localStorage.removeItem(saveKey),
+  backup: (value) => localStorage.setItem(`${saveKey}.backup`, value),
+  readBackup: () => localStorage.getItem(`${saveKey}.backup`),
+  backupRecovery: (value) => localStorage.setItem(`${saveKey}.recovery`, value),
+  readRecovery: () => localStorage.getItem(`${saveKey}.recovery`),
 });
-const engine = new GameEngine(save.load());
+const engine = new GameEngine(save.load(), { ap1: ap1Test });
 const audio = new AudioManager();
 audio.setEnabled(engine.state.soundEnabled);
 audio.setVolumes(engine.state.effectsVolume, engine.state.musicVolume);
@@ -75,6 +82,7 @@ let paused = false;
 let ready = false;
 let dialogWasPaused = false;
 let managementWasPaused = false;
+let departmentWasPaused = false;
 let managementSessionActive = false;
 type ManagementCategory = UpgradeDefinition['category'] | 'goals';
 let managementCategory: ManagementCategory = 'store';
@@ -98,6 +106,20 @@ try {
     audio,
     hud,
     refreshMenus: refreshManagement,
+    departmentDialog: ap1Test
+      ? {
+          opened: () => {
+            if (!ready || document.querySelector('dialog[open]')) return false;
+            departmentWasPaused = paused;
+            setPaused(true);
+            return true;
+          },
+          closed: () => {
+            if (!departmentWasPaused) setPaused(false);
+            else document.querySelector<HTMLButtonElement>('#resume-button')!.focus();
+          },
+        }
+      : undefined,
   });
   ready = true;
   document.querySelector('#loading')!.remove();
@@ -114,7 +136,7 @@ try {
 const accountController = new AccountController(
   document.querySelector<HTMLDialogElement>('#account-dialog')!,
   document.querySelector<HTMLButtonElement>('#account-button')!,
-  new AuthClient(import.meta.env.VITE_API_URL ?? ''),
+  new AuthClient(ap1Test ? '' : (import.meta.env.VITE_API_URL ?? '')),
   {
     opened: () => {
       accountWasPaused = paused;
@@ -335,10 +357,11 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
         'Add four spaces to every shelf at player levels 3, 10, 20, 30 and 40. Maximum: 8 rows, 32 items. Keep your existing stock.';
       break;
     case 'carts':
-      result.current = `${GAME_CONFIG.customerStartCarts + level} carts`;
-      result.next = `${GAME_CONFIG.customerStartCarts + next} carts`;
-      result.detail =
-        'Start with 3 carts and buy one more at a time. After 10 carts, unlock another every two player levels from level 20. Reach 50 carts at player level 98.';
+      result.current = `${cartCapacity(state)} carts`;
+      result.next = `${Math.min(GAME_CONFIG.customerMax, startCarts(state) + next)} carts`;
+      result.detail = ap1Enabled(state)
+        ? `${startCarts(state)} base carts with current expansion. Buy one extra cart to admit another shopper.`
+        : 'Start with 3 carts and buy one more at a time. After 10 carts, unlock another every two player levels from level 20. Reach 50 carts at player level 98.';
       break;
     case 'expansion': {
       const areas = [
@@ -390,11 +413,12 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
         'Hire up to 20 helpers. After the first three, another hire unlocks every five player levels, starting at level 15. They harvest, process and restock.';
       break;
     case 'helperCapacity':
-      result.current = `${GAME_CONFIG.helperCapacities[level]} items each`;
-      result.next = `${GAME_CONFIG.helperCapacities[next]} items each`;
+      result.current = `${helperCapacity(state)} items each`;
+      result.next = `${helperCapacity({ ...state, upgrades: { ...state.upgrades, helperCapacity: next } })} items each`;
       result.level = `LEVEL ${level + 1} / ${upgrade.maxLevel + 1}`;
-      result.detail =
-        'Thirty carrying levels: start with 2 items, then add one space per level for every helper, up to 31 items.';
+      result.detail = ap1Enabled(state)
+        ? 'Each upgrade adds one space to every helper’s basket.'
+        : 'Thirty carrying levels: start with 2 items, then add one space per level for every helper, up to 31 items.';
       break;
     case 'helperSpeed':
       result.current = `${helperSpeedMultiplier(level).toFixed(2)}× speed`;
@@ -478,7 +502,8 @@ function upgradeRequirement(upgrade: UpgradeDefinition): string {
 }
 
 function milestoneReward(id: UpgradeId, tier: number): string {
-  if (id === 'carts') return `${GAME_CONFIG.customerStartCarts + tier} carts`;
+  if (id === 'carts')
+    return `${Math.min(GAME_CONFIG.customerMax, startCarts(engine.state) + tier)} carts`;
   if (id === 'shelf')
     return `${shelfRows(tier)} shelf rows (${shelfRows(tier) * SHELF_COLUMNS} items)`;
   if (id === 'inventory') return `${GAME_CONFIG.playerStartCapacity + tier * 4}-item basket`;
@@ -756,8 +781,9 @@ managementDialog.addEventListener('click', async (event) => {
     if (save.lastError)
       managementMessage = `${upgradeById(id).name} upgraded. Saving is unavailable; keep this tab open.`;
     else if (id === 'cashier' && engine.state.upgrades.cashier === 1)
-      managementMessage =
-        'Your cashier is on duty. Restock a shelf while they serve, then collect the cash.';
+      managementMessage = ap1Enabled(engine.state)
+        ? 'Your cashier is on duty. Stand beside checkout to help them serve faster.'
+        : 'Your cashier is on duty. Restock a shelf while they serve, then collect the cash.';
     hud.announce(managementMessage);
   }
   renderManagement();

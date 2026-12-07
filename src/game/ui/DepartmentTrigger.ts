@@ -1,9 +1,6 @@
+import type { DepartmentView } from '../data/departments';
 import { DepartmentPanel } from './DepartmentPanel';
-import {
-  departmentCopy,
-  type DepartmentLocale,
-  type DepartmentView,
-} from './DepartmentPresentation';
+import { departmentCopy, type DepartmentLocale } from './DepartmentPresentation';
 
 type Anchor = { x: number; y: number; visible: boolean };
 
@@ -12,7 +9,12 @@ export class DepartmentTrigger {
   readonly element = document.createElement('button');
   private view?: DepartmentView;
 
-  constructor(host: HTMLElement, panel: DepartmentPanel, locale: DepartmentLocale = 'en') {
+  constructor(
+    host: HTMLElement,
+    panel: DepartmentPanel,
+    locale: DepartmentLocale = 'en',
+    beforeOpen: () => boolean = () => true,
+  ) {
     const { title, upgrade } = departmentCopy[locale];
     this.element.type = 'button';
     this.element.className = 'department-trigger';
@@ -21,7 +23,7 @@ export class DepartmentTrigger {
     this.element.setAttribute('aria-haspopup', 'dialog');
     this.element.hidden = true;
     this.element.onclick = () => {
-      if (this.view) panel.show(this.view, this.element);
+      if (this.view && beforeOpen()) panel.show(this.view, this.element);
     };
     host.append(this.element);
   }

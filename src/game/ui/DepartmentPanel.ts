@@ -1,11 +1,13 @@
+import type {
+  DepartmentCommandResult,
+  DepartmentUpgrade,
+  DepartmentView,
+} from '../data/departments';
 import { formatMoney } from '../data/currency';
 import {
   departmentCondition,
   departmentCopy,
-  type DepartmentCommandResult,
   type DepartmentLocale,
-  type DepartmentUpgrade,
-  type DepartmentView,
 } from './DepartmentPresentation';
 
 const UPGRADE_KINDS = ['quality', 'staff', 'speed'] as const;

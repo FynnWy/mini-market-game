@@ -132,7 +132,7 @@ export class StoreDisplays {
       .map((item) => item.getWorldPosition(new Vector3()));
   }
 
-  update(state: GameState, time: number): void {
+  update(state: GameState, time: number, tomatoStand = false, tomatoServiceCue = false): void {
     const playerHasRoom = itemCount(state.inventory) < state.inventoryCapacity;
     this.yards.forEach(({ floor, product }) => {
       floor.visible = shelfBuilt(state, product);
@@ -145,12 +145,14 @@ export class StoreDisplays {
       }
       const visual = this.products.get(product.id)!;
       const unlocked = state.unlockedProducts.includes(product.id);
-      visual.shelf.visible = areaOpen;
+      const replaceShelf = tomatoStand && product.id === 'tomato';
+      visual.shelf.visible = areaOpen && !replaceShelf;
       if (areaOpen) this.resizeShelf(visual, product, shelfRows(state.upgrades.shelf));
       this.updateStand(
         visual.stand,
         areaOpen &&
           unlocked &&
+          !(replaceShelf && tomatoServiceCue) &&
           state.inventory[product.id] > 0 &&
           state.shelves[product.id] < state.shelfCapacities[product.id],
         state.player,
