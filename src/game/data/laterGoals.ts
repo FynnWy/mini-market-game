@@ -129,9 +129,22 @@ const everyStageGoal = (stage: number, title: string, money: number, xp: number)
       : 0,
   englishOnly: true,
 });
+/**
+ * Booked sales of an AP2 market: everything earned minus the AP2 goal rewards it claimed. AP2
+ * sales goals count only this, so a goal reward never brings the next sales goal (and its
+ * reward) closer: the feedback loop decision D11 asks to rule out.
+ */
+export const ap2BookedSales = (s: GameState): number =>
+  s.totalEarned -
+  AP2_MILESTONES.reduce(
+    (sum, goal) => (s.career.claimed.includes(goal.id) ? sum + goal.rewardMoney : sum),
+    0,
+  );
 const ap2Earned = (amount: number, title: string, money: number, xp: number) => ({
   ...earnedGoal(amount, title, money, xp),
   id: `ap2-earned-${amount}`,
+  description: `Sell ${formatMoney(amount)} worth of goods. Goal rewards do not count.`,
+  progress: (s: GameState) => ap2BookedSales(s) / amount,
 });
 const ap2Orders = (orders: number, title: string, money: number, xp: number) => ({
   ...ordersGoal(orders, title, money, xp),
@@ -140,40 +153,42 @@ const ap2Orders = (orders: number, title: string, money: number, xp: number) => 
 
 /**
  * AP2 markets replace the Premium brand goals and their brand-scale rewards (decision D11).
- * Department goals reward development; money rewards are about three minutes of the income
- * the production-code simulation measures when a goal is usually reached, as fixed amounts,
- * so a reward never grows with the market it speeds up (docs/AP2A_DEPARTMENT_ECONOMY.md §8).
+ * Each money reward is a fixed amount of about one minute of the income the production-code
+ * simulation books when the goal is reached without department rewards; the list is in that
+ * order. Fixed amounts never grow with the market they speed up, sales goals ignore rewards
+ * (`ap2BookedSales`), and the simulation with rewards claimed shows the lead they give fading
+ * (docs/AP2A_DEPARTMENT_ECONOMY.md §8).
  */
 export const AP2_MILESTONES: BusinessMilestone[] = [
-  ordersGoal(100, 'A hundred happy baskets', 1500, 150),
-  bestQualityGoal(AP2_CURVES.milestones[0], 'A department develops', 1500, 200),
+  ordersGoal(100, 'A hundred happy baskets', 500, 150),
+  bestQualityGoal(AP2_CURVES.milestones[0], 'A department develops', 500, 200),
   {
     id: 'full-market',
     title: 'The full market',
     description: 'Open all four departments.',
-    rewardMoney: 75_000,
+    rewardMoney: 25_000,
     rewardXp: 400,
     progress: (s) => s.upgrades.expansion / 4,
     englishOnly: true,
   },
-  bestQualityGoal(50, 'Known for quality', 100_000, 500),
+  bestQualityGoal(50, 'Known for quality', 33_000, 500),
   {
     id: 'made-here',
     title: 'Everything made here',
     description: 'Build all seven machines.',
-    rewardMoney: 200_000,
+    rewardMoney: 65_000,
     rewardXp: 600,
     progress: (s) => MACHINES.filter((m) => s.upgrades[m.upgrade] > 0).length / MACHINES.length,
     englishOnly: true,
   },
-  everyStageGoal(3, 'Every department grows', 200_000, 800),
-  ap2Earned(1e6, 'Your first million', 375_000, 500),
-  ap2Orders(1000, 'A thousand baskets', 550_000, 800),
+  everyStageGoal(3, 'Every department grows', 70_000, 800),
+  ap2Earned(1e6, 'Your first million', 125_000, 500),
+  ap2Orders(1000, 'A thousand baskets', 190_000, 800),
   {
     id: 'ap2-two-lanes',
     title: 'Two lanes open',
     description: 'Open the second checkout.',
-    rewardMoney: 1_000_000,
+    rewardMoney: 330_000,
     rewardXp: 1000,
     progress: (s) => s.upgrades.secondCashier,
     englishOnly: true,
@@ -192,13 +207,13 @@ export const AP2_MILESTONES: BusinessMilestone[] = [
         : 0,
     englishOnly: true,
   },
-  bestQualityGoal(100, 'Market landmark', 1_600_000, 1000),
-  everyStageGoal(6, 'A market of specialists', 5_500_000, 1500),
-  ap2Earned(1e8, 'A hundred million', 13_500_000, 1200),
-  ap2Orders(5000, 'Five thousand baskets', 37_500_000, 2500),
-  bestQualityGoal(250, 'Famous department', 60_000_000, 2500),
-  ap2Earned(1e10, 'Ten billion', 375_000_000, 3000),
-  bestQualityGoal(AP2_CURVES.maxQuality, 'Legendary department', 1_000_000_000, 5000),
+  bestQualityGoal(100, 'Market landmark', 530_000, 1000),
+  everyStageGoal(6, 'A market of specialists', 1_900_000, 1500),
+  ap2Earned(1e8, 'A hundred million', 4_500_000, 1200),
+  ap2Orders(5000, 'Five thousand baskets', 12_500_000, 2500),
+  bestQualityGoal(250, 'Famous department', 20_000_000, 2500),
+  ap2Earned(1e10, 'Ten billion', 125_000_000, 3000),
+  bestQualityGoal(AP2_CURVES.maxQuality, 'Legendary department', 300_000_000, 5000),
 ];
 
 /**

@@ -26,6 +26,7 @@ import {
 } from '../src/game/data/departmentEconomy';
 import { DEPARTMENT_CONFIG, type DepartmentView } from '../src/game/data/departments';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
+import { ap2BookedSales } from '../src/game/data/laterGoals';
 import { queueSlot, shopperSpot, standSpot } from '../src/game/data/layout';
 import { accountantCapacity } from '../src/game/data/office';
 import { PRODUCTS, emptyItems, productById } from '../src/game/data/products';
@@ -726,6 +727,26 @@ describe('AP2 goals', () => {
     expect(engine.career.claimMilestone('ap2-quality-10')).toBe(false);
     const flight = new GameEngine();
     expect(flight.career.claimMilestone('ap2-quality-10')).toBe(false);
+  });
+
+  it('count booked sales for sales goals, never goal rewards (D11 feedback check)', () => {
+    const { engine, state } = market();
+    const million = AP2_BUSINESS_MILESTONES.find((m) => m.id === 'ap2-earned-1000000')!;
+    state.ap2!.departments.tomato.quality = 100;
+    state.totalEarned = 999_000;
+    expect(engine.career.claimMilestone('ap2-quality-100')).toBe(true);
+    expect(engine.career.claimMilestone('ap2-quality-10')).toBe(true);
+    // Rewards are money and count as earned, but not as sales.
+    expect(state.totalEarned).toBeGreaterThan(1_000_000);
+    expect(ap2BookedSales(state)).toBe(999_000);
+    expect(million.progress(state)).toBeLessThan(1);
+    expect(engine.career.claimMilestone(million.id)).toBe(false);
+    state.totalEarned += 1000;
+    expect(million.progress(state)).toBeGreaterThanOrEqual(1);
+    // Every reward is a fixed amount: it does not grow with the market that reaches it.
+    const reward = million.rewardMoney;
+    state.totalEarned *= 1000;
+    expect(million.rewardMoney).toBe(reward);
   });
 
   it('point the goal card at a department stand, never at Premium brand', () => {

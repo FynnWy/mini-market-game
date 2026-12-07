@@ -143,7 +143,11 @@ interface Run {
 }
 
 const SALES_THRESHOLDS = [1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10] as const;
-const CHECKPOINTS = [5, 10, 20, 30, 60, 120, 240, 480] as const;
+/** `AP2_SIM_QUICK=1`: a ten-minute dry run of the whole report, to check its code paths. */
+const QUICK = process.env.AP2_SIM_QUICK === '1';
+const CHECKPOINTS: readonly number[] = QUICK ? [5, 10] : [5, 10, 20, 30, 60, 120, 240, 480];
+const SNAPSHOTS: readonly number[] = QUICK ? [10] : [20, 60, 240, 480];
+const BASELINE: readonly number[] = QUICK ? [5, 10] : [5, 10, 20, 30, 60];
 
 function runScenario(
   name: string,
@@ -355,7 +359,7 @@ function writeReport(): void {
       'Automation, goal rewards claimed',
       { mode: 'automation', claimGoals: true },
       CHECKPOINTS,
-      [20, 60, 240, 480],
+      SNAPSHOTS,
     ),
   };
   const lines: string[] = ['# AP2 simulation report (production code)', ''];
@@ -546,7 +550,7 @@ function writeReport(): void {
   const baseRows: string[][] = [];
   let before = 0;
   let lastEarned = 0;
-  for (const minute of [5, 10, 20, 30, 60]) {
+  for (const minute of BASELINE) {
     // playMarket runs until this game time (an end time, not a duration).
     const report = playMarket({ durationMs: minute * 60_000, engine: baseline, bottlenecks: true });
     const state = baseline.state;
