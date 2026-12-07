@@ -1,3 +1,4 @@
+import { ap1Enabled } from '../../data/departments';
 import { Group, Mesh, MeshBasicMaterial, RingGeometry, SphereGeometry, Vector3 } from 'three';
 import type { Scene } from 'three';
 import { CASH_POINTS, cashPointOpen, cashLabelAmount } from '../../data/cashPoints';
@@ -17,7 +18,7 @@ const world = (point: Vec2, height = 0) =>
 export class CashSecurityDisplays {
   private readonly stacks = new Map<
     CashPointId,
-    { root: Group; pile: CashPile; status: WorldLabel; spot: Mesh; shownAmount: number }
+    { root: Group; tray: Mesh; pile: CashPile; status: WorldLabel; spot: Mesh; shownAmount: number }
   >();
   private readonly capture: Mesh;
   private readonly net = new Group();
@@ -58,20 +59,23 @@ export class CashSecurityDisplays {
     this.net.visible = false;
   }
 
-  private createStack(id: CashPointId, position: Vec2): void {
+  private createStack(id: CashPointId, position: Vec2, arcade: boolean): void {
     const root = new Group();
     root.name = `cash-stack-${id}`;
     root.position.copy(world(position));
     this.scene.add(root);
-    block(root, 0, 0.08, 0, 0.76, 0.09, 0.48, C.wood);
+    const tray = arcade
+      ? block(root, 0, 0.082, 0, 0.93, 0.045, 0.52, 0x275f48)
+      : block(root, 0, 0.08, 0, 0.76, 0.09, 0.48, C.wood);
+    tray.name = 'checkout-cash-tray';
     const pile = new CashPile(root, 'checkout-banknotes', {
-      capacity: 12,
+      capacity: arcade ? 16 : 12,
       columns: 2,
       rows: 1,
-      growthUnit: 5,
-      minimumNotes: 3,
-      base: CHECKOUT_TRAY_HEIGHT,
-      scale: 1.22,
+      growthUnit: arcade ? 2 : 5,
+      minimumNotes: arcade ? 4 : 3,
+      base: arcade ? 0.107 : CHECKOUT_TRAY_HEIGHT,
+      scale: arcade ? 1.72 : 1.22,
     });
     const spot = ring(root, GAME_CONFIG.cashCollectRadius / 100, C.gold, 0.035);
     spot.position.y = 0.075;
@@ -85,18 +89,20 @@ export class CashSecurityDisplays {
     status.object.position.set(-0.63, 0.34, -0.05);
     status.object.rotation.x = -0.55;
     status.object.visible = false;
-    this.stacks.set(id, { root, pile, status, spot, shownAmount: 0 });
+    this.stacks.set(id, { root, tray, pile, status, spot, shownAmount: 0 });
   }
 
   update(state: GameState, time: number, rewards: RewardEffects): void {
+    const arcade = ap1Enabled(state);
     for (const { id, position } of CASH_POINTS) {
-      if (cashPointOpen(state, id) && !this.stacks.has(id)) this.createStack(id, position);
+      if (cashPointOpen(state, id) && !this.stacks.has(id)) this.createStack(id, position, arcade);
       const visual = this.stacks.get(id);
       if (!visual) continue;
       visual.root.visible = cashPointOpen(state, id);
       const cash = state.cashStacks[id];
       const { amount, lift } = rewards.pile(id, cash.amount, time);
-      visual.pile.update(amount, lift);
+      visual.pile.update(amount, lift, arcade && state.lowPower ? 10 : undefined);
+      visual.tray.visible = !arcade || amount > 0;
       visual.spot.visible = cash.amount > 0;
       if (amount !== visual.shownAmount) {
         visual.shownAmount = amount;

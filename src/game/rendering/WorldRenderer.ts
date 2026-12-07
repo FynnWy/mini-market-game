@@ -211,7 +211,10 @@ export class WorldRenderer {
   private lowPower = false;
   private brand?: WorldLabel;
 
-  constructor(private readonly host: HTMLElement) {
+  constructor(
+    private readonly host: HTMLElement,
+    arcade = false,
+  ) {
     this.renderer = new WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -231,7 +234,7 @@ export class WorldRenderer {
     sun.castShadow = false;
     this.scene.add(sun);
     this.drawEnvironment();
-    this.drawMarket();
+    this.drawMarket(arcade);
     this.trashProgress = this.drawTrashBin();
     this.batchStaticWorld();
     this.rewards = new RewardEffects(this.scene);
@@ -623,8 +626,14 @@ export class WorldRenderer {
       (1 - Math.exp(-Math.min(100, Math.max(0, deltaMs)) / 120));
     this.storeDoorLeft.position.x = -0.34 - this.storeDoorOpen * 0.62;
     this.storeDoorRight.position.x = 0.34 + this.storeDoorOpen * 0.62;
-    this.displays.update(state, timeMs, Boolean(department), serviceCue);
-    this.purchasePads.update(state, pads, deltaMs);
+    this.displays.update(
+      state,
+      timeMs,
+      Boolean(department),
+      serviceCue,
+      this.departmentReducedMotion,
+    );
+    this.purchasePads.update(state, pads, deltaMs, this.departmentReducedMotion);
     while (this.workers.length < state.workers.length) {
       const model = createCharacter(
         'cashier',
@@ -969,6 +978,7 @@ export class WorldRenderer {
     const uncollected = CASH_POINTS.find(({ id }) => state.cashStacks[id].amount > 0);
     if (uncollected && state.tutorialStep >= 5) destination = uncollected.position;
     if (state.office.vault > 0) destination = OFFICE.vaultCollect;
+    if (ap1Enabled(state)) destination = undefined;
     if (
       state.security.thief &&
       ['APPROACHING', 'STEALING', 'FLEEING'].includes(state.security.thief.phase)
@@ -1058,7 +1068,7 @@ export class WorldRenderer {
     });
   }
 
-  private drawMarket(): void {
+  private drawMarket(arcade: boolean): void {
     const bounds = GAME_CONFIG.storeBounds;
     const center = toWorld({
       x: (bounds.left + bounds.right) / 2,
@@ -1067,13 +1077,14 @@ export class WorldRenderer {
     block(this.scene, center.x, -0.015, center.z, 20, 0.12, 9.7, C.cream).name =
       'compact-store-floor';
     block(this.scene, center.x, 0.05, center.z, 19.8, 0.015, 9.5, C.tile);
+    const grout = arcade ? 0xebe7db : C.grout;
     for (let x = 130; x < 2090; x += 55) {
       const p = toWorld({ x, y: 615 });
-      block(this.scene, p.x, 0.062, p.z, 0.01, 0.009, 9.45, C.grout, false);
+      block(this.scene, p.x, 0.062, p.z, 0.01, 0.009, 9.45, grout, false);
     }
     for (let y = 150; y < 1090; y += 55) {
       const p = toWorld({ x: 1100, y });
-      block(this.scene, p.x, 0.062, p.z, 19.8, 0.009, 0.01, C.grout, false);
+      block(this.scene, p.x, 0.062, p.z, 19.8, 0.009, 0.01, grout, false);
     }
     for (const wall of STORE_WALLS) {
       const p = toWorld({ x: (wall.left + wall.right) / 2, y: (wall.top + wall.bottom) / 2 });

@@ -29,6 +29,7 @@ export class Hud {
   private cashPulse?: Animation;
   private inventory: HTMLElement;
   private hint: HTMLElement;
+  private gameFrame: HTMLElement;
   private basketCount: HTMLElement;
   private saveLabel: HTMLElement;
   private soundButton: HTMLButtonElement;
@@ -89,6 +90,7 @@ export class Hud {
     this.coin = root.querySelector('.money-card .coin')!;
     this.inventory = root.querySelector('#inventory-items')!;
     this.hint = root.querySelector('#objective-text')!;
+    this.gameFrame = root.querySelector('#game-frame')!;
     this.basketCount = root.querySelector('#basket-count')!;
     this.saveLabel = root.querySelector('#save-label')!;
     this.soundButton = root.querySelector('#sound-button')!;
@@ -120,6 +122,10 @@ export class Hud {
       );
       root.querySelector<HTMLElement>('#game-canvas')!.focus({ preventScroll: true });
     });
+  }
+
+  get hasContextHint(): boolean {
+    return this.gameFrame.classList.contains('arcade-ap1') && !this.hint.parentElement!.hidden;
   }
 
   deferCash(amount: number, landsAt: number): void {
@@ -222,6 +228,11 @@ export class Hud {
         state.player.y - GAME_CONFIG.driveThroughPlayerSpot.y,
       ) < 85;
     const pin = pinnedGoalView(state);
+    const arcade = ap1Enabled(state);
+    const contextHint = atVaultDoor || nearVault || nearTrash || nearDriveThrough;
+    this.gameFrame.classList.toggle('arcade-ap1', arcade);
+    this.hint.parentElement!.hidden = arcade && !pin && !contextHint;
+    this.hint.parentElement!.classList.toggle('local-hint', contextHint);
     const key = [
       state.career.cashierStockLesson,
       pin?.title,

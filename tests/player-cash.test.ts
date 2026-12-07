@@ -17,7 +17,7 @@ describe('AP1 player cash', () => {
     expect(heights[2]).toBeGreaterThan(heights[1]);
     expect(heights[5]).toBeGreaterThan(heights[4]);
     expect(heights).toEqual([...heights].sort((a, b) => a - b));
-    expect(heights.at(-1)).toBeLessThan(0.5);
+    expect(heights.at(-1)).toBeLessThan(0.8);
     for (const tier of MONEY_TIERS) {
       expect(playerCashShape(tier.value, false).tier).toBe(tier);
       expect(playerCashShape(tier.value, false).count).toBeLessThanOrEqual(8);

@@ -5,7 +5,8 @@ import { CashModels, noteHeight } from './CashVisuals';
 const MAX_NOTES = 8;
 const LOW_POWER_NOTES = 5;
 const SETTLE_MS = 220;
-const SCALE = 0.94;
+const SCALE = 1.48;
+const VERTICAL_SCALE = 1.65;
 
 interface StackShape {
   height: number;
@@ -18,7 +19,8 @@ export function playerCashShape(amount: number, lowPower: boolean): StackShape {
   const tier = moneyTier(valid ? amount : 0);
   // Give early earnings visible growth, then compress the span between currency tiers.
   const height = valid
-    ? Math.min(
+    ? VERTICAL_SCALE *
+      Math.min(
         0.46,
         0.045 +
           0.022 * Math.log2(1 + Math.min(amount, 1000) / 5) +
@@ -53,7 +55,7 @@ export class PlayerCash {
   private started = 0;
 
   constructor(parent: Object3D) {
-    this.anchor.position.set(-0.275, 0.22, 0.045);
+    this.anchor.position.set(-0.36, 0.19, -0.035);
     this.stack.name = 'player-cash-stack';
     this.stack.visible = false;
     this.anchor.add(this.stack);
