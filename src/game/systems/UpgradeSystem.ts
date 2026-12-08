@@ -1,5 +1,6 @@
 import { GAME_CONFIG } from '../data/gameConfig';
 import { departmentExtraStock } from '../data/departments';
+import { ap2ExtraStock, syncAp2Departments } from '../data/departmentEconomy';
 import { PRODUCTS, emptyItems } from '../data/products';
 import { helperHubPosition, upgradeFeedbackPosition } from '../data/layout';
 import {
@@ -7,6 +8,7 @@ import {
   upgradeById,
   upgradeAvailable,
   upgradeCost,
+  brandRetired,
   requiredPlayerLevel,
   requiredOrders,
   playerLevel,
@@ -48,13 +50,19 @@ export function applyUpgradeEffects(state: GameState): void {
   for (const product of PRODUCTS)
     state.shelfCapacities[product.id] =
       product.shelfCapacity + state.upgrades.shelf * SHELF_COLUMNS;
-  // AP1 quality stages enlarge the tomato stand; default saves have no extra space.
-  state.shelfCapacities.tomato += departmentExtraStock(state.departments.tomato);
+  // AP2: department stages enlarge every stand of the department. AP1: quality stages
+  // enlarge the tomato stand; default saves have no extra space.
+  if (state.ap2)
+    for (const product of PRODUCTS)
+      state.shelfCapacities[product.id] += ap2ExtraStock(state, product.id) ?? 0;
+  else state.shelfCapacities.tomato += departmentExtraStock(state.departments.tomato);
   state.unlockedProducts = PRODUCTS.filter(
     (product) =>
       product.area <= state.upgrades.expansion &&
       (!product.unlockUpgrade || state.upgrades[product.unlockUpgrade] > 0),
   ).map((product) => product.id);
+  // AP2: a department opens with its first stand and brings its starting sellers.
+  syncAp2Departments(state);
   state.cashier = state.upgrades.cashier > 0;
   syncWorkers(state);
   refreshFarmTotals(state);
@@ -75,8 +83,9 @@ export class UpgradeSystem {
     if (!upgradeAvailable(this.state, id)) {
       this.emit({
         type: 'notice',
-        text:
-          playerLevel(this.state.xp) < requiredPlayerLevel(this.state, id)
+        text: brandRetired(this.state, id)
+          ? 'Departments set the prices in this market; Premium brand is retired'
+          : playerLevel(this.state.xp) < requiredPlayerLevel(this.state, id)
             ? `Reach player level ${requiredPlayerLevel(this.state, id)} to unlock this upgrade`
             : this.state.totalServed < requiredOrders(this.state, id)
               ? `Complete ${requiredOrders(this.state, id)} paid orders before opening this service`

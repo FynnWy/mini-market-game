@@ -48,6 +48,8 @@ import type {
   DepartmentUpgrade,
   DepartmentView,
 } from '../data/departments';
+import type { BulkMode } from '../data/departmentEconomy';
+import type { IncomeRateView } from './IncomeMeter';
 import {
   canStand,
   clearMovement,
@@ -68,10 +70,22 @@ export interface GameEngineOptions {
    * keeping its economy; see migrateLayout.ts.
    */
   layout?: LayoutVersion;
+  /**
+   * AP2 department economy (docs/AP2A_DEPARTMENT_ECONOMY.md). It includes AP1's active demand
+   * and always runs on layout 7, whatever `ap1` and `layout` say. It needs an AP2 market state
+   * (`createInitialState('ap2')` or an AP2 save); other states are refused, and an engine
+   * without it refuses an AP2 state, so no market changes economy silently.
+   */
+  economy?: 'ap2';
 }
-/** The layout an engine with these options runs on: 7 only for `{ ap1: true, layout: 7 }`. */
+/**
+ * The layout an engine with these options runs on: 7 for the AP2 economy and for
+ * `{ ap1: true, layout: 7 }`, otherwise 6.
+ */
 export const engineLayout = (options: GameEngineOptions = {}): LayoutVersion =>
-  options.ap1 && options.layout === COMPACT_LAYOUT ? COMPACT_LAYOUT : FLIGHT_LAYOUT;
+  options.economy === 'ap2' || (options.ap1 && options.layout === COMPACT_LAYOUT)
+    ? COMPACT_LAYOUT
+    : FLIGHT_LAYOUT;
 type BlockedInteraction = GameEvent & { zone: string };
 
 /** The renderer owns no game rules. This headless simulation runs in browser and tests. */
@@ -112,8 +126,17 @@ export class GameEngine {
     readonly state: GameState = createInitialState(),
     options: GameEngineOptions = {},
   ) {
+    const ap2 = options.economy === 'ap2';
+    // A market keeps its economy: no engine converts a Flight/AP1 market or an AP2 market.
+    if (ap2 !== Boolean(state.ap2))
+      throw new Error(
+        ap2
+          ? 'The AP2 economy needs an AP2 market (save version 3).'
+          : 'An AP2 market needs the AP2 economy engine option.',
+      );
     // The gate belongs to this engine, never to a save; prototype tests enable it explicitly.
-    if (options.ap1) state.features = { ap1: true };
+    if (ap2) state.features = { ap1: true, economy: 'ap2' };
+    else if (options.ap1) state.features = { ap1: true };
     else delete state.features;
     if (layoutVersionOf(state) !== engineLayout(options)) relayout(state, engineLayout(options));
     secureVaultVisitors(state);
@@ -179,13 +202,27 @@ export class GameEngine {
     }
     return purchased;
   }
-  /** Read-only department views for the UI; empty while the AP1 gate is off. */
+  /**
+   * Read-only department views for the UI (contract v2). AP1: the tomato stand; AP2: every
+   * open department, tomato first; empty while the AP1 gate is off.
+   */
   getDepartmentViews(): readonly DepartmentView[] {
     return this.departments.views();
   }
-  /** Validates fresh state and books through the ledger; rejected while the gate is off. */
-  purchaseDepartmentUpgrade(id: DepartmentId, kind: DepartmentUpgrade): DepartmentCommandResult {
-    return this.departments.purchase(id, kind);
+  /**
+   * Validates fresh state and books through the ledger; rejected while the gate is off. `mode`
+   * 10 and 'max' need the AP2 economy; AP1 sells one level at a time.
+   */
+  purchaseDepartmentUpgrade(
+    id: DepartmentId,
+    kind: DepartmentUpgrade,
+    mode: BulkMode = 1,
+  ): DepartmentCommandResult {
+    return this.departments.purchase(id, kind, mode);
+  }
+  /** Income per minute of booked sales (IncomeMeter.ts); read-only, every economy. */
+  getIncomeRate(): IncomeRateView {
+    return this.economy.income.view(this.state.elapsed);
   }
   snapshot(): GameState {
     return structuredClone(this.state);

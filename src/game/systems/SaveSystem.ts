@@ -1,6 +1,12 @@
 import { createOfficeState } from '../data/office';
 import { AP1_ENGAGEMENT, createDepartments } from '../data/departments';
-import { restoreDepartmentLevels, restoreDepartmentServices } from './DepartmentSystem';
+import { ECONOMY_REVISION, createAp2State } from '../data/departmentEconomy';
+import {
+  restoreAp2Levels,
+  restoreAp2Services,
+  restoreDepartmentLevels,
+  restoreDepartmentServices,
+} from './DepartmentSystem';
 import { restoreOffice } from './OfficeSystem';
 import { DEFAULT_BINDINGS, WALK_SPEED, clampWalkSpeed, validateBindings } from '../data/movement';
 import { GAME_CONFIG } from '../data/gameConfig';
@@ -32,7 +38,14 @@ import { migrateLayout } from './migrateLayout';
 import { createCareer, REGULARS } from '../data/career';
 import { validateCareer, workerPriority } from './validateCareer';
 
-export function createInitialState(): GameState {
+/** Which saves a SaveSystem and validateSave accept: Flight/AP1 (versions 1–2) or AP2 (3). */
+export type SaveEconomy = 'flight' | 'ap2';
+
+/**
+ * A new market. `'ap2'` makes an AP2 market: save version 3 with the department economy, its
+ * departments at quality 1 and no Premium brand. It must run on an AP2 engine.
+ */
+export function createInitialState(economy: SaveEconomy = 'flight'): GameState {
   const state: GameState = {
     version: 2,
     layoutVersion: LAYOUT_VERSION,
@@ -116,6 +129,12 @@ export function createInitialState(): GameState {
     driveThroughServed: 0,
     departments: createDepartments(),
   };
+  if (economy === 'ap2') {
+    state.version = 3;
+    state.economy = 'ap2';
+    state.economyRevision = ECONOMY_REVISION;
+    state.ap2 = createAp2State();
+  }
   applyUpgradeEffects(state);
   return state;
 }
@@ -153,11 +172,39 @@ const point = (value: unknown, fallback: Vec2, outside = false): Vec2 => {
   };
 };
 
-/** Migrate the original market without resetting funds, purchases, or unpaid baskets. */
-export function validateSave(value: unknown): GameState | null {
+/**
+ * Is `raw` a market this economy may load or save? Flight Edition/AP1 builds take versions 1
+ * and 2 without AP2 data only; the AP2 build takes only version 3 AP2 markets with their AP2
+ * data, of its own or an older curve revision.
+ * Each refuses the other's saves, so no market changes economy silently.
+ */
+export function saveMatchesEconomy(value: unknown, economy: SaveEconomy): boolean {
   const raw = object(value);
-  if (raw.version !== 1 && raw.version !== 2) return null;
-  const state = createInitialState();
+  if (economy === 'flight')
+    return (
+      (raw.version === 1 || raw.version === 2) && raw.economy === undefined && raw.ap2 === undefined
+    );
+  return (
+    raw.version === 3 &&
+    raw.economy === 'ap2' &&
+    Object.keys(object(raw.ap2)).length > 0 &&
+    typeof raw.economyRevision === 'number' &&
+    Number.isSafeInteger(raw.economyRevision) &&
+    raw.economyRevision >= 1 &&
+    raw.economyRevision <= ECONOMY_REVISION
+  );
+}
+
+/**
+ * Migrate the original market without resetting funds, purchases, or unpaid baskets. With
+ * `economy` 'ap2' only AP2 markets load (saveMatchesEconomy); their department levels are
+ * clamped to the current curves and they play on them from now on.
+ */
+export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): GameState | null {
+  const raw = object(value);
+  if (!saveMatchesEconomy(raw, economy)) return null;
+  const ap2 = economy === 'ap2';
+  const state = createInitialState(economy);
   // Layout 6 and 7 saves keep their layout here; the engine moves a save to its own layout
   // once (GameEngine constructor). Older saves are moved onto layout 6 below.
   const legacyLayout = !(
@@ -178,11 +225,17 @@ export function validateSave(value: unknown): GameState | null {
     for (const upgrade of UPGRADES)
       // Level gates apply to new purchases, never to upgrades already owned in a save.
       if (!upgradePrerequisitesMet(state, upgrade.id)) state.upgrades[upgrade.id] = 0;
-  // Department levels before the shelves: a quality stage enlarges the tomato stand.
-  restoreDepartmentLevels(raw.departments, state);
+  // Department levels before the shelves: a quality stage enlarges its stands. An AP2 market
+  // keeps the AP1 tomato department at its defaults; it never runs there.
+  if (ap2) restoreAp2Levels(raw.ap2, state);
+  else restoreDepartmentLevels(raw.departments, state);
   applyUpgradeEffects(state);
   state.money = integer(raw.money);
   state.totalEarned = integer(raw.totalEarned);
+  // AP2 booked sales never exceed everything earned. An AP2 test save from before the counter
+  // existed has none and starts at 0: its sales goals count sales booked from now on, claimed
+  // goals stay claimed, and no balance or total changes (docs/AP2A_DEPARTMENT_ECONOMY.md §9).
+  if (state.ap2) state.ap2.bookedSales = integer(object(raw.ap2).bookedSales, 0, state.totalEarned);
   state.totalServed = integer(raw.totalServed);
   state.totalHarvested = integer(raw.totalHarvested);
   state.xp = integer(raw.xp, state.totalServed * 5);
@@ -406,7 +459,8 @@ export function validateSave(value: unknown): GameState | null {
       state.customers.push(restored);
     }
   }
-  restoreDepartmentServices(raw.departments, state);
+  if (ap2) restoreAp2Services(raw.ap2, state);
+  else restoreDepartmentServices(raw.departments, state);
   state.checkoutProgress = state.customers.some((customer) => customer.state === 'PAYING')
     ? number(raw.checkoutProgress, 0, checkoutDuration(state) - 1)
     : 0;
@@ -534,7 +588,14 @@ export class SaveSystem {
   lastWarning: string | null = null;
   status: SaveStatus = 'idle';
   private protectOriginal = false;
-  constructor(private readonly repository: SaveRepository) {}
+  /**
+   * `economy` 'ap2' makes an AP2 save system: it loads, imports and starts only AP2 markets
+   * and refuses Flight/AP1 saves without touching them; the default refuses AP2 saves.
+   */
+  constructor(
+    private readonly repository: SaveRepository,
+    private readonly economy: SaveEconomy = 'flight',
+  ) {}
 
   load(): GameState {
     try {
@@ -543,9 +604,9 @@ export class SaveSystem {
         this.protectOriginal = false;
         this.status = 'idle';
         this.lastError = null;
-        return createInitialState();
+        return createInitialState(this.economy);
       }
-      const state = validateSave(JSON.parse(stored) as unknown);
+      const state = validateSave(JSON.parse(stored) as unknown, this.economy);
       if (!state)
         throw new Error('This save uses an unsupported version. A fresh market is ready.');
       this.status = 'loaded';
@@ -561,12 +622,25 @@ export class SaveSystem {
           : 'unavailable';
       this.lastError =
         error instanceof Error ? error.message : 'The saved market could not be read.';
-      return createInitialState();
+      return createInitialState(this.economy);
     }
   }
 
+  /**
+   * Writes `state` unless the original is protected or `state` is a market of the other
+   * economy. A Flight/AP1 save system never writes an AP2 market and an AP2 save system never
+   * writes a Flight/AP1 one: refused before anything is read, rotated or written.
+   */
   save(state: GameState): boolean {
     if (this.protectOriginal) return false;
+    if (!saveMatchesEconomy(state, this.economy)) {
+      this.status = 'invalid';
+      this.lastError =
+        this.economy === 'ap2'
+          ? 'This market has no departments; it was not saved over the department market.'
+          : 'This market uses departments; it was not saved over this market.';
+      return false;
+    }
     try {
       const previous = this.repository.read();
       this.lastWarning = null;
@@ -640,9 +714,13 @@ export class SaveSystem {
       !Number.isFinite(candidate.money)
     )
       throw new Error('This is not a complete KurdMart backup. Your market has not changed.');
-    const result = validateSave(candidate);
+    const result = validateSave(candidate, this.economy);
     if (!result)
-      throw new Error('This backup version is not supported. Your market has not changed.');
+      throw new Error(
+        this.economy === 'ap2' && saveMatchesEconomy(candidate, 'flight')
+          ? 'This backup is from a market without departments. Your market has not changed.'
+          : 'This backup version is not supported. Your market has not changed.',
+      );
     return result;
   }
 

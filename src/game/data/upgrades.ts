@@ -3,6 +3,7 @@ import { MACHINES } from './machines';
 import { farmStandSpot, machineStandSpot } from './standSpots';
 import { GAME_CONFIG } from './gameConfig';
 import { AP1_ENGAGEMENT, ap1Enabled, qualityPriceMultiplier } from './departments';
+import { ap2SalePrice } from './departmentEconomy';
 import type { GameState, ProductDefinition, UpgradeDefinition, UpgradeId } from '../types';
 export const UPGRADES: UpgradeDefinition[] = [
   {
@@ -524,7 +525,11 @@ export const requiredPlayerLevel = (state: GameState, id: UpgradeId): number =>
   upgradeById(id).playerLevels?.[state.upgrades[id] + 1] ?? 1;
 export const requiredOrders = (state: GameState, id: UpgradeId): number =>
   upgradeById(id).ordersRequired?.[state.upgrades[id] + 1] ?? 0;
+/** Premium brand is retired in AP2 markets; Flight Edition and AP1 keep it. */
+export const brandRetired = (state: GameState, id: UpgradeId): boolean =>
+  id === 'brand' && Boolean(state.ap2);
 export const upgradeAvailable = (state: GameState, id: UpgradeId): boolean =>
+  !brandRetired(state, id) &&
   upgradePrerequisitesMet(state, id) &&
   playerLevel(state.xp) >= requiredPlayerLevel(state, id) &&
   state.totalServed >= requiredOrders(state, id);
@@ -555,10 +560,13 @@ export const BRAND_PRICE_GROWTH = 1.5;
 export const priceMultiplier = (level: number): number =>
   BRAND_PRICE_GROWTH ** Math.max(0, Math.floor(level));
 /**
- * The only sale-price source for checkout, drive-through and contract rewards. The AP1 tomato
- * stand's quality adds its own factor on top of Premium brand; at quality 1 it is exactly 1.
+ * The only sale-price source for checkout, drive-through, contract rewards and department
+ * views. AP2 markets price every item by its department's quality, without Premium brand.
+ * Flight Edition and AP1: base × Premium brand; the AP1 tomato stand's quality adds its own
+ * factor, exactly 1 at quality 1.
  */
 export const salePrice = (state: GameState, product: ProductDefinition): number =>
+  ap2SalePrice(state, product.id) ??
   Math.round(
     product.sellingPrice *
       priceMultiplier(state.upgrades.brand) *

@@ -1,6 +1,7 @@
 import type { GameState, OfficeState, Vec2 } from '../types';
 import type { Rect } from './worldLayout';
 import { priceMultiplier } from './upgrades';
+import { ap2AccountantFactor } from './departmentEconomy';
 
 export const OFFICE = {
   bounds: { left: -780, right: 20, top: 220, bottom: 1080 },
@@ -93,8 +94,17 @@ export const OFFICE_FURNITURE: Rect[] = [
  */
 export const accountantTripCapacity = (level: number, brand: number): number =>
   Math.min(Number.MAX_SAFE_INTEGER, Math.floor(level * 100 * priceMultiplier(brand)));
-export const accountantCapacity = (state: GameState): number =>
-  accountantTripCapacity(state.upgrades.accountant, state.upgrades.brand);
+/**
+ * AP2 markets have no Premium brand: the trip grows with the highest department price factor
+ * (departmentEconomy.ts), which never falls. A bag picked up earlier is never cut down: the
+ * accountant deposits what it carries, whatever today's capacity.
+ */
+export const accountantCapacity = (state: GameState): number => {
+  const factor = ap2AccountantFactor(state);
+  return factor === undefined
+    ? accountantTripCapacity(state.upgrades.accountant, state.upgrades.brand)
+    : Math.min(Number.MAX_SAFE_INTEGER, Math.floor(state.upgrades.accountant * 100 * factor));
+};
 export const accountantSpeed = (state: GameState): number =>
   140 * (1 + Math.max(0, state.upgrades.accountant - 1) * 0.025);
 export function createOfficeState(): OfficeState {
