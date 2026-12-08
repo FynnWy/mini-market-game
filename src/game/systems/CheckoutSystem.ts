@@ -12,6 +12,7 @@ import {
   CHECKOUT_LANES,
   checkoutLane as checkoutLaneSpots,
   openCheckoutLanes,
+  queueSlot,
   type CheckoutLaneId,
   type CheckoutLaneSpots,
 } from '../data/layout';
@@ -38,6 +39,12 @@ const LANE_STATES: readonly CustomerState[] = [
 /** A shopper standing in a line (snake or lane), not walking. */
 const standing = (customer: CustomerData): boolean =>
   (customer.state === 'QUEUEING' || customer.state === 'SECOND_QUEUEING') && !customer.path.length;
+/**
+ * How close to its place in line a walking shopper counts as in line. A snake that moves on
+ * all the time (fast lanes, a long line) never lets its shoppers stand still: they walk at the
+ * line's pace, within a slot or two of their place.
+ */
+const LINE_REACH = 2.5 * GAME_CONFIG.queueSpacing;
 const SNAKE_STATES: readonly CustomerState[] = ['MOVING_TO_CHECKOUT', 'QUEUEING', 'PAYING'];
 
 /** AP2: the next checkout lane for sale (AP3C). */
@@ -69,9 +76,10 @@ export interface CheckoutLaneView {
   /** Of those, shoppers standing in line now (not walking up, not being scanned). */
   queued: number;
   /**
-   * Of `waiting`, shoppers who have joined the line: standing, or stepping up after standing
-   * (a snake that moves on sets its shoppers walking again). Only the walk from the shelves to
-   * the line is left out. Use it to see whether the lanes hold shoppers up.
+   * Of `waiting`, shoppers who have joined the line: standing, stepping up after standing (a
+   * snake that moves on sets its shoppers walking again), or walking within a slot or two of
+   * their place in a line that keeps moving. Only the walk from the shelves to the line is
+   * left out. Use it to see whether the lanes hold shoppers up.
    */
   inLine: number;
 }
@@ -443,12 +451,37 @@ export class CheckoutSystem {
         progress: reference > 0 ? Math.min(1, progress / reference) : 0,
         waiting: shoppers.filter((customer) => customer.id !== serving).length,
         queued: shoppers.filter((customer) => customer.id !== serving && standing(customer)).length,
-        inLine: shoppers.filter(
-          (customer) =>
-            customer.id !== serving &&
-            (standing(customer) || (customer.checkoutWaitElapsed ?? 0) > 0),
-        ).length,
+        inLine: this.lineOf(lane, shoppers, serving).length,
       };
     });
+  }
+
+  /** Ids of the shoppers in a lane's line now, every lane (see `CheckoutLaneView.inLine`). */
+  shoppersInLine(): Set<number> {
+    const ids = new Set<number>();
+    for (const lane of openCheckoutLanes(this.state)) {
+      const shoppers = lane.id === 1 ? orderedQueue(this.state) : laneShoppers(this.state, lane.id);
+      const serving =
+        this.progressOf(lane.id) > 0 ? (this.laneCustomer.get(lane.id) ?? null) : null;
+      for (const customer of this.lineOf(lane, shoppers, serving)) ids.add(customer.id);
+    }
+    return ids;
+  }
+
+  private lineOf(
+    lane: CheckoutLaneSpots,
+    shoppers: readonly CustomerData[],
+    serving: number | null,
+  ): CustomerData[] {
+    return shoppers.filter(
+      (customer, rank) =>
+        customer.id !== serving &&
+        (standing(customer) ||
+          (customer.checkoutWaitElapsed ?? 0) > 0 ||
+          distance(
+            customer,
+            lane.id === 1 ? queueSlot(this.state, rank) : CheckoutSystem.spot(lane, rank),
+          ) <= LINE_REACH),
+    );
   }
 }

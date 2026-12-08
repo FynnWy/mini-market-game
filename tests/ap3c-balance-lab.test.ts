@@ -139,6 +139,7 @@ function measure(raw: GameState, variant: Variant): Result {
     invest: false,
     onStep: () => {
       const served = engine.departments.servedShoppers();
+      const line = engine.checkout.shoppersInLine();
       const present = new Set<number>();
       for (const customer of state.customers) {
         present.add(customer.id);
@@ -151,10 +152,10 @@ function measure(raw: GameState, variant: Variant): Result {
           total: 0,
         };
         const s = customer.state;
-        // Stepping up in a line that moved on counts as line time, not as walking.
+        // Walking in a line that moves on counts as line time, not as walking.
         const stepping =
           (s === 'MOVING_TO_CHECKOUT' || s === 'MOVING_TO_SECOND_CHECKOUT') &&
-          (customer.checkoutWaitElapsed ?? 0) > 0;
+          line.has(customer.id);
         const key: keyof Result['visit'] = stepping
           ? 'queue'
           : WALK.has(s)

@@ -106,10 +106,11 @@ export const AP2_CURVES = {
    * (AP3C, §14). Service is per item: a shopper who wants two eggs takes 6.4 s at speed 1.
    * Cheap early products are quick to hand over, later and dearer ones take longer: tomatoes
    * stay the fastest department at equal speed. The floor keeps a fully developed late stand
-   * from combining its high price with an extreme item rate.
+   * from combining its high price with an extreme item rate. Tomato, the first stand, is
+   * where an automated market waits longest for its second seller (§14.4).
    */
   service: {
-    tomato: { itemMs: 2800, minItemMs: 350 },
+    tomato: { itemMs: 2600, minItemMs: 350 },
     egg: { itemMs: 3200, minItemMs: 400 },
     corn: { itemMs: 3500, minItemMs: 450 },
     coffee: { itemMs: 4000, minItemMs: 550 },

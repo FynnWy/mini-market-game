@@ -450,23 +450,25 @@ describe('AP3C demand view', () => {
     expect(['parking', 'stands', 'supply', 'checkout']).toContain(view.limitingStage);
   });
 
-  it('counts shoppers stepping up in a moving snake as in line, not those still walking to it', () => {
+  it('counts shoppers walking in a moving snake as in line, not those still walking to it', () => {
     const { engine, state } = market();
     state.cashier = true;
     const snake = [0, 1, 2, 3].map((index) => ({
       ...shopper(state, 100 + index, 'tomato', 0),
-      ...queueSlot(state, index + 1),
+      // Shoppers 0–2 walk a slot behind their place; shopper 3 comes from its shelf.
+      ...(index < 3 ? queueSlot(state, index + 1) : {}),
       state: 'MOVING_TO_CHECKOUT' as const,
       path: [queueSlot(state, index)],
       queueOrder: index,
-      // Shoppers 0–2 stood in line before it moved on; shopper 3 comes from the shelves.
-      checkoutWaitElapsed: index < 3 ? 4000 : 0,
+      // Shoppers 0 and 1 stood in line before it moved on; shopper 2 never stood still.
+      checkoutWaitElapsed: index < 2 ? 4000 : 0,
     }));
     state.customers.push(...snake);
     const [lane] = engine.getCheckoutLaneViews();
     expect(lane.waiting).toBe(4);
     expect(lane.queued).toBe(0);
     expect(lane.inLine).toBe(3);
+    expect([...engine.checkout.shoppersInLine()].sort()).toEqual([100, 101, 102]);
   });
 
   it('counts arriving and leaving shoppers as holding their bays', () => {

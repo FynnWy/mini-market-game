@@ -606,6 +606,7 @@ engine.getCheckoutLaneViews(): readonly {
   progress: number;            // 0–1 of the current order
   waiting: number;             // shoppers bound for this lane, walking or standing
   queued: number;              // of those, standing in line now
+  inLine: number;              // of `waiting`, in the line: standing or stepping up (§14.3)
 }[];
 
 // Lane 3/4 purchase (pads or menu).

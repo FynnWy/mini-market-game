@@ -315,6 +315,8 @@ export function playAp2Market({
     short: boolean;
     stand: Record<string, number>;
     work: Record<string, number>;
+    /** Share of the department's sellers serving now. */
+    busy: Record<string, number>;
     carts: boolean;
     /** A shopper is in some lane's line (standing or stepping up). */
     line: boolean;
@@ -351,6 +353,13 @@ export function playAp2Market({
           ) * (view.itemServiceMs ?? 0);
         return work;
       }, {}),
+      busy: engine.getDepartmentViews().reduce<Record<string, number>>((busy, view) => {
+        const sellers = view.stands.reduce((sum, stand) => sum + stand.sellers, 0);
+        busy[view.id] = sellers
+          ? view.stands.reduce((sum, stand) => sum + stand.activeSellers, 0) / sellers
+          : 0;
+        return busy;
+      }, {}),
       carts: state.customers.length >= cartCapacity(state),
       line: engine.getCheckoutLaneViews().some((lane) => lane.inLine > 0),
     });
@@ -375,9 +384,14 @@ export function playAp2Market({
           wanted.add(product.plotUpgrade);
       }
     }
-    for (const definition of DEPARTMENTS)
-      if (share((entry) => entry.stand[definition.id] ?? 0) >= 2)
+    // A seller (and speed) where the line is long, or where a line waits while the sellers
+    // there are busy nearly all the time: the next seller has work, whatever limits the store.
+    for (const definition of DEPARTMENTS) {
+      const line = share((entry) => entry.stand[definition.id] ?? 0);
+      const busy = share((entry) => entry.busy[definition.id] ?? 0);
+      if (line >= 2 || (line >= 1 && busy >= 0.8))
         for (const kind of ['staff', 'speed'] as const) wanted.add(`${definition.id}:${kind}`);
+    }
     // AP3C: the engine's bottleneck view names the limiting stage of the last minute.
     const limit = engine.getDemandView()?.limitingStage;
     limits.push(limit ?? null);
