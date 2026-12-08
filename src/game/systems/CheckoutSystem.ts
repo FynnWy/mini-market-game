@@ -1,7 +1,13 @@
 import { GAME_CONFIG } from '../data/gameConfig';
 import { AP1_ENGAGEMENT, ap1Enabled } from '../data/departments';
 import { formatMoney } from '../data/currency';
-import { AP3C_CURVES, assistScanMs, laneScanMs, personalScanMs } from '../data/demandEconomy';
+import {
+  AP3C_CURVES,
+  assistScanMs,
+  extraLaneCost,
+  laneScanMs,
+  personalScanMs,
+} from '../data/demandEconomy';
 import {
   CHECKOUT_LANES,
   checkoutLane as checkoutLaneSpots,
@@ -375,7 +381,7 @@ export class CheckoutSystem {
     const { checkout } = AP3C_CURVES;
     if (!market || market.checkoutLanes >= checkout.maxExtraLanes) return null;
     const index = market.checkoutLanes;
-    const cost = checkout.extraLaneCost[index];
+    const cost = extraLaneCost(index);
     const level = checkout.extraLaneLevel[index];
     const shortfall = cost - this.state.money;
     const reason = !this.state.upgrades.secondCashier

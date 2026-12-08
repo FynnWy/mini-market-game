@@ -22,10 +22,37 @@ export const AP3C_CURVES = {
     /** Each marketing level adds this share of the base … */
     perMarketing: 0.06,
     /** … each store expansion this share … */
-    perExpansion: 0.15,
+    perExpansion: 0.08,
     /** … and each department stage above 1 this share (summed over open departments). */
-    perStage: 0.015,
+    perStage: 0.004,
   },
+  /**
+   * Store capacity on the AP2 income scale (§5, decision D4). A level's price is this many
+   * minutes of `incomeByLevel` at the player level that unlocks it, and never below its Flight
+   * Edition price. Prices are fixed per level: they never read the market's income or balance.
+   * `incomeByLevel`: income per minute of the AP2 bot run (rewards claimed) when it reached
+   * each player level (tests/ap2-economy-sim.test.ts); interpolated geometrically.
+   */
+  capacityPrice: {
+    minutes: 0.5,
+    laneMinutes: 1.5,
+    incomeByLevel: [
+      [1, 100],
+      [4, 200],
+      [6, 480],
+      [10, 3_600],
+      [16, 77_000],
+      [27, 2_100_000],
+      [44, 19_000_000],
+      [80, 180_000_000],
+      [130, 1_100_000_000],
+    ] as ReadonlyArray<readonly [number, number]>,
+  },
+  /**
+   * Visitor capacity V (§4.3): bays before any cart level, and bays each expansion adds; cart
+   * levels add one bay each, up to `GAME_CONFIG.customerMax`.
+   */
+  bays: { start: 8, perExpansion: 3 },
   /** Arrivals and drive-pasts counted for the demand view (game time). */
   windowMs: 60_000,
   /**
@@ -73,8 +100,7 @@ export const AP3C_CURVES = {
     /** Lanes 3 and 4 open after the second checkout and the last expansion. */
     extraLanesAfterExpansion: 4,
     maxExtraLanes: 2,
-    /** Lanes 3 and 4: price and player level (AP2 income scale, calibrated in the report). */
-    extraLaneCost: [2_000_000, 40_000_000],
+    /** Lanes 3 and 4: player level; their price follows `capacityPrice` (lane minutes). */
     extraLaneLevel: [40, 60],
   },
   basket: {
@@ -99,6 +125,27 @@ export const shopperFraction = (id: number, salt = 0): number => {
   const value = (id + salt) * 0.6180339887498949;
   return value - Math.floor(value);
 };
+
+/**
+ * AP2 income scale (§5): typical income per minute at a player level, geometric between the
+ * calibrated levels and continued with the last slope beyond them.
+ */
+export function incomeScale(playerLevel: number): number {
+  const table = AP3C_CURVES.capacityPrice.incomeByLevel;
+  const level = Math.max(table[0][0], playerLevel);
+  let index = table.findIndex(([at]) => at >= level);
+  if (index <= 0) index = index === 0 ? 1 : table.length - 1;
+  const [l0, i0] = table[index - 1];
+  const [l1, i1] = table[index];
+  return i0 * (i1 / i0) ** ((level - l0) / (l1 - l0));
+}
+
+/** Price of lane 3 (`index` 0) or lane 4 (`index` 1): lane minutes at its player level. */
+export const extraLaneCost = (index: number): number =>
+  Math.round(
+    AP3C_CURVES.capacityPrice.laneMinutes *
+      incomeScale(AP3C_CURVES.checkout.extraLaneLevel[index] ?? 1),
+  );
 
 /** Stages of the visitor chain, upstream first (§4.1). */
 export type DemandStage = 'demand' | 'parking' | 'supply' | 'stands' | 'checkout';

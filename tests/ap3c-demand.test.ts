@@ -9,7 +9,9 @@ import {
   AP3C_CURVES,
   assistScanMs,
   demandPerMinute,
+  extraLaneCost,
   firstStandItems,
+  incomeScale,
   laneScanMs,
   personalScanMs,
   preferenceWeight,
@@ -30,7 +32,9 @@ import { emptyItems } from '../src/game/data/products';
 import {
   cartCapacity,
   startCarts,
+  requiredPlayerLevel,
   upgradeById,
+  upgradeCost,
   upgradeLimit,
   xpForLevel,
 } from '../src/game/data/upgrades';
@@ -161,6 +165,47 @@ describe('AP3C demand and bays', () => {
   });
 });
 
+describe('AP3C store capacity prices (D4)', () => {
+  it('price capacity on the AP2 income scale at the unlocking level, never below Flight', () => {
+    const { state } = market({ expansion: 4 });
+    const flight = createInitialState();
+    for (const id of ['carts', 'customers', 'cashier'] as const)
+      for (const level of [0, 5, 12, 20, 29]) {
+        state.upgrades[id] = level;
+        flight.upgrades[id] = level;
+        const scale = Math.round(
+          AP3C_CURVES.capacityPrice.minutes * incomeScale(requiredPlayerLevel(state, id)),
+        );
+        expect(upgradeCost(state, id)).toBe(Math.max(upgradeCost(flight, id), scale));
+        expect(upgradeCost(state, id)).toBeGreaterThanOrEqual(upgradeCost(flight, id));
+      }
+    state.upgrades.carts = 20;
+    expect(upgradeCost(state, 'carts')).toBeGreaterThan(100 * upgradeCost(flight, 'carts'));
+    expect(upgradeCost(state, 'secondCashier')).toBe(
+      Math.max(
+        upgradeCost(flight, 'secondCashier'),
+        Math.round(AP3C_CURVES.capacityPrice.laneMinutes * incomeScale(20)),
+      ),
+    );
+    expect(extraLaneCost(1)).toBeGreaterThan(extraLaneCost(0));
+    // Department and other store prices keep their own curves.
+    for (const id of ['helpers', 'expansion'] as const)
+      expect(upgradeCost(state, id)).toBe(upgradeCost({ ...flight, upgrades: state.upgrades }, id));
+  });
+
+  it('interpolates the income scale and continues it past the last calibrated level', () => {
+    const table = AP3C_CURVES.capacityPrice.incomeByLevel;
+    for (const [level, income] of table) expect(incomeScale(level)).toBeCloseTo(income, 3);
+    expect(incomeScale(200)).toBeGreaterThan(table[table.length - 1][1]);
+    expect(incomeScale(0)).toBe(table[0][1]);
+  });
+
+  it('start AP2 markets with their own bays per expansion', () => {
+    const { state } = market({ expansion: 4 });
+    expect(startCarts(state)).toBe(AP3C_CURVES.bays.start + 4 * AP3C_CURVES.bays.perExpansion);
+  });
+});
+
 describe('AP3C stand preference and baskets', () => {
   it('draws first-stand shoppers by stage weight', () => {
     const { state } = market();
@@ -221,11 +266,11 @@ describe('AP3C checkout', () => {
     state.xp = xpForLevel(AP3C_CURVES.checkout.extraLaneLevel[1]);
     state.money = 0;
     expect(engine.getCheckoutLaneOffer()!.reason).toMatch(/^Need /);
-    state.money = AP3C_CURVES.checkout.extraLaneCost[0];
+    state.money = extraLaneCost(0);
     expect(engine.purchaseCheckoutLane()).toMatchObject({ ok: true, lane: 3 });
     expect(state.money).toBe(0);
     expect(state.ap2!.checkoutLanes).toBe(1);
-    state.money = AP3C_CURVES.checkout.extraLaneCost[1];
+    state.money = extraLaneCost(1);
     expect(engine.purchaseCheckoutLane()).toMatchObject({ ok: true, lane: 4 });
     expect(engine.getCheckoutLaneOffer()).toBeNull();
     expect(engine.getCheckoutLaneViews().map((lane) => lane.id)).toEqual([1, 2, 3, 4]);

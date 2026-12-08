@@ -4,6 +4,7 @@ import { farmStandSpot, machineStandSpot } from './standSpots';
 import { GAME_CONFIG } from './gameConfig';
 import { AP1_ENGAGEMENT, ap1Enabled, qualityPriceMultiplier } from './departments';
 import { ap2SalePrice } from './departmentEconomy';
+import { AP3C_CURVES, incomeScale } from './demandEconomy';
 import type { GameState, ProductDefinition, UpgradeDefinition, UpgradeId } from '../types';
 export const UPGRADES: UpgradeDefinition[] = [
   {
@@ -508,7 +509,26 @@ for (const upgrade of UPGRADES) {
 }
 export const upgradeById = (id: UpgradeId): UpgradeDefinition =>
   UPGRADES.find((entry) => entry.id === id)!;
+/** AP2 (AP3C §5, D4): store capacity priced on the AP2 income scale. */
+const AP2_CAPACITY: ReadonlySet<UpgradeId> = new Set([
+  'carts',
+  'customers',
+  'cashier',
+  'secondCashier',
+]);
+/**
+ * Price of an upgrade's next level. AP2 markets price store capacity (bays, marketing, cashier
+ * speed, checkout 2) at `capacityPrice` minutes of the income scale at the player level that
+ * unlocks the level, never below the Flight Edition price; checkout 2 at the lane minutes.
+ */
 export const upgradeCost = (state: GameState, id: UpgradeId): number => {
+  const flight = flightUpgradeCost(state, id);
+  if (!state.ap2 || !AP2_CAPACITY.has(id)) return flight;
+  const { capacityPrice } = AP3C_CURVES;
+  const minutes = id === 'secondCashier' ? capacityPrice.laneMinutes : capacityPrice.minutes;
+  return Math.max(flight, Math.round(minutes * incomeScale(requiredPlayerLevel(state, id))));
+};
+const flightUpgradeCost = (state: GameState, id: UpgradeId): number => {
   const upgrade = upgradeById(id);
   const level = state.upgrades[id];
   const original = advanced[id]?.previous;
@@ -576,11 +596,16 @@ export const salePrice = (state: GameState, product: ProductDefinition): number 
 export const PERSONAL_SERVICE_TIP = 0.5;
 export const personalServiceTip = (amount: number): number =>
   Math.ceil(amount * PERSONAL_SERVICE_TIP);
-/** Carts before any cart upgrade; AP1 starts busier and adds carts with each expansion. */
+/**
+ * Carts before any cart upgrade; AP1 starts busier and adds carts with each expansion. AP2
+ * (AP3C §4.3): bays are carts, with their own start and per-expansion values.
+ */
 export const startCarts = (state: GameState): number =>
-  ap1Enabled(state)
-    ? AP1_ENGAGEMENT.startCarts + AP1_ENGAGEMENT.cartsPerExpansion * state.upgrades.expansion
-    : GAME_CONFIG.customerStartCarts;
+  state.ap2
+    ? AP3C_CURVES.bays.start + AP3C_CURVES.bays.perExpansion * state.upgrades.expansion
+    : ap1Enabled(state)
+      ? AP1_ENGAGEMENT.startCarts + AP1_ENGAGEMENT.cartsPerExpansion * state.upgrades.expansion
+      : GAME_CONFIG.customerStartCarts;
 export const cartCapacity = (state: GameState): number =>
   Math.min(GAME_CONFIG.customerMax, startCarts(state) + state.upgrades.carts);
 /**

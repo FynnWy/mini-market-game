@@ -61,6 +61,14 @@ const OPENERS: ReadonlySet<UpgradeId> = new Set([
   ...MACHINES.map((machine) => machine.upgrade),
 ]);
 const DEPARTMENT_GOALS = new Set(AP2_MILESTONES.map((milestone) => milestone.id));
+/** AP3C store capacity: bought at its stage's limit, as an opener or for the goal card. */
+const CAPACITY: ReadonlySet<string> = new Set([
+  'carts',
+  'customers',
+  'cashier',
+  'secondCashier',
+  'checkoutLane',
+]);
 
 /** `checkoutLane`: AP3C lanes 3 and 4 (GameEngine.purchaseCheckoutLane). */
 export type Ap2PurchaseId = UpgradeId | `${DepartmentId}:${DepartmentUpgrade}` | 'checkoutLane';
@@ -492,13 +500,16 @@ export function playAp2Market({
                 (state.upgrades[entry.id as UpgradeId] === 0 || entry.id === 'expansion')),
           )
           .sort((a, b) => a.cost - b.cost)[0];
-      // Sellers and speed only where a line forms; a player does not pay for idle staff.
+      // Sellers and speed only where a line forms, store capacity only at its stage's limit
+      // (AP3C bottleneck view): a player does not pay for idle staff, bays or lanes.
       const side = open
         .filter(
           (entry) =>
             entry !== main &&
             entry.value === undefined &&
-            ((!entry.id.endsWith(':staff') && !entry.id.endsWith(':speed')) ||
+            ((!entry.id.endsWith(':staff') &&
+              !entry.id.endsWith(':speed') &&
+              !CAPACITY.has(entry.id)) ||
               wanted.has(entry.id)),
         )
         .sort((a, b) => a.cost - b.cost)[0];
