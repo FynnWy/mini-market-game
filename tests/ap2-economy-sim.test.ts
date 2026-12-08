@@ -17,6 +17,7 @@ import { AP2_BUSINESS_MILESTONES } from '../src/game/data/career';
 import {
   AP2_CURVES,
   DEPARTMENTS,
+  ECONOMY_REVISION,
   ap2BookedSales,
   ap2Price,
   levelCost,
@@ -432,7 +433,10 @@ function writeReport(): void {
       SNAPSHOTS,
     ),
   };
-  const lines: string[] = ['# AP2 simulation report (production code)', ''];
+  const lines: string[] = [
+    `# AP2 simulation report (production code, economy revision ${ECONOMY_REVISION})`,
+    '',
+  ];
   lines.push(
     'Production engine, layout 7, `economy: "ap2"`, rollout 2 (8 departments, 15 stands), 50 ms steps.',
     'No mocks: prices, service, purchases (x1) and goal rewards are the shipped code.',

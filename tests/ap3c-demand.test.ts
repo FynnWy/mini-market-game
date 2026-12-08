@@ -309,6 +309,58 @@ describe('AP3C checkout', () => {
     expect(state.totalWalkouts).toBe(0);
     expect([...lanes].sort()).toEqual([1, 2, 3, 4]);
   });
+
+  it('holds 50 shoppers through a minute without any service, then serves them all (A10)', () => {
+    const { engine, state } = market({ lanes: true });
+    state.ap2!.checkoutLanes = 2;
+    state.cashier = true;
+    state.upgrades.carts = 30;
+    state.upgrades.customers = 30; // marketing
+    state.upgrades.cashier = 5;
+    for (const department of Object.values(state.ap2!.departments)) {
+      department.quality = 100;
+      department.staff = 6;
+      department.speed = 40;
+    }
+    applyUpgradeEffects(state);
+    expect(cartCapacity(state)).toBe(GAME_CONFIG.customerMax);
+    const checkout = engine.checkout as unknown as { update: (ms: number) => void };
+    const serve = checkout.update.bind(checkout);
+    const walking = new Set(['ENTERING', 'MOVING_TO_CHECKOUT', 'MOVING_TO_SECOND_CHECKOUT']);
+    const still = new Map<number, { x: number; y: number; since: number }>();
+    let longestStill = 0;
+    let fullest = 0;
+    let servedAfterFreeze = 0;
+    for (let t = 0; t < 360_000; t += 50) {
+      // Minute 2 to 3: no lane serves anybody.
+      if (t === 120_000) checkout.update = () => {};
+      if (t === 180_000) {
+        checkout.update = serve;
+        servedAfterFreeze = state.totalServed;
+      }
+      engine.update(50);
+      for (const product of state.unlockedProducts)
+        state.shelves[product] = state.shelfCapacities[product];
+      fullest = Math.max(fullest, state.customers.length);
+      expect(state.customers.length).toBeLessThanOrEqual(GAME_CONFIG.customerMax);
+      for (const c of state.customers) {
+        expect(canStand(state, c), `customer ${c.id}`).toBe(true);
+        if (!walking.has(c.state)) {
+          still.delete(c.id);
+          continue;
+        }
+        const last = still.get(c.id);
+        if (!last || Math.hypot(last.x - c.x, last.y - c.y) > 1)
+          still.set(c.id, { x: c.x, y: c.y, since: t });
+        else longestStill = Math.max(longestStill, t - last.since);
+      }
+    }
+    expect(fullest).toBe(GAME_CONFIG.customerMax);
+    // Walking shoppers may pause for each other, never stall on the way to a lane.
+    expect(longestStill).toBeLessThan(15_000);
+    // After the frozen minute the four lanes work the full store off again.
+    expect(state.totalServed - servedAfterFreeze).toBeGreaterThan(2 * GAME_CONFIG.customerMax);
+  }, 120_000);
 });
 
 describe('AP3C stand seller view', () => {

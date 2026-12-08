@@ -1,6 +1,10 @@
-# AP3C — Growing customer demand (contract draft)
+# AP3C — Growing customer demand (contract and implementation)
 
-Status: **draft for approval, 8 December 2026.** Planning only, on main `61af8d3`.
+Status: **AP3C-B (engine) implemented on the PR branch, not merged, 8 December 2026.**
+Sections 1–12 are the contract as approved (D1–D10 as recommended); §13 records what was
+built, where it deviates, the engine views for rendering and the acceptance results.
+
+Contract draft (AP3C-A), planning only, on main `61af8d3`:
 
 - No engine, rendering, UI or curve change: the AP2 economy plays as merged.
 - Answers the mandatory follow-up of [AP2A_DEPARTMENT_ECONOMY.md §14](AP2A_DEPARTMENT_ECONOMY.md) (D13).
@@ -487,7 +491,7 @@ Checkpoints from 10 min to 8 h, active and automation runs, frozen-market branch
 | **AP3C-C** | ChatGPT (rendering/UI) | Lot, deck and bays from layout data; instanced parked, arriving, leaving and passing cars; lanes 3/4 counters and cashiers; personal register cue; fuller carts (up to 6 item models plus a heap); bottleneck cue from the view; purchase pads for lanes; A14.                                   |
 | **AP3C-D** | Coordinator            | Integration on one baseline, owner playtest of the first 20 minutes and of a late market.                                                                                                                                                                                                        |
 
-**Engine interface (proposal, additive):**
+**Engine interface (proposal, additive; the implemented interface is in §13.3):**
 
 ```ts
 engine.getDemandView(): {
@@ -543,6 +547,206 @@ engine.getDemandView(): {
 - **Lanes too fast.** Per-item scanning with today's cashier curve (up to 13.95 ×) may make the
   lanes so fast late that the checkout never limits again. A5 catches it; the calibration
   lever is the per-order part of scanning, not a slower cashier.
+
+## 13. AP3C-B implementation (engine)
+
+Status: **implemented on the PR branch, not merged.** AP2 markets only (`economy: 'ap2'`,
+economy revision 2). Flight Edition and AP1 run none of these rules and show none of these
+fields (`tests/ap3c-demand.test.ts`, last block).
+
+### 13.1 What was built
+
+| Contract                    | Implementation                                                                                                                                                                                                                           |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| §4.2 demand D               | `demandPerMinute` (`src/game/data/demandEconomy.ts`); the AP2 spawn clock runs on it, rush doubles it                                                                                                                                    |
+| §4.3 bays = carts           | every visitor holds `customers[].bay`, lowest free index first; a car without a free bay (or without a stand with room) drives past and counts in `ap2.demand.missed`; nothing is booked for it; cart levels stop at 50 (`upgradeLimit`) |
+| §4.4 preference and baskets | first stand by stage weight (`weightedChoice`, deterministic per shopper id); items per visit and second-stand chance grow with expansions and stages; baskets up to 12                                                                  |
+| §4.5 lanes                  | lanes 2–4 have their own lines (pay spot plus four next spots); shoppers join the shortest line; lanes also take the snake's next shopper; belt rule; scanning per item; lanes 3 and 4 for sale after checkout 2 and expansion 4         |
+| §4.6 personal register      | the player at a staffed lane adds a second register's rate to the same order (see 13.2)                                                                                                                                                  |
+| §4.8 bottleneck indicator   | `DemandMonitor`, read through `engine.getDemandView()`; data only                                                                                                                                                                        |
+| §5 prices (D4)              | see 13.4                                                                                                                                                                                                                                 |
+| §7 saves                    | revision 2 fields restored and clamped; revision-1 saves load (13.5)                                                                                                                                                                     |
+
+### 13.2 Deviations from the draft
+
+- **Personal register as a rate.** The player's register does not take a second shopper from
+  the next-customer spot. It adds its rate to the order being scanned: order time
+  `1 / (1 / cashier + 1 / register)`, the register never slower than the cashier. Same
+  throughput gain while the checkout limits, no second paying spot per lane, and the progress
+  ring the renderer already draws (`checkoutProgress / checkoutDuration`) stays correct.
+- **Own lines instead of one shared next spot.** Lanes 2–4 each have a pay spot and four next
+  spots south of it. A shopper who finishes shopping joins the shortest line with room
+  (lanes 2–4 only while they are shorter than the snake). The snake's head also lets a shopper
+  pass whose remaining walk is much shorter, so a far shopper never blocks the head.
+- **Patience while being served.** A shopper whose stand service advances does not lose
+  patience, like a paying shopper. Waiting for a free seller, or at an empty stand, still does.
+  Without this, 12-item baskets at one seller produced walkouts that no purchase could explain.
+- **Item counts.** First stand: 1 to its maximum, spread evenly over shoppers. Second stand:
+  between half of and all of `2 + ⌊(stage − 1) / 4⌋`. The 12-item basket caps the sum.
+- **Bays per expansion.** AP2 markets start with 8 bays and add 3 per expansion (draft: 2), so
+  the lot reaches 50 bays with 30 cart levels. With 2 per expansion, the 2-h target (A1) was
+  missed by the player-level gates on cart levels.
+- **Lot as data.** `PARKING_LOT`, `PARKING_BAYS` and `parkingBay(index)` describe the lot and
+  deck. Shoppers still arrive at and leave from the existing promenade points at the lot's
+  footpath; the lot draws no solids, so no route changed.
+- **Calibrated curve values** differ from the draft table; see 13.4.
+
+### 13.3 Engine views for rendering (AP3C-C), additive and read-only
+
+Nothing below changes the game when read. All of it is empty or `null` outside AP2.
+
+```ts
+// Checkout lanes, lane 1 first (open lanes only).
+engine.getCheckoutLaneViews(): readonly {
+  id: 1 | 2 | 3 | 4;
+  counter: Vec2; cashier: Vec2; pay: Vec2; next: readonly Vec2[];
+  staffed: boolean;            // lane 1 once a cashier is hired; lanes 2–4 always
+  playerServing: boolean;      // the player stands at this lane's register
+  servingCustomerId: number | null;
+  progress: number;            // 0–1 of the current order
+  waiting: number;             // shoppers bound for this lane, walking or standing
+  queued: number;              // of those, standing in line now
+}[];
+
+// Lane 3/4 purchase (pads or menu).
+engine.getCheckoutLaneOffer(): { lane: 3 | 4; cost: number; playerLevel: number; available: boolean; reason?: string } | null;
+engine.purchaseCheckoutLane(): { ok: true; lane; cost } | { ok: false; reason };
+
+// Demand and bottleneck, last 60 s of game time (not saved).
+engine.getDemandView(): DemandView | null;   // src/game/data/demandEconomy.ts
+
+// Per stand (DepartmentView.stands[]), in addition to sellers / waitingCustomers / activeServices:
+activeSellers: number;          // sellers working on a shopper right now
+slots: readonly {
+  customerId: number;
+  items: number;                // items this service hands over
+  progress: number;             // 0–1
+  seller: number | null;        // 0-based seller on this slot; null: the player alone
+  player: boolean;              // the player serves or helps on this slot
+  advancing: boolean;           // someone works on it and the stand has stock
+}[];
+
+// Shoppers: customers[].bay (0–49) from arrival to departure; customers[].lane (2–4) while in a
+// lane's own line (states *SECOND*; absent there means lane 2), unset in the snake (lane 1).
+// Layout: CHECKOUT_LANES, openCheckoutLanes(state), PARKING_LOT, PARKING_BAYS, parkingBay(i).
+// Upgrades: upgradeLimit(state, id) is the last level for sale (carts stop at 50 bays in AP2).
+```
+
+Per stand the renderer can derive:
+
+- sellers present: `sellers`;
+- sellers serving now: `activeSellers` (idle sellers: `sellers − activeSellers`);
+- whether shoppers wait: `waitingCustomers > 0`;
+- which slots are served, by whom and how far: `slots`.
+
+### 13.4 Calibrated values (revision 2)
+
+All in `AP3C_CURVES` (`src/game/data/demandEconomy.ts`) unless noted. Calibrated with the AP2
+bot on the production engine (`tests/ap2-economy-sim.test.ts`).
+
+| Value                         | Draft (§4–§5)               | Revision 2                                                                                                      |
+| ----------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Demand base                   | 12 per minute               | 20 per minute                                                                                                   |
+| Demand per marketing level    | 0.06                        | 0.06                                                                                                            |
+| Demand per expansion          | 0.25                        | 0.08                                                                                                            |
+| Demand per stage above 1      | 0.02                        | 0.004                                                                                                           |
+| Bays                          | 8 + 2 per expansion + carts | 8 + 3 per expansion + carts, at most 50                                                                         |
+| Capacity price (D4)           | 0.5–3 min of income         | 0.5 min of the income scale at the unlocking player level; checkout 2 and lanes 3/4 1.5 min; never below Flight |
+| Lanes 3 and 4                 | after checkout 2, exp. 4    | same, from player level 40 and 60                                                                               |
+| Quality cost growth (§8 knob) | 1.01                        | 1.012 (`AP2_CURVES.qualityCost.growth`)                                                                         |
+| Scanning, preference, baskets | §4.4–§4.5                   | unchanged                                                                                                       |
+
+- **Income scale.** `capacityPrice.incomeByLevel` holds the bot's income per minute at
+  player levels 1–130, interpolated geometrically (`incomeScale`). Prices are fixed per level
+  and never read the market's income or balance.
+- **Why demand grows less with development.** With the draft's coefficients, D ran at about
+  twice the possible orders from minute 30 on: the lot was full all the time and marketing had
+  no job. Now marketing decides whether the lot fills (D without marketing ≈ 33 at 8 h,
+  with all 30 levels ≈ 92).
+
+### 13.5 Saves
+
+- Economy revision 2. Saved: `ap2.checkoutLanes` (0–2), `ap2.demand` (safe integers),
+  `customers[].bay` (0–49, unique), `customers[].lane` (3–4 while open). Baskets and in-flight
+  stand services accept up to 12 items in AP2.
+- A revision-1 save loads with no extra lane, zero totals and bays assigned from 0; a shopper of
+  a lane that is not open falls back to lane 2 or the snake. A save of a later revision is
+  refused (`tests/ap3c-demand.test.ts`).
+- Not saved: the demand window and the bottleneck samples (empty after loading).
+
+### 13.6 Results and acceptance (revision 2)
+
+Report: [ap3c-simulation-report.md](ap3c-simulation-report.md) (three 8-h runs on the production
+engine, about 35 minutes). "Today" is the AP2 report the draft was measured against (§2.1).
+
+| Minute                 |       10 |       20 |       30 |       60 |      120 |      240 |      480 |
+| ---------------------- | -------: | -------: | -------: | -------: | -------: | -------: | -------: |
+| Orders/min, today      |     16.0 |     26.4 |     29.4 |     35.0 |     48.0 |     63.4 |     65.2 |
+| Orders/min, revision 2 |     16.6 |     32.2 |     34.8 |     44.2 |     55.6 |     78.6 |     78.0 |
+| Items/min, revision 2  |       35 |       96 |      132 |      210 |      286 |      457 |      487 |
+| Missed cars            |     23 % |     12 % |     30 % |     15 % |     12 % |     12 % |     15 % |
+| Lanes open / busy      | 1 / 72 % | 1 / 77 % | 1 / 94 % | 2 / 56 % | 2 / 60 % | 4 / 19 % | 4 / 16 % |
+
+Active run, goal rewards claimed. Walkouts: 0 in all three runs.
+
+| #   | Status      | Measured                                                                                                                                                                                                                                                                                                                                |
+| --- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A1  | partly      | 44.2 / 55.6 / 78.6 / 78.0 orders per minute at 1 / 2 / 4 / 8 h: met. 10–30 min above today. Growth 4 h → 8 h −1 % (target ≥ +5 %): **not met**                                                                                                                                                                                          |
+| A2  | met         | 487 items per minute at 8 h (1.9 × today)                                                                                                                                                                                                                                                                                               |
+| A3  | **not met** | best help mode: 17 % at 20 min, 5 % at 1 h, 1 % at 4 h, 2 % at 8 h (report branches at 20, 60, 240, 480 min)                                                                                                                                                                                                                            |
+| A4  | partly      | 4 h and 8 h: all 8 departments with ≥ 3 sellers per stand and speed > 8: met. Sellers work 8–10 % (target 50–85 %): **not met**                                                                                                                                                                                                         |
+| A5  | **not met** | checkout limits in one window only (30 min: 25 % of the seconds, automation 16 %); there the lanes work 94 % and stand idle with a line 1 %                                                                                                                                                                                             |
+| A6  | partly      | every stage limits at least once (supply, stands and demand up to 20 min, checkout at 30 min, parking). From 1 h on, parking limits all the time; up to 2:50 h the next cart level is locked by player level, then the lot is full                                                                                                      |
+| A7  | met         | missed cars 11–36 % in every window; ≥ 10 % free bays only in the first window (10–11 %)                                                                                                                                                                                                                                                |
+| A8  | met         | a car that drives past books nothing (money, sales, orders, XP unchanged); orders are booked when a shopper pays at a lane or the drive-through hands over an order (drive-through unchanged)                                                                                                                                           |
+| A9  | met         | shoppers ≤ bays ≤ 50 at every step, one unique bay each (tests and the max-load fixture)                                                                                                                                                                                                                                                |
+| A10 | met         | max load: 50 shoppers, 4 lanes, one minute without any service, then 239 orders in 3 min; longest stop on the way to a lane 2.2 s (limit 15 s); 0 walkouts. Bot runs: 0 walkouts. AP1D route suites unchanged                                                                                                                           |
+| A11 | partly      | automation reaches 62 % of the active run's sales at 1 h (**not met**, today 77 %) and 91 % at 8 h (met); income per minute at 1 h is 78 % of the active run's                                                                                                                                                                          |
+| A12 | partly      | corridor met: q100 at 42:48, q300 at 3:37 h, cap not reached by 8 h (tomato 400). Gap median 1–16 s up to 4 h: met. Bays cost 0.2–0.7 min of income when bought; marketing and cashier levels bought in bulk long after their unlock level 0.02–0.8 min (prices are fixed per level). A single bay cannot pay back within 5 min (below) |
+| A13 | met         | revision-1 saves load, revision-2 round trip, later revisions refused; Flight Edition and AP1 suites pass unchanged                                                                                                                                                                                                                     |
+| A14 | –           | rendering (AP3C-C)                                                                                                                                                                                                                                                                                                                      |
+
+Goal rewards (D11) stay at 0.6–0.9 min of income for most goals; `full-market` 2.7 min,
+`ap2-full-team` and `ap2-two-lanes` below 0.3 min.
+
+**One cause behind A1 (late growth), A3, A4 (busy), A5 and A6.** From about 1 h on the lot is the
+ceiling: orders per minute ≈ bays ÷ visit time. With 50 bays and visits of about 40 s it stops
+near 78. Everything behind it idles (lanes 16–22 %, sellers 8–10 %), so help adds no
+throughput, checkout never limits again and the stages stop rotating. Items per minute still
+grow a little (bigger baskets), orders do not.
+
+**A12 payback.** While parking limits, one cart level adds one bay of up to 50, about 2 % of
+throughput. A price of at least 0.5 min of income then pays back after about 25 min, not 5.
+The two parts of A12 cannot both hold for single-bay levels; revision 2 keeps the price rule
+(D4) and accepts the longer payback.
+
+**A11.** The automation run falls behind between 10 and 30 min, while the stands limit (one
+seller, bigger first-stand baskets) and the active player serves at stands. At 1 h it trails by
+a few minutes of growth, which the sales ratio at that steep point turns into 62 %.
+
+### 13.7 How to measure
+
+```
+AP2_SIM_CALIBRATE=claimed AP2_SIM_LOG=<file> npx vitest run tests/ap2-economy-sim.test.ts -t writes
+AP2_SIM=docs/ap3c-simulation-report.md npx vitest run tests/ap2-economy-sim.test.ts
+AP3C_PROBE=1 AP3C_PROBE_OUT=<file> npx vitest run tests/ap3c-demand-probe.test.ts
+npx vitest run tests/ap3c-demand.test.ts
+```
+
+The first prints one line per checkpoint (orders, items, demand, missed cars, lanes, limiting
+stage, store levels), the capacity purchases with their price in minutes of income, and the
+corridor times (q100, q300). `AP2_SIM_UNTIL=<minutes>` stops early.
+
+### 13.8 Open levers (decisions, not built)
+
+1. **Late stage after the full lot (A1, A3, A5, A6).** One of: drive-through orders that grow
+   with department stages and need no bay (§4.7, D10); 64 bays after the iPhone measurement
+   (D3, A14), about a quarter more ceiling; or stand and lane times that grow with basket size,
+   so that sellers, speed, lanes and help limit again once baskets reach 8–12 items.
+2. **Early automation (A11).** A smaller first-stand basket in the first expansions, or faster
+   stage-1 stands in AP2, so that the stands limit less while only the active player can help.
+3. **A12 wording.** Payback ≤ 5 min for store capacity as a whole (for example bays from one
+   expansion), not per single-bay level.
 
 ## Appendix A. Probe
 
