@@ -1,7 +1,7 @@
 import { productById } from '../../data/products';
 import type { GameEvent, ProductId } from '../../types';
 import { DepartmentStageDisplay } from './DepartmentStageDisplay';
-import { compactCounterDepth, departmentFinishes } from './DepartmentStandArt';
+import { departmentFinishes } from './DepartmentStandArt';
 import { referenceStand } from './DepartmentReferenceArt';
 import type { DepartmentStandView, DepartmentView } from '../../data/departments';
 import { Group, Vector3, type Mesh, type MeshBasicMaterial, type Object3D } from 'three';
@@ -88,7 +88,6 @@ export class DepartmentDisplays {
   ): void {
     const { productId } = counter;
     const ap2 = family.economy === 'ap2';
-    const reference = ap2 ? referenceStand(productId) : undefined;
     let stand = this.stands.get(productId);
     if (!stand) {
       stand = this.create(productId, family);
@@ -160,7 +159,7 @@ export class DepartmentDisplays {
             .join(' · ');
       stand.queue.setText(queue, '#ffffff', view.stock === 0 ? '#923c26' : '#27614c');
     }
-    stand.staffCount.object.visible = view.staffCount > (reference ? 4 : 0);
+    stand.staffCount.object.visible = view.staffCount > (ap2 ? 4 : 0);
     if (view.staffCount)
       stand.staffCount.setText(ap2 ? `×${view.staffCount}` : this.copy.staff(view.staffCount));
 
@@ -206,14 +205,13 @@ export class DepartmentDisplays {
         heading.scale.set(0.63, 0.105, 1);
       }
     } else {
-      const header = stage >= 7;
-      const crown = stage >= 10;
-      heading.position.set(
-        0,
-        crown ? 1.565 : header ? 1.441 : 0.28,
-        compactCounterDepth(crown ? -0.695 : header ? -0.766 : 0.47),
-      );
-      heading.scale.y = header ? 0.137 : 0.17;
+      if (stage >= 7) {
+        heading.position.set(0, stage >= 10 ? 1.46 : 1.12, stage >= 10 ? -0.121 : -0.141);
+        heading.scale.set(0.73, 0.083, 1);
+      } else {
+        heading.position.set(0.16, 0.2, 0.429);
+        heading.scale.set(0.6, 0.1, 1);
+      }
     }
   }
 
@@ -278,13 +276,9 @@ export class DepartmentDisplays {
     const stockCount = label(root, '', reference ? 0.3 : 0.41, reference ? 0.111 : 0.155, {
       id: `department:${productId}:stock`,
       kind: 'status',
-      mount: reference ? 'surface' : 'billboard',
+      mount: ap2 ? 'surface' : 'billboard',
     });
-    stockCount.object.position.set(
-      reference ? -0.472 : ap2 ? -0.62 : -0.49,
-      reference ? 0.235 : 0.45,
-      reference ? 0.431 : ap2 ? 0.49 : 0.43,
-    );
+    stockCount.object.position.set(ap2 ? -0.472 : -0.49, ap2 ? 0.235 : 0.45, ap2 ? 0.431 : 0.43);
     const heading = label(root, this.copy.title, ap2 ? 1.05 : 1.45, ap2 ? 0.17 : 0.22, {
       id: `department:${productId}:heading`,
       kind: 'object',

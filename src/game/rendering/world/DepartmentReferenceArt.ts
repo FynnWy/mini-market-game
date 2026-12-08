@@ -285,29 +285,36 @@ export function referenceFurniture(style: ReferenceStand, stage: number, lowPowe
   return art.finish();
 }
 
-const stockGeometry = new Map<ReferenceStand, BufferGeometry>();
+const stockGeometry = new Map<string, BufferGeometry>();
 
 /** One small display bundle per instance, colored and shaped specifically for its product. */
-export function referenceProduceGeometry(style: ReferenceStand): BufferGeometry {
-  const prior = stockGeometry.get(style);
+export const referenceBundleSize = (style: ReferenceStand) => (style === 'bakery' ? 2 : 3);
+
+export function referenceProduceGeometry(style: ReferenceStand, single = false): BufferGeometry {
+  const key = `${style}:${single}`;
+  const prior = stockGeometry.get(key);
   if (prior) return prior;
   const art = new Shapes();
   if (style === 'bakery') {
-    for (const [x, z] of [
-      [-0.037, -0.026],
-      [0.036, 0.026],
-    ]) {
+    for (const [x, z] of single
+      ? [[0, 0]]
+      : [
+          [-0.037, -0.026],
+          [0.036, 0.026],
+        ]) {
       art.round(x, -0.006, z, 0.15, 0.064, 0.063, 0x9b4926);
       art.round(x, 0.008, z, 0.146, 0.067, 0.065, z > 0 ? 0xe7a758 : 0xf5c277);
       for (const offset of [-0.034, 0.006, 0.043])
         art.bevel(x + offset, 0.037 - Math.abs(offset) * 0.18, z, 0.012, 0.009, 0.044, cream, 0.28);
     }
   } else {
-    for (const [x, z, tone] of [
-      [-0.047, -0.029, 0xe94431],
-      [0.046, -0.022, 0xe9502d],
-      [0, 0.043, 0xc92223],
-    ]) {
+    for (const [x, z, tone] of single
+      ? [[0, 0, 0xe94431]]
+      : [
+          [-0.047, -0.029, 0xe94431],
+          [0.046, -0.022, 0xe9502d],
+          [0, 0.043, 0xc92223],
+        ]) {
       art.round(x, 0.003, z, 0.101, 0.089, 0.096, tone);
       art.round(x, 0.035, z, 0.044, 0.019, 0.038, 0xf46037);
       art.cylinder(x, 0.052, z, 0.039, 0.008, 0x358a3b);
@@ -315,6 +322,6 @@ export function referenceProduceGeometry(style: ReferenceStand): BufferGeometry 
     }
   }
   const geometry = art.finish();
-  stockGeometry.set(style, geometry);
+  stockGeometry.set(key, geometry);
   return geometry;
 }

@@ -36,18 +36,22 @@ it('keeps AP2 furniture inside the existing solid of every stand throughout the 
       expect(solid, product).toBeDefined();
       const root = new Group();
       const display = new DepartmentStageDisplay(root, family.id, product);
+      const stock = new StockPile(root, product, 'showcase', 0, 0, 0, referenceStand(product));
       for (const lowPower of [false, true])
         for (let stage = 1; stage <= 14; stage++) {
           display.update(stage, { sellers: 6, activeServices: 4 }, 0, {
             lowPower,
             reducedMotion: true,
           });
+          stock.update(40, 0, lowPower, true, { stage, capacity: 40 });
           const box = new Box3().setFromObject(display.furniture);
+          box.union(new Box3().setFromObject(stock.root));
           expect(centre.x + box.min.x * 100, product + ' left').toBeGreaterThanOrEqual(solid.left);
           expect(centre.x + box.max.x * 100, product + ' right').toBeLessThanOrEqual(solid.right);
           expect(centre.y + box.min.z * 100, product + ' back').toBeGreaterThanOrEqual(solid.top);
           expect(centre.y + box.max.z * 100, product + ' front').toBeLessThanOrEqual(solid.bottom);
         }
+      stock.dispose();
       display.dispose();
     }
 });

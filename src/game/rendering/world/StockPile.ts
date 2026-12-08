@@ -1,9 +1,11 @@
-import { Group, Matrix4, Vector3, InstancedMesh, type Object3D } from 'three';
+import { Box3, Group, Matrix4, Vector3, InstancedMesh, type Object3D } from 'three';
 import type { ProductId } from '../../types';
 import { marketInstances } from '../MarketArt';
 import { createProduce } from '../Models';
-import { compactCounterDepth, compactCounterX, departmentArtMaterial } from './DepartmentStandArt';
+import { departmentArtMaterial } from './DepartmentStandArt';
+import { familyProduceSpots } from './DepartmentFamilyArt';
 import {
+  referenceBundleSize,
   referenceProduceGeometry,
   referenceProduceSpots,
   type ReferenceStand,
@@ -37,6 +39,9 @@ export class StockPile {
   private dirty = true;
   private counterStage = 0;
   private counterCapacity = 0;
+  private counterScale = 1;
+  private counterBottom = 0;
+  private counterMeasured = false;
 
   constructor(
     parent: Object3D,
@@ -95,35 +100,52 @@ export class StockPile {
     this.shown = this.from + (amount - this.from) * ease;
     const { count: pileCount, height } = stockPileShape(this.shown, lowPower);
     const count = stage
-      ? Math.ceil(
-          Math.min(1, this.shown / Math.max(1, capacity)) *
-            (lowPower ? LOW_POWER_MODELS : MAX_MODELS),
+      ? Math.min(
+          Math.max(0, Math.floor(amount)),
+          Math.ceil(
+            Math.min(1, this.shown / Math.max(1, capacity)) *
+              (lowPower ? LOW_POWER_MODELS : MAX_MODELS),
+          ),
         )
       : pileCount;
     this.root.visible = count > 0;
     const span = Math.max(0, height * (lowPower ? 0.83 : 1) - 0.18);
     const bounce = amount > this.from ? Math.sin(progress * Math.PI) * (1 - progress) * 0.13 : 0;
-    const spots =
-      this.reference && stage ? referenceProduceSpots(this.reference, stage) : undefined;
+    const product = this.product;
+    const spots = !stage
+      ? undefined
+      : this.reference
+        ? referenceProduceSpots(this.reference, stage)
+        : product !== 'bread' && product !== 'tomato'
+          ? familyProduceSpots(product, stage)
+          : undefined;
+    if (this.reference && this.models && count > 0)
+      this.models.geometry = referenceProduceGeometry(
+        this.reference,
+        amount < count * referenceBundleSize(this.reference),
+      );
+    if (stage && !this.reference && count && !this.counterMeasured) {
+      this.models?.geometry.computeBoundingBox();
+      const bounds =
+        this.models?.geometry.boundingBox ?? new Box3().setFromObject(createProduce(product));
+      const size = bounds.getSize(this.size);
+      this.counterScale = Math.min(0.186 / Math.max(size.x, size.z), 0.24 / Math.max(0.01, size.y));
+      this.counterBottom = -bounds.min.y * this.counterScale;
+      this.counterMeasured = true;
+    }
     for (let index = 0; index < count; index++) {
       const row = index % 2 === 0 ? -1 : 1;
       const y = 0.09 + ((span + bounce) * index) / Math.max(1, count - 1);
       const center = (this.centers[index] ??= new Vector3());
-      const rear = stage && index >= (lowPower ? 3 : 4);
       const spot = spots?.[index];
-      if (spot) {
-        center.set(spot.x, spot.y + bounce * 0.75, spot.z);
-      } else if (stage) {
-        const column = index % (lowPower ? 3 : 4);
-        const x = lowPower ? [0, -0.4, 0.4][column] : [-0.18, 0.18, -0.54, 0.54][column];
-        center.set(
-          compactCounterX(x),
-          (rear && stage >= 2 ? 0.939 : 0.678) + bounce,
-          compactCounterDepth(rear ? -0.064 : 0.235),
-        );
-      } else center.set(row * 0.042, y, row * 0.025);
-      const scale = stage ? 1.06 : 1.42 * Math.min(1, 0.18 + this.shown - index);
-      const angle = spot?.angle ?? (stage ? row * 0.23 : index * 0.51);
+      if (spot) center.set(spot.x, spot.y + this.counterBottom + bounce * 0.75, spot.z);
+      else center.set(row * 0.042, y, row * 0.025);
+      const scale = spots
+        ? this.reference
+          ? 1.06
+          : this.counterScale
+        : 1.42 * Math.min(1, 0.18 + this.shown - index);
+      const angle = spot?.angle ?? index * 0.51;
       if (this.models) {
         this.matrix.makeRotationY(angle).scale(this.size.setScalar(scale)).setPosition(center);
         this.models.setMatrixAt(index, this.matrix);

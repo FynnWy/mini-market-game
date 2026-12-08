@@ -9,13 +9,8 @@ import {
 import type { DepartmentId } from '../../data/departments';
 import type { ProductId } from '../../types';
 import { referenceFurniture, referenceStand } from './DepartmentReferenceArt';
-import {
-  compactCounterDepth,
-  compactCounterX,
-  createDepartmentFurniture,
-  departmentArtMaterial,
-  departmentSellerGeometry,
-} from './DepartmentStandArt';
+import { familyFurniture } from './DepartmentFamilyArt';
+import { departmentArtMaterial, departmentSellerGeometry } from './DepartmentStandArt';
 import { PALETTE as C, ring } from './WorldKit';
 
 const SELLER_LIMIT = 6;
@@ -50,7 +45,7 @@ export class DepartmentStageDisplay {
   constructor(
     parent: Object3D,
     private readonly family: DepartmentId,
-    product: ProductId,
+    private readonly product: ProductId,
   ) {
     this.reference = referenceStand(product);
     this.root.name = 'department-stage-modules';
@@ -70,9 +65,11 @@ export class DepartmentStageDisplay {
   update(stage: number, staff: StaffDisplay, time: number, options: DisplayOptions): void {
     if (this.stage !== stage || this.lowPower !== options.lowPower) {
       this.furniture.geometry.dispose();
-      this.furniture.geometry = this.reference
-        ? referenceFurniture(this.reference, stage, options.lowPower)
-        : createDepartmentFurniture(this.family, stage, options.lowPower);
+      const product = this.product;
+      this.furniture.geometry =
+        product === 'bread' || product === 'tomato'
+          ? referenceFurniture(product === 'bread' ? 'bakery' : 'tomato', stage, options.lowPower)
+          : familyFurniture(product, stage, options.lowPower);
       this.stage = stage;
       this.lowPower = options.lowPower;
     }
@@ -88,7 +85,7 @@ export class DepartmentStageDisplay {
 
   private createSellers(serving: boolean): InstancedMesh {
     const group = new InstancedMesh(
-      departmentSellerGeometry(this.family, serving, Boolean(this.reference)),
+      departmentSellerGeometry(this.family, serving),
       departmentArtMaterial,
       SELLER_LIMIT,
     );
@@ -109,28 +106,16 @@ export class DepartmentStageDisplay {
     this.serving.count = active;
     this.idle.count = sellers - active;
     const stamp = this.stamp;
-    const gap = Math.min(0.38, 1.49 / Math.max(1, sellers - 1));
     const front = Math.min(4, sellers);
     for (let index = 0; index < sellers; index++) {
-      if (this.reference) {
-        const rear = index >= front;
-        const x = rear
-          ? (index - front - (sellers - front - 1) / 2) * 0.25
-          : (index - (front - 1) / 2) * 0.223;
-        stamp.position.set(
-          x,
-          this.reference === 'bakery' ? 0.153 : 0.142,
-          rear ? -0.276 : -0.041 - (index % 2) * 0.035,
-        );
-        stamp.rotation.y = -x * 0.44;
-        stamp.scale.set(0.78, rear ? 1.15 : 1.02, 0.76);
-      } else {
-        const x = (index - (sellers - 1) / 2) * gap;
-        stamp.position.set(compactCounterX(x), 0, compactCounterDepth(-0.43 - (index % 2) * 0.1));
-        stamp.rotation.y = -x * 0.11;
-        const width = sellers >= 5 ? 0.78 : 0.88;
-        stamp.scale.set(width, 1.14, width);
-      }
+      const rear = index >= front;
+      const x = rear
+        ? (index - front - (sellers - front - 1) / 2) * 0.25
+        : (index - (front - 1) / 2) * 0.223;
+      const mat = this.reference === 'bakery' ? 0.153 : this.reference === 'tomato' ? 0.142 : 0.146;
+      stamp.position.set(x, mat, rear ? -0.276 : -0.041 - (index % 2) * 0.035);
+      stamp.rotation.y = -x * 0.44;
+      stamp.scale.set(0.78, rear ? 1.15 : 1.02, 0.76);
       stamp.updateMatrix();
       if (index < active) this.serving.setMatrixAt(index, stamp.matrix);
       else this.idle.setMatrixAt(index - active, stamp.matrix);

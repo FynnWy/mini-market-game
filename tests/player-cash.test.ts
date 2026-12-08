@@ -59,6 +59,21 @@ describe('AP1 player cash', () => {
     expect(stack.visible).toBe(false);
   });
 
+  it('scales the visible AP2 stack and keeps collection targeting its top', () => {
+    const full = new PlayerCash(new Group());
+    const player = new Group();
+    const compact = new PlayerCash(player, 0.66);
+    full.update(1e9, 0, false, true);
+    compact.update(1e9, 0, false, true);
+    const notes = player.getObjectByName('player-cash') as InstancedMesh;
+    const stack = player.getObjectByName('player-cash-stack')!;
+    const expectedHeight = playerCashShape(1e9, false).height * 0.66;
+    expect(stack.scale.x).toBe(0.66);
+    expect(compact.target(new Vector3()).y).toBeCloseTo(0.19 + expectedHeight + 0.035);
+    expect(compact.target(new Vector3()).y).toBeLessThan(full.target(new Vector3()).y);
+    expect(notes.count).toBe(playerCashShape(1e9, false).count);
+  });
+
   it('lands payment at the pad, scales larger debits and preserves arriving pickups', () => {
     const { cashStacks } = createInitialState();
     const scene = new Group();
