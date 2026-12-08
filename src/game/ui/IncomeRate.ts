@@ -10,9 +10,11 @@ export class IncomeRate {
     host.append(this.element);
   }
 
-  update(perMinute?: number): void {
-    const visible = perMinute !== undefined && Number.isFinite(perMinute) && perMinute >= 0;
-    this.element.hidden = !visible;
-    if (visible) this.element.textContent = `${formatMoney(perMinute)} / min`;
+  update(rate?: { perMinute: number; measuredMs: number; windowMs: number }): void {
+    this.element.hidden = !rate || rate.measuredMs < rate.windowMs;
+    if (rate && !this.element.hidden) {
+      const text = `${formatMoney(rate.perMinute)} / min`;
+      if (text !== this.element.textContent) this.element.textContent = text;
+    }
   }
 }

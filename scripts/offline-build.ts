@@ -18,12 +18,15 @@ export function offlineBuild(): Plugin {
       const worker = await readFile(resolve(config.root, 'scripts/service-worker.js'), 'utf8');
       await copyFile(resolve(config.root, 'LICENSE'), join(output, 'LICENSE'));
       await writeFile(join(output, '.nojekyll'), '');
-      if (config.mode === 'ap1-test') {
+      const edition =
+        config.mode === 'ap2-test' ? 'ap2' : config.mode === 'ap1-test' ? 'ap1' : 'flight';
+      if (edition !== 'flight') {
         const path = join(output, 'manifest.webmanifest');
         const manifest = JSON.parse(await readFile(path, 'utf8'));
-        manifest.id = './?edition=ap1';
-        manifest.name = 'Mini Market · AP1 Playtest';
-        manifest.short_name = 'Market AP1';
+        manifest.id = `./?edition=${edition}`;
+        const label = edition.toUpperCase();
+        manifest.name = `Mini Market · ${label} Playtest`;
+        manifest.short_name = `Market ${label}`;
         await writeFile(path, JSON.stringify(manifest));
       }
       const assets = (
@@ -55,7 +58,7 @@ export function offlineBuild(): Plugin {
         .slice(0, 20);
       await writeFile(
         join(output, 'sw.js'),
-        `self.marketBuild = ${JSON.stringify({ version, assets })};\n${worker}`,
+        `self.marketBuild = ${JSON.stringify({ version, assets, edition })};\n${worker}`,
       );
     },
   };

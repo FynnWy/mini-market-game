@@ -21,7 +21,12 @@ import {
 } from 'three';
 import type { BufferGeometry, Material, Texture } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ap1Enabled, DEPARTMENT_SERVICE_RADIUS, type DepartmentView } from '../data/departments';
+import {
+  ap1Enabled,
+  DEPARTMENT_SERVICE_RADIUS,
+  type DepartmentView,
+  type DepartmentStandView,
+} from '../data/departments';
 import { guidanceTarget } from '../systems/BusinessInsights';
 import { DepartmentDisplays } from './world/DepartmentDisplays';
 import { CheckoutQueueCue } from './world/CheckoutQueueCue';
@@ -64,8 +69,7 @@ interface CustomerVisual {
   cart: ShoppingCartVisual;
   id: number;
   previous: Vec2;
-  previousTomatoes?: number;
-  atTomatoStand?: boolean;
+  previousStand?: { product: ProductId; count: number };
   bubble: Group;
   item: Record<ProductId, Group>;
   quantity: WorldLabel;
@@ -164,6 +168,7 @@ export class WorldRenderer {
   private readonly cashier: CharacterModel;
   private readonly customers: CustomerVisual[] = [];
   private departmentViews: readonly DepartmentView[] = [];
+  private departmentStands = new Map<ProductId, DepartmentStandView>();
   private readonly departmentDisplays = new DepartmentDisplays(this.scene, toWorld);
   private readonly checkoutCue = new CheckoutQueueCue(
     this.scene,
@@ -411,6 +416,9 @@ export class WorldRenderer {
 
   setDepartmentViews(views: readonly DepartmentView[], reducedMotion: boolean): void {
     this.departmentViews = views;
+    this.departmentStands.clear();
+    for (const view of views)
+      for (const stand of view.stands) this.departmentStands.set(stand.productId, stand);
     this.departmentReducedMotion = reducedMotion;
   }
 
@@ -424,17 +432,15 @@ export class WorldRenderer {
     this.lastState = state;
     const prototype = ap1Enabled(state);
     this.growingMarket?.update(state, timeMs, this.departmentReducedMotion);
-    const department = this.departmentViews[0];
-    const serviceCue = Boolean(
-      department?.stock && (department.waitingCustomers || department.activeServices),
-    );
+    const tomato = this.departmentStands.get('tomato');
     const atService = Boolean(
-      department &&
+      tomato &&
       Math.hypot(
-        state.player.x - department.servicePosition.x,
-        state.player.y - department.servicePosition.y,
+        state.player.x - tomato.servicePosition.x,
+        state.player.y - tomato.servicePosition.y,
       ) <= DEPARTMENT_SERVICE_RADIUS,
     );
+    const hasDepartments = this.departmentStands.size > 0;
     this.departmentDisplays.update(this.departmentViews, timeMs, {
       lowPower: state.lowPower,
       reducedMotion: this.departmentReducedMotion,
@@ -443,7 +449,7 @@ export class WorldRenderer {
     });
     this.checkoutCue.update(
       state.customers,
-      Boolean(department),
+      hasDepartments,
       state.cashier &&
         Math.hypot(
           state.player.x - GAME_CONFIG.cashierSpot.x,
@@ -530,8 +536,7 @@ export class WorldRenderer {
         : undefined;
       if (visual.id !== customer.id) {
         visual.id = customer.id;
-        visual.previousTomatoes = undefined;
-        visual.atTomatoStand = false;
+        visual.previousStand = undefined;
         visual.walk.reset();
         visual.previous = { x: customer.x, y: customer.y };
         visual.model.setColor(customer.color);
@@ -550,21 +555,13 @@ export class WorldRenderer {
       visual.walk.step(Math.hypot(customerDx, customerDy) / 100, deltaMs);
       visual.model.animate(timeMs + customer.id * 131, customerMoving, visual.walk.usingClip);
       visual.previous = { x: customer.x, y: customer.y };
-      const atTomatoStand = Boolean(
-        department &&
-        customer.targetProduct === 'tomato' &&
-        customer.state === 'WAITING_FOR_PRODUCT',
-      );
-      if (
-        department &&
-        (atTomatoStand || visual.atTomatoStand) &&
-        visual.previousTomatoes !== undefined &&
-        customer.basket.tomato > visual.previousTomatoes
-      ) {
+      const department = this.departmentStands.get(customer.targetProduct);
+      const atStand = department && customer.state === 'WAITING_FOR_PRODUCT';
+      const previous = visual.previousStand;
+      const count = customer.basket[customer.targetProduct];
+      if (department && previous?.product === department.productId && count > previous.count)
         this.showDepartmentHandoff(department, visual, timeMs, state.lowPower);
-      }
-      visual.previousTomatoes = customer.basket.tomato;
-      visual.atTomatoStand = atTomatoStand;
+      visual.previousStand = atStand ? { product: customer.targetProduct, count } : undefined;
       if (regular) {
         if (
           !this.regularGreetings.has(customer.id) &&
@@ -591,7 +588,7 @@ export class WorldRenderer {
       visual.mood.object.scale.set(0.14, 0.14, 1);
       visual.mood.setText(emoji);
       if (
-        !atTomatoStand &&
+        !atStand &&
         ['ENTERING', 'MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(customer.state)
       ) {
         visual.bubble.visible = true;
@@ -646,13 +643,7 @@ export class WorldRenderer {
       (1 - Math.exp(-Math.min(100, Math.max(0, deltaMs)) / 120));
     this.storeDoorLeft.position.x = -0.34 - this.storeDoorOpen * 0.62;
     this.storeDoorRight.position.x = 0.34 + this.storeDoorOpen * 0.62;
-    this.displays.update(
-      state,
-      timeMs,
-      Boolean(department),
-      serviceCue,
-      this.departmentReducedMotion,
-    );
+    this.displays.update(state, timeMs, this.departmentStands, this.departmentReducedMotion);
     this.purchasePads.update(state, pads, deltaMs, this.departmentReducedMotion);
     while (this.workers.length < state.workers.length) {
       const model = createCharacter(
@@ -762,7 +753,7 @@ export class WorldRenderer {
       }
     }
     const paying = state.customers.some((customer) => customer.state === 'PAYING');
-    this.checkoutRing.visible = queue.length > 0 && (!state.cashier || Boolean(department));
+    this.checkoutRing.visible = queue.length > 0 && (!state.cashier || hasDepartments);
     this.checkoutRing.scale.setScalar(1 + Math.sin(timeMs / 250) * 0.04);
     this.checkoutProgress.visible = paying;
     this.checkoutProgress.geometry.setDrawRange(
@@ -788,7 +779,7 @@ export class WorldRenderer {
   }
 
   private showDepartmentHandoff(
-    view: DepartmentView,
+    view: DepartmentStandView,
     customer: CustomerVisual,
     time: number,
     lowPower: boolean,
@@ -802,6 +793,13 @@ export class WorldRenderer {
     group.position.copy(from);
     this.scene.add(group);
     this.transfers.push({ group, from, to, started: time });
+  }
+
+  showDepartmentDevelopment(
+    event: NonNullable<GameEvent['departmentMilestone']>,
+    product?: ProductId,
+  ): void {
+    this.departmentDisplays.develop(event, product);
   }
 
   showEvent(event: GameEvent, time: number, lowPower: boolean, reducedMotion: boolean): boolean {
@@ -846,13 +844,20 @@ export class WorldRenderer {
     if (event.cashPickup?.source === 'register')
       this.rewards.clearDeposits(event.cashPickup.cashPoint);
     if (reducedMotion) return false;
-    if (event.padPurchase && ap1Enabled(this.lastState) && this.playerCash) {
+    const purchaseAmount = event.padPurchase?.amount ?? event.department?.cost;
+    if (purchaseAmount !== undefined && ap1Enabled(this.lastState) && this.playerCash) {
       const from = this.playerCash.target(new Vector3());
       // An upgrade can relocate a player who stood inside newly constructed scenery.
       const position = toWorld(this.lastState.player);
       from.x += position.x - this.player.group.position.x;
       from.z += position.z - this.player.group.position.z;
-      this.rewards.purchase(event.padPurchase.amount, from, toWorld(event, 0.18), time, lowPower);
+      this.rewards.purchase(
+        purchaseAmount,
+        from,
+        toWorld(event, event.department ? 0.58 : 0.18),
+        time,
+        lowPower,
+      );
       return false;
     }
     if (event.cashPickup) {

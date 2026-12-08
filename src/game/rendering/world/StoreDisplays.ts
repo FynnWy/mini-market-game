@@ -1,3 +1,4 @@
+import type { DepartmentStandView } from '../../data/departments';
 import { STAND_SPOT_RADIUS } from '../../data/standSpots';
 import { StockPile } from './StockPile';
 import { ap1Enabled } from '../../data/departments';
@@ -143,8 +144,7 @@ export class StoreDisplays {
   update(
     state: GameState,
     time: number,
-    tomatoStand = false,
-    tomatoServiceCue = false,
+    departments: ReadonlyMap<ProductId, DepartmentStandView>,
     reducedMotion = false,
   ): void {
     const arcade = ap1Enabled(state);
@@ -161,14 +161,16 @@ export class StoreDisplays {
       }
       const visual = this.products.get(product.id)!;
       const unlocked = state.unlockedProducts.includes(product.id);
-      const replaceShelf = tomatoStand && product.id === 'tomato';
-      visual.shelf.visible = built && !replaceShelf;
+      const department = departments.get(product.id);
+      const serviceCue =
+        department?.stock && (department.waitingCustomers || department.activeServices);
+      visual.shelf.visible = built && !department;
       if (built) this.resizeShelf(visual, product, shelfRows(state.upgrades.shelf));
       this.updateStand(
         visual.stand,
         built &&
           unlocked &&
-          !(replaceShelf && tomatoServiceCue) &&
+          !serviceCue &&
           state.inventory[product.id] > 0 &&
           state.shelves[product.id] < state.shelfCapacities[product.id],
         state.player,
