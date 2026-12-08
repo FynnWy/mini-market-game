@@ -1,6 +1,7 @@
 import { productById } from '../../data/products';
 import type { GameEvent, ProductId } from '../../types';
 import { DepartmentStageDisplay } from './DepartmentStageDisplay';
+import { departmentFinishes } from './DepartmentStandArt';
 import type { DepartmentStandView, DepartmentView } from '../../data/departments';
 import { Group, Vector3, type Mesh, type MeshBasicMaterial, type Object3D } from 'three';
 import {
@@ -27,8 +28,7 @@ interface DisplayOptions {
 interface Stand {
   root: Group;
   service: Group;
-  trim: Mesh;
-  extensions: Group[];
+  legacy?: { trim: Mesh; extensions: Group[] };
   stock: StockPile;
   stockCount: WorldLabel;
   staff: CharacterModel[];
@@ -89,7 +89,7 @@ export class DepartmentDisplays {
     const ap2 = family.economy === 'ap2';
     let stand = this.stands.get(productId);
     if (!stand) {
-      stand = this.create(productId, family.developmentStage, ap2);
+      stand = this.create(productId, family);
       this.stands.set(productId, stand);
     }
     const view = {
@@ -106,69 +106,68 @@ export class DepartmentDisplays {
       const milestone = this.milestones.get(family.id);
       if (milestone && productId === (milestone.product ?? family.stands[0]?.productId)) {
         const { oldStage, newStage } = milestone.event;
-        stand.ap2Stage.develop(oldStage, newStage, time, options.reducedMotion);
+        stand.ap2Stage.develop(oldStage, newStage, time, options);
       }
-      stand.ap2Stage.update(view.developmentStage, family.maxStaff, time, options.reducedMotion);
-    } else {
+      stand.ap2Stage.update(view.developmentStage, counter, time, options);
+      const header = view.developmentStage >= 7;
+      const crown = view.developmentStage >= 10;
+      stand.heading.object.position.set(
+        0,
+        crown ? 1.565 : header ? 1.441 : 0.28,
+        crown ? -0.695 : header ? -0.766 : 0.47,
+      );
+      stand.heading.object.scale.y = header ? 0.137 : 0.17;
+    } else if (stand.legacy) {
       if (stand.stage !== view.developmentStage) {
         if (view.developmentStage > stand.stage) stand.developedAt = time;
         stand.stage = view.developmentStage;
       }
       const stage = Math.min(STAGE_COLORS.length - 1, Math.max(0, view.developmentStage - 1));
-      stand.trim.material = material(STAGE_COLORS[stage]);
-      stand.extensions.forEach((group, index) => {
+      stand.legacy.trim.material = material(STAGE_COLORS[stage]);
+      stand.legacy.extensions.forEach((group, index) => {
         group.visible = stage > index;
       });
       const age = (time - stand.developedAt) / 320;
-      stand.trim.scale.y =
+      stand.legacy.trim.scale.y =
         !options.reducedMotion && age < 1 ? 0.12 + Math.sin(age * Math.PI) * 0.035 : 0.12;
     }
 
-    stand.stock.update(view.stock, time, options.lowPower, options.reducedMotion);
-    stand.stockCount.object.visible = view.stock > 0;
+    stand.stock.update(
+      view.stock,
+      time,
+      options.lowPower,
+      options.reducedMotion,
+      ap2 ? { stage: view.developmentStage, capacity: view.stockCapacity } : undefined,
+    );
+    stand.stockCount.object.visible = view.stock > 0 || (ap2 && view.waitingCustomers > 0);
     const full = view.stock >= view.stockCapacity;
-    if (view.stock)
+    if (stand.stockCount.object.visible)
       stand.stockCount.setText(
         `${view.stock}/${view.stockCapacity}`,
-        full ? '#634008' : '#154e37',
-        full ? '#ffda72' : '#fff6db',
+        full ? '#634008' : view.stock ? '#154e37' : '#782f23',
+        full ? '#ffda72' : view.stock ? '#fff6db' : '#ffdbc5',
       );
 
-    const sellers = Math.min(view.staffCount, options.lowPower ? 2 : SELLER_MODELS);
-    for (let index = stand.staff.length; index < sellers; index++) {
-      const seller = createCharacter('cashier', 0x428e76);
-      seller.group.name = 'department-seller';
-      seller.setFacing(0, 1);
-      stand.root.add(seller.group);
-      stand.staff.push(seller);
-    }
-    stand.staff.forEach((seller, index) => {
-      seller.group.visible = index < sellers;
-      if (!seller.group.visible) return;
-      seller.group.position.set((index - (sellers - 1) / 2) * 0.47, 0, -0.65);
-      seller.animate(options.reducedMotion ? 0 : time + index * 190, false);
-    });
+    if (!ap2) this.updateLegacySellers(stand, view.staffCount, time, options);
 
     const condition = departmentCondition(view);
-    stand.queue.object.visible = view.waitingCustomers > 0 || view.activeServices > 0;
+    stand.queue.object.visible = view.waitingCustomers > 0 || (!ap2 && view.activeServices > 0);
     stand.heading.object.visible =
-      !stand.queue.object.visible || (!options.compact && condition === 'restock');
+      ap2 || !stand.queue.object.visible || (!options.compact && condition === 'restock');
     if (stand.queue.object.visible) {
-      const queue = [
-        view.waitingCustomers ? this.copy.waiting(view.waitingCustomers) : '',
-        view.activeServices ? this.copy.serving(view.activeServices) : '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
+      const queue = ap2
+        ? this.copy.waiting(view.waitingCustomers)
+        : [
+            view.waitingCustomers ? this.copy.waiting(view.waitingCustomers) : '',
+            view.activeServices ? this.copy.serving(view.activeServices) : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
       stand.queue.setText(queue, '#ffffff', view.stock === 0 ? '#923c26' : '#27614c');
     }
     stand.staffCount.object.visible = view.staffCount > 0;
-    if (view.staffCount) {
-      stand.staffCount.setText(this.copy.staff(view.staffCount));
-      // Leave space for the active queue label or, when idle, the product name.
-      if (ap2)
-        stand.staffCount.object.position.set(0.55, stand.queue.object.visible ? 1.12 : 1.41, -0.3);
-    }
+    if (view.staffCount)
+      stand.staffCount.setText(ap2 ? `×${view.staffCount}` : this.copy.staff(view.staffCount));
 
     stand.service.visible = Boolean(view.stock && (view.waitingCustomers || view.activeServices));
     stand.prompt.object.visible = !options.compact;
@@ -188,12 +187,8 @@ export class DepartmentDisplays {
       );
     }
     const title = ap2 ? productById(productId)!.name : this.copy.title;
-    if (condition === 'restock')
-      stand.heading.setText(
-        ap2 ? `${title} · ${this.copy.stock} 0` : this.copy.restock,
-        '#fffdf5',
-        '#923c26',
-      );
+    if (!ap2 && condition === 'restock')
+      stand.heading.setText(this.copy.restock, '#fffdf5', '#923c26');
     else stand.heading.setText(title);
     const pulse =
       view.activeServices && !options.lowPower && !options.reducedMotion
@@ -202,9 +197,27 @@ export class DepartmentDisplays {
     (stand.serviceRing.material as MeshBasicMaterial).opacity = 0.8 + pulse;
   }
 
+  private updateLegacySellers(stand: Stand, count: number, time: number, options: DisplayOptions) {
+    const sellers = Math.min(count, options.lowPower ? 2 : SELLER_MODELS);
+    for (let index = stand.staff.length; index < sellers; index++) {
+      const seller = createCharacter('cashier', 0x428e76);
+      seller.group.name = 'department-seller';
+      seller.setFacing(0, 1);
+      stand.root.add(seller.group);
+      stand.staff.push(seller);
+    }
+    stand.staff.forEach((seller, index) => {
+      seller.group.visible = index < sellers;
+      if (!seller.group.visible) return;
+      seller.group.position.set((index - (sellers - 1) / 2) * 0.47, 0, -0.65);
+      seller.animate(options.reducedMotion ? 0 : time + index * 190, false);
+    });
+  }
+
   dispose(): void {
     for (const stand of this.stands.values()) {
       stand.stock.dispose();
+      stand.ap2Stage?.dispose();
       stand.root.removeFromParent();
       stand.service.removeFromParent();
       for (const { object } of [
@@ -224,12 +237,81 @@ export class DepartmentDisplays {
     this.stands.clear();
   }
 
-  private create(productId: ProductId, stage: number, ap2: boolean): Stand {
+  private create(productId: ProductId, family: DepartmentView): Stand {
+    const ap2 = family.economy === 'ap2';
     const root = new Group();
     const service = new Group();
     root.name = `department:${productId}`;
     service.name = `department:${productId}:service`;
     this.parent.add(root, service);
+    const legacy = ap2 ? undefined : this.createLegacyCounter(root, productId);
+    const stock = new StockPile(
+      root,
+      productId,
+      `stock:department:${productId}`,
+      ap2 ? 0 : -0.47,
+      ap2 ? 0 : 0.55,
+      ap2 ? 0 : 0.11,
+    );
+    const stockCount = label(root, '', 0.41, 0.155, {
+      id: `department:${productId}:stock`,
+      kind: 'status',
+      mount: 'billboard',
+    });
+    stockCount.object.position.set(ap2 ? -0.62 : -0.49, 0.45, ap2 ? 0.49 : 0.43);
+    const heading = label(root, this.copy.title, ap2 ? 1.05 : 1.45, ap2 ? 0.17 : 0.22, {
+      id: `department:${productId}:heading`,
+      kind: 'object',
+      mount: ap2 ? 'surface' : 'billboard',
+      background: ap2
+        ? `#${departmentFinishes[family.id].trim.toString(16).padStart(6, '0')}`
+        : '#fffaf0',
+      foreground: ap2 ? '#fff3d6' : '#234c3b',
+    });
+    heading.object.position.set(0, ap2 ? 0.28 : 1.09, ap2 ? 0.47 : -0.19);
+    const queue = label(root, '', ap2 ? 0.86 : 1.96, ap2 ? 0.16 : 0.21, {
+      id: `department:${productId}:queue`,
+      kind: 'status',
+      mount: 'billboard',
+    });
+    queue.object.position.set(ap2 ? 0.54 : 0, ap2 ? 1.04 : 1.49, ap2 ? 0.62 : -0.29);
+    const prompt = label(service, '', 1.24, 0.2, {
+      id: `department:${productId}:prompt`,
+      kind: 'action',
+      mount: 'billboard',
+      background: '#fff0bd',
+      foreground: '#684814',
+    });
+    prompt.object.position.set(0.71, 0.25, 0.04);
+    const staffCount = label(root, '', ap2 ? 0.36 : 0.91, 0.15, {
+      id: `department:${productId}:staff-count`,
+      kind: 'status',
+      mount: 'billboard',
+      background: '#fffaf0',
+      foreground: '#234c3b',
+    });
+    staffCount.object.position.set(ap2 ? -0.54 : 0.66, ap2 ? 1.13 : 1.14, -0.32);
+    const serviceRing = ring(service, 0.31, C.gold);
+    serviceRing.name = 'department-service-ring';
+    return {
+      ap2Stage: ap2 ? new DepartmentStageDisplay(root, family.id) : undefined,
+      root,
+      service,
+      legacy,
+      stock,
+      stockCount,
+      staff: [],
+      heading,
+      queue,
+      staffCount,
+      prompt,
+      serviceRing,
+      stage: family.developmentStage,
+      developedAt: -Infinity,
+    };
+  }
+
+  private createLegacyCounter(root: Group, productId: ProductId) {
     block(root, 0, 0.24, 0, 1.45, 0.48, 0.72, C.wood);
     block(root, 0, 0.5, 0, 1.55, 0.1, 0.77, C.cream);
     const trim = block(root, 0, 0.37, 0.36, 1.46, 0.12, 0.055, STAGE_COLORS[0]);
@@ -245,70 +327,6 @@ export class DepartmentDisplays {
     block(raisedDisplay, 0, 0.7, -0.31, 0.84, 0.1, 0.06, STAGE_COLORS[2]);
     for (const x of [-0.48, 0, 0.48])
       block(counterPanels, x, 0.22, 0.363, 0.37, 0.23, 0.04, STAGE_COLORS[3]);
-    const stock = new StockPile(
-      root,
-      productId,
-      `stock:department:${productId}`,
-      -0.47,
-      0.55,
-      0.11,
-    );
-    const stockCount = label(root, '', 0.41, 0.155, {
-      id: `department:${productId}:stock`,
-      kind: 'status',
-      mount: 'billboard',
-    });
-    stockCount.object.position.set(-0.49, 0.45, 0.43);
-    const heading = label(root, this.copy.title, 1.45, 0.22, {
-      id: `department:${productId}:heading`,
-      kind: 'object',
-      mount: 'billboard',
-      background: '#fffaf0',
-      foreground: '#234c3b',
-    });
-    heading.object.position.set(0, 1.09, -0.19);
-    const queue = label(root, '', 1.96, 0.21, {
-      id: `department:${productId}:queue`,
-      kind: 'status',
-      mount: 'billboard',
-    });
-    queue.object.position.set(0, 1.49, -0.29);
-    const prompt = label(service, '', 1.24, 0.2, {
-      id: `department:${productId}:prompt`,
-      kind: 'action',
-      mount: 'billboard',
-      background: '#fff0bd',
-      foreground: '#684814',
-    });
-    prompt.object.position.set(0.71, 0.25, 0.04);
-    const staffCount = label(root, '', 0.91, 0.15, {
-      id: `department:${productId}:staff-count`,
-      kind: 'status',
-      mount: 'billboard',
-      background: '#fffaf0',
-      foreground: '#234c3b',
-    });
-    staffCount.object.position.set(0.66, 1.14, -0.32);
-    const serviceRing = ring(service, 0.31, C.gold);
-    serviceRing.name = 'department-service-ring';
-    trim.visible = !ap2;
-    if (ap2) extensions.forEach((group) => (group.visible = false));
-    return {
-      ap2Stage: ap2 ? new DepartmentStageDisplay(root) : undefined,
-      root,
-      service,
-      trim,
-      extensions,
-      stock,
-      stockCount,
-      staff: [],
-      heading,
-      queue,
-      staffCount,
-      prompt,
-      serviceRing,
-      stage,
-      developedAt: -Infinity,
-    };
+    return { trim, extensions };
   }
 }

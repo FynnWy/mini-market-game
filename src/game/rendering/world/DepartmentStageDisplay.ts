@@ -1,45 +1,130 @@
-import { Group, type Object3D } from 'three';
-import { block, material, PALETTE as C } from './WorldKit';
+import {
+  BufferGeometry,
+  Group,
+  InstancedMesh,
+  Mesh,
+  type MeshBasicMaterial,
+  Object3D,
+} from 'three';
+import type { DepartmentId } from '../../data/departments';
+import {
+  createDepartmentFurniture,
+  departmentArtMaterial,
+  departmentSellerGeometry,
+} from './DepartmentStandArt';
+import { PALETTE as C, ring } from './WorldKit';
 
-const FINISHES = [C.wood, C.green, 0x508dac, 0x875cb0, 0xe6b64e] as const;
-const MAX_VISIBLE_PLACES = 6;
-const EFFECT_MS = 480;
+const SELLER_LIMIT = 6;
+const EFFECT_MS = 560;
 
-/** Add visual modules to a stand's existing counter without changing its footprint. */
+interface StaffDisplay {
+  sellers: number;
+  activeServices: number;
+}
+
+interface DisplayOptions {
+  lowPower: boolean;
+  reducedMotion: boolean;
+}
+
+/** Batched furniture and paid staff, driven entirely by the existing AP2 views. */
 export class DepartmentStageDisplay {
-  private readonly trim: ReturnType<typeof block>;
-  private readonly riser: ReturnType<typeof block>;
-  private readonly places: ReturnType<typeof block>[];
-  private readonly accent: ReturnType<typeof block>;
+  readonly root = new Group();
+  readonly furniture = new Mesh(new BufferGeometry(), departmentArtMaterial);
+  private readonly idle: InstancedMesh;
+  private readonly serving: InstancedMesh;
+  private readonly stamp = new Object3D();
+  private readonly wave = ring(this.root, 0.96, C.gold, 0.095);
+  private readonly wavePaint = this.wave.material as MeshBasicMaterial;
   private started = -Infinity;
+  private stage = 0;
+  private lowPower?: boolean;
+  private sellers = -1;
+  private active = -1;
 
-  constructor(counter: Object3D) {
-    const root = new Group();
-    root.name = 'department-stage-modules';
-    counter.add(root);
-    this.trim = block(root, 0, 0.39, 0.385, 1.34, 0.08, 0.028, C.wood);
-    this.riser = block(root, 0, 0.59, -0.19, 0.92, 0.07, 0.27, C.cream);
-    this.accent = block(root, 0, 0.472, 0.402, 1.31, 0.03, 0.014, C.gold);
-    this.places = Array.from({ length: MAX_VISIBLE_PLACES }, (_, index) =>
-      block(root, (index - 2.5) * 0.21, 0.573, -0.33, 0.14, 0.021, 0.064, C.mint),
-    );
+  constructor(
+    parent: Object3D,
+    private readonly family: DepartmentId,
+  ) {
+    this.root.name = 'department-stage-modules';
+    this.furniture.name = 'department-furniture';
+    this.idle = this.createSellers(false);
+    this.serving = this.createSellers(true);
+    this.wave.name = 'department-build-wave';
+    this.wave.visible = false;
+    this.root.add(this.furniture, this.idle, this.serving);
+    parent.add(this.root);
   }
 
-  develop(oldStage: number, newStage: number, time: number, reducedMotion: boolean): void {
-    if (newStage > oldStage && !reducedMotion) this.started = time;
+  develop(oldStage: number, newStage: number, time: number, options: DisplayOptions): void {
+    if (newStage > oldStage && !options.reducedMotion && !options.lowPower) this.started = time;
   }
 
-  update(stage: number, maxStaff: number, time: number, reducedMotion: boolean): void {
+  update(stage: number, staff: StaffDisplay, time: number, options: DisplayOptions): void {
+    if (this.stage !== stage || this.lowPower !== options.lowPower) {
+      this.furniture.geometry.dispose();
+      this.furniture.geometry = createDepartmentFurniture(this.family, stage, options.lowPower);
+      this.stage = stage;
+      this.lowPower = options.lowPower;
+    }
+    if (options.reducedMotion || options.lowPower) this.started = -Infinity;
     const age = Math.max(0, (time - this.started) / EFFECT_MS);
-    const pulse = !reducedMotion && age < 1 ? Math.sin(age * Math.PI) : 0;
-    this.trim.material = material(
-      FINISHES[Math.min(FINISHES.length - 1, Math.floor((stage - 1) / 3))],
+    this.wave.visible = age < 1;
+    this.wave.scale.setScalar(0.93 + 0.5 * Math.min(age, 1));
+    this.wavePaint.opacity = age < 1 ? 0.65 * (1 - age) : 0;
+    this.furniture.scale.y =
+      age < 1 ? 1 - 0.17 * (1 - age) ** 2 + 0.08 * Math.sin(age * Math.PI) : 1;
+    this.updateSellers(staff);
+  }
+
+  private createSellers(serving: boolean): InstancedMesh {
+    const group = new InstancedMesh(
+      departmentSellerGeometry(this.family, serving),
+      departmentArtMaterial,
+      SELLER_LIMIT,
     );
-    this.trim.scale.x = 0.62 + 0.054 * stage;
-    this.riser.visible = stage >= 3;
-    this.riser.scale.y = 0.07 + 0.009 * stage;
-    this.accent.visible = stage >= 7 || pulse > 0;
-    this.accent.scale.y = 0.024 + 0.035 * pulse;
-    this.places.forEach((place, index) => (place.visible = index < maxStaff));
+    group.name = 'department-seller';
+    group.userData.serving = serving;
+    group.count = 0;
+    group.visible = false;
+    return group;
+  }
+
+  private updateSellers(staff: StaffDisplay): void {
+    const sellers = Math.min(SELLER_LIMIT, staff.sellers);
+    // The first service uses the player when alone, or the first seller when accompanied.
+    const active = Math.min(sellers, staff.activeServices);
+    if (this.sellers === sellers && this.active === active) return;
+    this.sellers = sellers;
+    this.active = active;
+    this.serving.count = active;
+    this.idle.count = sellers - active;
+    const stamp = this.stamp;
+    const gap = Math.min(0.38, 1.49 / Math.max(1, sellers - 1));
+    for (let index = 0; index < sellers; index++) {
+      const x = (index - (sellers - 1) / 2) * gap;
+      // Stagger the back row just enough to separate neighboring aprons in portrait view.
+      stamp.position.set(x, 0, -0.43 - (index % 2) * 0.1);
+      stamp.rotation.y = -x * 0.11;
+      const width = sellers >= 5 ? 0.95 : 1.05;
+      stamp.scale.set(width, 1.14, width);
+      stamp.updateMatrix();
+      if (index < active) this.serving.setMatrixAt(index, stamp.matrix);
+      else this.idle.setMatrixAt(index - active, stamp.matrix);
+    }
+    for (const group of [this.idle, this.serving]) {
+      group.visible = group.count > 0;
+      group.instanceMatrix.needsUpdate = true;
+      group.boundingSphere = null;
+    }
+  }
+
+  dispose(): void {
+    this.furniture.geometry.dispose();
+    this.idle.dispose();
+    this.serving.dispose();
+    this.wave.geometry.dispose();
+    this.wavePaint.dispose();
+    this.root.removeFromParent();
   }
 }
