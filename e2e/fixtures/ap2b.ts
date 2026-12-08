@@ -7,6 +7,7 @@ import {
 import { IncomeRate } from '../../src/game/ui/IncomeRate';
 import type { ProductId } from '../../src/game/types';
 
+const ids = ['tomato', 'egg', 'corn', 'coffee', 'berry', 'garden', 'bakery', 'dairy'] as const;
 const families: readonly (readonly ProductId[])[] = [
   ['tomato', 'tomatoPaste'],
   ['egg'],
@@ -18,12 +19,12 @@ const families: readonly (readonly ProductId[])[] = [
   ['milk', 'cheese'],
 ];
 const views: DepartmentPanelView[] = families.map(([primary, ...other], index) => ({
-  id: ['tomato', 'egg', 'corn', 'coffee', 'berry', 'garden', 'bakery', 'dairy'][index],
+  id: ids[index],
   productId: primary,
   qualityLevel: primary === 'milk' ? 500 : 9,
   staffCount: 2,
   maxStaff: 3,
-  serviceDurationMs: 1800,
+  itemServiceMs: 1800,
   developmentStage: primary === 'milk' ? 14 : 1,
   nextStageQuality: primary === 'milk' ? null : 10,
   stands: [primary, ...other].map((productId, index) => ({
@@ -61,7 +62,12 @@ const panel = new DepartmentUpgradePanel(document.body, (id, kind, mode) => {
   return { ok: true };
 });
 const income = new IncomeRate(document.querySelector('#account')!.parentElement!);
-income.update(new URLSearchParams(location.search).has('income') ? 1250 : undefined);
+const params = new URLSearchParams(location.search);
+income.update(
+  params.has('income')
+    ? { perMinute: 1250, measuredMs: params.has('partial') ? 25000 : 60000, windowMs: 60000 }
+    : undefined,
+);
 for (const view of views) {
   for (const stand of view.stands) {
     const button = document.createElement('button');

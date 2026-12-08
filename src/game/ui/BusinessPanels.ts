@@ -1,5 +1,5 @@
 import {
-  BUSINESS_MILESTONES,
+  businessMilestones,
   CHAPTERS,
   currentChapter,
   nextBusinessGoal,
@@ -22,7 +22,7 @@ export function goalsPanel(state: GameState): string {
   const chapter = currentChapter(state),
     goal = nextBusinessGoal(state),
     contract = state.career.contract;
-  const milestones = BUSINESS_MILESTONES.filter((m) => !state.career.claimed.includes(m.id));
+  const milestones = businessMilestones(state).filter((m) => !state.career.claimed.includes(m.id));
   const options = [
     ...(contract ? [{ id: 'contract', title: 'Active contract' }] : []),
     ...milestones,

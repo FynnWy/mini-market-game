@@ -4,7 +4,16 @@ import { t } from '../i18n';
 import { Vector2 } from 'three';
 import { DepartmentPanel } from './ui/DepartmentPanel';
 import { DepartmentTrigger } from './ui/DepartmentTrigger';
-import { departmentPosition, type DepartmentView } from './data/departments';
+import {
+  departmentPosition,
+  type DepartmentId,
+  type DepartmentStandView,
+  type DepartmentUpgrade,
+  type DepartmentView,
+} from './data/departments';
+import { productById } from './data/products';
+import { DepartmentUpgradePanel } from './ui/DepartmentUpgradePanel';
+import { IncomeRate } from './ui/IncomeRate';
 import { GAME_CONFIG } from './data/gameConfig';
 import type { AudioManager } from './managers/AudioManager';
 import { WorldRenderer } from './rendering/WorldRenderer';
@@ -15,7 +24,9 @@ import { FloatingText } from './ui/FloatingText';
 import type { Hud } from './ui/Hud';
 import { MobileControls } from './ui/MobileControls';
 import { guidanceTarget } from './systems/BusinessInsights';
-import type { GameEvent, Vec2 } from './types';
+import type { GameEvent, ProductId, Vec2 } from './types';
+
+type LocalDepartment = { family: DepartmentView; stand: DepartmentStandView };
 
 interface RuntimeServices {
   engine: GameEngine;
@@ -33,6 +44,17 @@ export class GameRuntime {
   private readonly floating: FloatingText;
   private readonly departmentPanel?: DepartmentPanel;
   private readonly departmentTrigger?: DepartmentTrigger;
+  private readonly ap2Panel?: DepartmentUpgradePanel;
+  private readonly ap2Trigger?: DepartmentTrigger<LocalDepartment>;
+  private readonly income?: IncomeRate;
+  private activeDepartment?: LocalDepartment;
+  private readonly localPurchases: {
+    id: DepartmentId;
+    kind: DepartmentUpgrade;
+    position: Vec2;
+    product: ProductId;
+  }[] = [];
+  private ap2Views: readonly DepartmentView[] = [];
   private readonly departmentViewport = new Vector2();
   private readonly guide = document.querySelector<HTMLElement>('#goal-guide')!;
   private readonly guideArrow = this.guide.querySelector<HTMLElement>('span')!;
@@ -75,7 +97,48 @@ export class GameRuntime {
     this.resizeObserver.observe(host);
     const options = { signal: this.events.signal };
     const { departmentDialog, engine, hud } = services;
-    if (departmentDialog) {
+    if (departmentDialog && engine.state.ap2) {
+      const overlay = host.parentElement!;
+      this.ap2Views = engine.getDepartmentViews();
+      const panel = new DepartmentUpgradePanel(overlay, (id, kind, mode) => {
+        const result = engine.purchaseDepartmentUpgrade(id, kind, mode);
+        if (result.ok) {
+          const local = this.activeDepartment;
+          if (local?.family.id === id)
+            this.localPurchases.push({
+              id,
+              kind,
+              position: local.stand.position,
+              product: local.stand.productId,
+            });
+          this.persist();
+          hud.update(engine.state);
+        }
+        this.ap2Views = engine.getDepartmentViews();
+        panel.update(this.ap2Views.find((view) => view.id === id));
+        return result;
+      });
+      panel.element.addEventListener('close', departmentDialog.closed, options);
+      this.ap2Panel = panel;
+      this.ap2Trigger = new DepartmentTrigger<LocalDepartment>(
+        overlay,
+        {
+          show: (local, opener) => {
+            this.activeDepartment = local;
+            if (!panel.openForStand(engine.getDepartmentViews(), local.stand.productId, opener))
+              departmentDialog.closed();
+          },
+        },
+        'en',
+        departmentDialog.opened,
+        ({ stand }) => `Upgrade · ${productById(stand.productId)?.name ?? stand.productId}`,
+      );
+      const amount = document.querySelector<HTMLElement>('#money-value')!;
+      const balance = document.createElement('div');
+      amount.replaceWith(balance);
+      balance.append(amount);
+      this.income = new IncomeRate(balance);
+    } else if (departmentDialog) {
       // Keep native taps and dialog scrolling outside the world's drag surface.
       const overlay = host.parentElement!;
       const panel = new DepartmentPanel(overlay, (id, kind) => {
@@ -84,7 +147,7 @@ export class GameRuntime {
           this.persist();
           hud.update(engine.state);
         }
-        panel.update(engine.getDepartmentViews()[0]);
+        panel.update(engine.getDepartmentViews().find(({ id }) => id === 'tomato'));
         return result;
       });
       panel.element.addEventListener('close', departmentDialog.closed, options);
@@ -258,10 +321,29 @@ export class GameRuntime {
       const events = engine.drainEvents();
       let important = false;
       let purchased = false;
+      let developmentStand: ProductId | undefined;
       for (const event of events) {
-        if (this.showFloatingText(event)) this.floating.show(event, this.animationTime);
+        const upgrade = event.department;
+        const local = this.localPurchases[0];
+        let visual = event;
+        if (
+          upgrade?.cost !== undefined &&
+          local?.id === upgrade.id &&
+          local.kind === upgrade.kind
+        ) {
+          visual = { ...event, ...local.position };
+          developmentStand = local.product;
+          this.localPurchases.shift();
+        }
+        if (event.departmentMilestone) {
+          this.world.showDepartmentDevelopment(event.departmentMilestone, developmentStand);
+          developmentStand = undefined;
+          continue;
+        }
+        if (upgrade?.cost !== undefined && visual === event) developmentStand = undefined;
+        if (this.showFloatingText(visual)) this.floating.show(visual, this.animationTime);
         const inFlight = this.world.showEvent(
-          event,
+          visual,
           this.animationTime,
           engine.state.lowPower,
           this.reducedMotion.matches,
@@ -270,7 +352,10 @@ export class GameRuntime {
           hud.deferCash(event.cashPickup.amount, this.animationTime + CASH_FLIGHT_MS);
         } else if (event.cashPickup) {
           audio.play(event.cashPickup.amount >= 1000 ? 'money-bundle' : 'money');
-        } else if (event.padPurchase && this.departmentPanel) {
+        } else if (
+          (event.padPurchase && (this.departmentPanel || this.ap2Panel)) ||
+          event.department?.cost !== undefined
+        ) {
           audio.play('purchase');
         } else if (event.type !== 'notice') {
           audio.play(event.type);
@@ -310,7 +395,15 @@ export class GameRuntime {
       hud.update(engine.state);
       this.services.refreshMenus?.();
       if (this.departmentPanel?.element.open)
-        this.departmentPanel.update(engine.getDepartmentViews()[0]);
+        this.departmentPanel.update(engine.getDepartmentViews().find(({ id }) => id === 'tomato'));
+      if (this.ap2Panel) {
+        this.ap2Views = engine.getDepartmentViews();
+        if (this.ap2Panel.element.open)
+          this.ap2Panel.update(
+            this.ap2Views.find(({ id }) => id === this.activeDepartment?.family.id),
+          );
+      }
+      this.income?.update(engine.getIncomeRate());
       if (this.debug) {
         document.querySelector('#debug-panel')!.textContent =
           `3D · ${Math.round(this.fps)} FPS · ${this.world.renderer.info.render.calls} draw calls\nPlayer ${Math.round(engine.state.player.x)}, ${Math.round(engine.state.player.y)}\nBasket ${JSON.stringify(engine.state.inventory)}\n${engine.state.customers.map((customer) => `${customer.id}:${customer.state}`).join(' ')}\nSales ${engine.state.totalServed} · Tutorial ${engine.state.tutorialStep}`;
@@ -327,23 +420,33 @@ export class GameRuntime {
   }
 
   private showFloatingText(event: GameEvent): boolean {
-    if (!this.departmentPanel) return true;
+    if (!this.departmentPanel && !this.ap2Panel) return true;
     if (
       !this.reducedMotion.matches &&
       (event.padPurchase ||
+        event.department?.cost !== undefined ||
         event.cashPickup ||
         event.walkHarvest ||
         event.handoff?.actor === 'player')
     )
       return false;
-    if (event.department) return event.department.newStage > event.department.oldStage;
+    if (event.department)
+      return (
+        event.department.cost !== undefined || event.department.newStage > event.department.oldStage
+      );
     if (
       event.type !== 'stock' ||
-      event.handoff?.product !== 'tomato' ||
+      !event.handoff ||
+      (!this.ap2Panel && event.handoff.product !== 'tomato') ||
       event.handoff.action !== 'place'
     )
       return true;
-    const stand = departmentPosition();
+    const stand = this.ap2Panel
+      ? this.ap2Views
+          .flatMap(({ stands }) => stands)
+          .find(({ productId }) => productId === event.handoff?.product)?.position
+      : departmentPosition();
+    if (!stand) return true;
     const destination = event.handoff.station ?? event;
     // At the prototype counter, flying goods and visible stock already confirm restocking.
     return destination.x !== stand.x || destination.y !== stand.y;
@@ -351,7 +454,11 @@ export class GameRuntime {
 
   private render(): void {
     const { engine } = this.services;
-    const views = this.departmentPanel ? engine.getDepartmentViews() : [];
+    const views = this.ap2Panel
+      ? this.ap2Views
+      : this.departmentPanel
+        ? engine.getDepartmentViews()
+        : [];
     this.world.setDepartmentViews(views, this.reducedMotion.matches);
     this.world.update(
       engine.state,
@@ -360,8 +467,10 @@ export class GameRuntime {
       engine.trashProgress,
       engine.pads.views(),
     );
-    this.updateGuide(views[0]);
-    this.updateDepartmentTrigger(views[0]);
+    const tomato = this.departmentPanel ? views.find(({ id }) => id === 'tomato') : undefined;
+    this.updateGuide(views.flatMap(({ stands }) => stands));
+    if (this.ap2Trigger) this.updateAp2Trigger(views);
+    else this.updateDepartmentTrigger(tomato);
   }
 
   private updateDepartmentTrigger(view?: DepartmentView): void {
@@ -376,7 +485,33 @@ export class GameRuntime {
       trigger.update(undefined, undefined);
       return;
     }
-    const { x, y } = view.position;
+    trigger.update(view, this.departmentAnchor(view.position));
+  }
+
+  private updateAp2Trigger(views: readonly DepartmentView[]): void {
+    const trigger = this.ap2Trigger!;
+    if (this.ap2Panel?.element.open) return;
+    let closest: LocalDepartment | undefined;
+    let anchor: ReturnType<GameRuntime['departmentAnchor']>;
+    let distance = 180;
+    const player = this.services.engine.state.player;
+    if (!this.inputBlocked) {
+      for (const family of views) {
+        for (const stand of family.stands) {
+          const next = Math.hypot(player.x - stand.position.x, player.y - stand.position.y);
+          if (next > distance) continue;
+          const projected = this.departmentAnchor(stand.position);
+          if (!projected) continue;
+          closest = { family, stand };
+          anchor = projected;
+          distance = next;
+        }
+      }
+    }
+    trigger.update(closest, anchor);
+  }
+
+  private departmentAnchor({ x, y }: Vec2) {
     const guide = compactLayout(this.services.engine.state) ? this.guideAnchor : undefined;
     const size = this.world.renderer.getSize(this.departmentViewport);
     const offsets = compactLayout(this.services.engine.state)
@@ -399,15 +534,12 @@ export class GameRuntime {
         anchor.x <= size.x - 52 &&
         anchor.y >= 125 &&
         anchor.y <= size.y - 150
-      ) {
-        trigger.update(view, anchor);
-        return;
-      }
+      )
+        return anchor;
     }
-    trigger.update(undefined, undefined);
   }
 
-  private updateGuide(department?: DepartmentView): void {
+  private updateGuide(stands: readonly DepartmentStandView[] = []): void {
     const guide = this.guide;
     const state = this.services.engine.state;
     const target = guidanceTarget(state);
@@ -419,7 +551,7 @@ export class GameRuntime {
     const { x: width, y: height } = this.world.renderer.getSize(this.guideViewport);
     const x = Math.max(45, Math.min(width - 45, projected.x));
     // Portrait phones show the goal card 135 px above the bottom; keep the pointer above it.
-    const arcade = Boolean(this.departmentPanel);
+    const arcade = Boolean(this.departmentPanel || this.ap2Panel);
     const bottom = width < 700 && height > width ? (arcade ? 190 : 240) : 175;
     const y = Math.max(145, Math.min(height - bottom, projected.y));
     this.guideAnchor = { x, y };
@@ -435,11 +567,13 @@ export class GameRuntime {
     if (this.guideLabel.textContent !== guideText) this.guideLabel.textContent = guideText;
     const atDepartment =
       compactLayout(state) &&
-      department &&
-      Math.hypot(
-        target.position.x - department.servicePosition.x,
-        target.position.y - department.servicePosition.y,
-      ) <= 35;
+      stands.some(
+        ({ servicePosition }) =>
+          Math.hypot(
+            target.position.x - servicePosition.x,
+            target.position.y - servicePosition.y,
+          ) <= 35,
+      );
     this.guideLabel.hidden = Boolean(atDepartment);
     if (guide.getAttribute('aria-label') !== guideText) guide.setAttribute('aria-label', guideText);
   }
@@ -454,6 +588,9 @@ export class GameRuntime {
     this.floating.dispose();
     this.departmentTrigger?.dispose();
     this.departmentPanel?.dispose();
+    this.ap2Trigger?.dispose();
+    this.ap2Panel?.element.remove();
+    this.income?.element.remove();
     this.world.dispose();
   }
 }

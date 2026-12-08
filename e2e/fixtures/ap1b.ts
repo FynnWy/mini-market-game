@@ -22,7 +22,7 @@ const state = createInitialState();
 const world = new WorldRenderer(host, state);
 
 const counter = PRODUCTS[0].shelf;
-const busy: DepartmentView = {
+const fixture = {
   id: 'tomato',
   productId: 'tomato',
   position: { x: counter.x, y: counter.y },
@@ -43,7 +43,27 @@ const busy: DepartmentView = {
     { kind: 'quality', level: 3, maxLevel: 8, cost: 85, available: true },
     { kind: 'staff', level: 2, maxLevel: 4, cost: 90, available: false, reason: 'Need $15 more' },
     { kind: 'speed', level: 2, maxLevel: 5, cost: 45, available: true },
-  ],
+  ] as const,
+};
+const emptyPlan = { levels: 0, cost: 0, available: false };
+const busy: DepartmentView = {
+  ...fixture,
+  id: 'tomato',
+  productId: 'tomato',
+  economy: 'ap1',
+  totalSellers: fixture.staffCount,
+  serviceModel: 'perShopper',
+  itemServiceMs: null,
+  personalItemMs: null,
+  stands: [],
+  upgrades: fixture.upgrades.map((upgrade) => ({
+    ...upgrade,
+    bulk: {
+      1: { levels: 1, cost: upgrade.cost, available: upgrade.available },
+      10: emptyPlan,
+      max: emptyPlan,
+    },
+  })),
 };
 let view: DepartmentView | undefined = busy;
 let requests: { id: string; kind: DepartmentUpgrade }[] = [];
@@ -106,6 +126,7 @@ function customers(count: number, waiting: number, serving: number): CustomerDat
 
 function draw(next = time + 16) {
   time = next;
+  if (view) view.stands = [{ ...view, playerServing: false, sellers: view.staffCount }];
   displays.update(view ? [view] : [], time, {
     lowPower: state.lowPower,
     reducedMotion: reduceMotion.matches,
@@ -144,7 +165,7 @@ function setScenario(
   state.lowPower = lowPower;
   state.customers = customers(crowd, view?.waitingCustomers ?? 0, view?.activeServices ?? 0);
   panel.update(view);
-  for (let frame = 0; frame < 8; frame++) draw();
+  for (let frame = 0; frame < 13; frame++) draw();
 }
 
 function inspect() {
@@ -156,8 +177,12 @@ function inspect() {
     return count;
   };
   const lookup = (name: string) => world.scene.getObjectByName(name);
+  const pile = lookup('stock:department:tomato');
+  const produce = pile?.getObjectByName('produce-tomato') as InstancedMesh | undefined;
   return {
-    stock: count('department-stock-item'),
+    stock: pile?.visible
+      ? (produce?.count ?? pile.children.filter((item) => item.visible).length)
+      : 0,
     staff: count('department-seller'),
     customers: count('customer-character'),
     queue: lookup('label:department:tomato:queue')?.userData.worldLabel.text as string | undefined,

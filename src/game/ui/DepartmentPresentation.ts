@@ -2,7 +2,9 @@ import type { DepartmentView } from '../data/departments';
 
 export type DepartmentLocale = 'en' | 'de';
 
-export function departmentCondition(view: DepartmentView) {
+export function departmentCondition(
+  view: Pick<DepartmentView, 'stock' | 'waitingCustomers' | 'staffCount'>,
+) {
   if (view.stock === 0) return 'restock';
   if (!view.waitingCustomers) return 'ready';
   if (!view.staffCount) return 'serve';

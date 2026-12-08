@@ -1,37 +1,40 @@
 import { formatMoney } from '../data/currency';
 import { productById } from '../data/products';
+import type {
+  DepartmentId,
+  DepartmentStandView,
+  DepartmentUpgrade,
+  DepartmentUpgradeView,
+  DepartmentView,
+} from '../data/departments';
+import type { BulkMode } from '../data/departmentEconomy';
 import type { ProductId } from '../types';
 
 const KINDS = ['quality', 'staff', 'speed'] as const;
 const MODES = [1, 10, 'max'] as const;
-type UpgradeKind = (typeof KINDS)[number];
-export type DepartmentBulkMode = (typeof MODES)[number];
-
-// Read-only subset of the v2 view used by this panel. The engine owns all quotes.
-export interface DepartmentPanelView<Id extends string = string> {
-  id: Id;
-  productId: ProductId;
-  qualityLevel: number;
-  staffCount: number;
-  maxStaff: number;
-  serviceDurationMs: number;
-  developmentStage: number;
-  nextStageQuality: number | null;
-  stands: readonly { productId: ProductId; salePrice: number }[];
-  upgrades: readonly {
-    kind: UpgradeKind;
-    level: number;
-    maxLevel: number;
-    reason?: string;
-    bulk: Readonly<
-      Record<'1' | '10' | 'max', { levels: number; cost: number; available: boolean }>
-    >;
-  }[];
-}
+// The local panel uses part of the shared contract. Quotes still come from the engine.
+export type DepartmentPanelView = Pick<
+  DepartmentView,
+  | 'id'
+  | 'productId'
+  | 'qualityLevel'
+  | 'staffCount'
+  | 'maxStaff'
+  | 'itemServiceMs'
+  | 'developmentStage'
+  | 'nextStageQuality'
+> & {
+  stands: readonly Pick<DepartmentStandView, 'productId' | 'salePrice'>[];
+  upgrades: readonly Pick<
+    DepartmentUpgradeView,
+    'kind' | 'level' | 'maxLevel' | 'reason' | 'bulk'
+  >[];
+};
 
 const COPY = {
   en: {
     title: 'Department upgrades',
+    purchased: 'Upgrade purchased',
     close: 'Close',
     quantity: 'Purchase quantity',
     all: 'Applies to',
@@ -48,6 +51,7 @@ const COPY = {
   },
   de: {
     title: 'Abteilungsupgrades',
+    purchased: 'Upgrade gekauft',
     close: 'Schließen',
     quantity: 'Kaufmenge',
     all: 'Gilt für',
@@ -68,7 +72,7 @@ const COPY = {
   },
 };
 
-export class DepartmentUpgradePanel<Id extends string = string> {
+export class DepartmentUpgradePanel {
   readonly element = document.createElement('dialog');
   private readonly title: HTMLElement;
   private readonly overview: HTMLElement;
@@ -77,10 +81,10 @@ export class DepartmentUpgradePanel<Id extends string = string> {
   private readonly message: HTMLElement;
   private readonly modes: HTMLButtonElement[];
   private readonly rows: { level: HTMLElement; buy: HTMLButtonElement; reason: HTMLElement }[];
-  private view?: DepartmentPanelView<Id>;
+  private view?: DepartmentPanelView;
   private stand?: ProductId;
   private opener?: HTMLElement;
-  private mode: DepartmentBulkMode = 1;
+  private mode: BulkMode = 1;
   private readonly copy;
   private readonly seconds: Intl.NumberFormat;
   private readonly dollars: Intl.NumberFormat;
@@ -88,9 +92,9 @@ export class DepartmentUpgradePanel<Id extends string = string> {
   constructor(
     host: HTMLElement,
     private readonly purchase: (
-      id: Id,
-      kind: UpgradeKind,
-      mode: DepartmentBulkMode,
+      id: DepartmentId,
+      kind: DepartmentUpgrade,
+      mode: BulkMode,
     ) => { ok: true } | { ok: false; reason: string },
     locale: keyof typeof COPY = 'en',
     private readonly name: (id: ProductId) => string = (id) => productById(id)?.name ?? id,
@@ -141,7 +145,7 @@ export class DepartmentUpgradePanel<Id extends string = string> {
         if (!view?.upgrades.find((upgrade) => upgrade.kind === kind)?.bulk[this.mode].available)
           return;
         const result = this.purchase(view.id, kind, this.mode);
-        this.message.textContent = result.ok ? '' : result.reason;
+        this.message.textContent = result.ok ? this.copy.purchased : result.reason;
       };
       this.element.querySelector('ul')!.append(row);
       return { level: row.querySelector('span')!, reason: row.querySelector('small')!, buy };
@@ -151,7 +155,7 @@ export class DepartmentUpgradePanel<Id extends string = string> {
   }
 
   openForStand(
-    views: readonly DepartmentPanelView<Id>[],
+    views: readonly DepartmentPanelView[],
     stand: ProductId,
     opener?: HTMLElement,
   ): boolean {
@@ -166,7 +170,7 @@ export class DepartmentUpgradePanel<Id extends string = string> {
     return true;
   }
 
-  update(view: DepartmentPanelView<Id> | undefined): void {
+  update(view: DepartmentPanelView | undefined): void {
     this.view = view;
     if (!view?.stands.some(({ productId }) => productId === this.stand)) {
       this.view = undefined;
@@ -196,7 +200,7 @@ export class DepartmentUpgradePanel<Id extends string = string> {
     const details = [
       `${copy.level} ${view.qualityLevel}`,
       `${view.staffCount}/${view.maxStaff} · ${copy.staff}`,
-      `${this.seconds.format(view.serviceDurationMs / 1000)} s · ${copy.speed}`,
+      `${view.itemServiceMs === null ? '—' : this.seconds.format(view.itemServiceMs / 1000) + ' s'} · ${copy.speed}`,
     ];
     this.rows.forEach(({ level, buy, reason }, index) => {
       const kind = KINDS[index];
