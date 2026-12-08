@@ -145,7 +145,11 @@ interface Run {
 const SALES_THRESHOLDS = [1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10] as const;
 /** `AP2_SIM_QUICK=1`: a ten-minute dry run of the whole report, to check its code paths. */
 const QUICK = process.env.AP2_SIM_QUICK === '1';
-const CHECKPOINTS: readonly number[] = QUICK ? [5, 10] : [5, 10, 20, 30, 60, 120, 240, 480];
+/** `AP2_SIM_UNTIL=<minutes>`: calibration runs stop at this checkpoint (short comparisons). */
+const UNTIL = Number(process.env.AP2_SIM_UNTIL ?? Infinity);
+const CHECKPOINTS: readonly number[] = (
+  QUICK ? [5, 10] : [5, 10, 20, 30, 60, 120, 240, 480]
+).filter((minute) => minute <= UNTIL);
 const SNAPSHOTS: readonly number[] = QUICK ? [10] : [20, 60, 240, 480];
 const BASELINE: readonly number[] = QUICK ? [5, 10] : [5, 10, 20, 30, 60];
 
