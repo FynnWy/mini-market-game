@@ -125,6 +125,14 @@ export interface Ap2DepartmentState extends DepartmentLevels {
 
 export interface Ap2State {
   departments: Record<DepartmentId, Ap2DepartmentState>;
+  /**
+   * Booked sales: the revenue of every paid order booked at checkout 1, checkout 2 or the
+   * drive-through, tips included (the income meter's definition, IncomeMeter.ts). It rises once
+   * per successful booking in `EconomySystem.deposit` and never through goal, chapter or
+   * contract rewards, cash pickups or any other money movement. AP2 sales goals read it.
+   * Saved; an AP2 test save from before this counter loads with 0 (SaveSystem.ts).
+   */
+  bookedSales: number;
 }
 
 export const createAp2DepartmentState = (): Ap2DepartmentState => ({
@@ -138,6 +146,7 @@ export const createAp2State = (): Ap2State => ({
   departments: Object.fromEntries(
     DEPARTMENT_IDS.map((id) => [id, createAp2DepartmentState()]),
   ) as Record<DepartmentId, Ap2DepartmentState>,
+  bookedSales: 0,
 });
 
 export const isDepartmentId = (value: unknown): value is DepartmentId =>
@@ -268,6 +277,10 @@ export const bulkAvailable = (plan: BulkPlan, money: number): boolean =>
 
 /** AP2 market state, or undefined for Flight Edition and AP1 markets. */
 export const ap2Market = (state: Pick<GameState, 'ap2'>): Ap2State | undefined => state.ap2;
+
+/** Booked sales of an AP2 market (`Ap2State.bookedSales`); 0 outside AP2. */
+export const ap2BookedSales = (state: Pick<GameState, 'ap2'>): number =>
+  state.ap2?.bookedSales ?? 0;
 
 /** A department is open once one of its stands is open. */
 export const departmentOpen = (

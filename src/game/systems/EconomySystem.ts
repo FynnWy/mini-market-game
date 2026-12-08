@@ -39,13 +39,16 @@ export class EconomySystem {
       Number.isSafeInteger(amount) &&
       amount > 0 &&
       Number.isSafeInteger(this.state.cashStacks[id].amount + amount) &&
-      Number.isSafeInteger(this.state.totalEarned + amount)
+      Number.isSafeInteger(this.state.totalEarned + amount) &&
+      (!this.state.ap2 || Number.isSafeInteger(this.state.ap2.bookedSales + amount))
     );
   }
 
   /**
    * A sale is revenue, but becomes spendable only when the player collects it. `tip` is the
-   * part of `amount` that is a personal-service tip; it only feeds the income meter.
+   * part of `amount` that is a personal-service tip; it only feeds the income meter. This is
+   * the only place an AP2 market's booked sales (`Ap2State.bookedSales`) rise: once per
+   * successful booking, never for a refused one.
    */
   deposit(id: CashPointId, amount: number, tip = 0): boolean {
     if (!this.canDeposit(id, amount)) return false;
@@ -53,6 +56,7 @@ export class EconomySystem {
     if (stack.amount === 0) stack.unattendedMs = 0;
     stack.amount += amount;
     this.state.totalEarned += amount;
+    if (this.state.ap2) this.state.ap2.bookedSales += amount;
     this.income.record(this.state.elapsed, amount, Math.max(0, Math.min(amount, tip)));
     return true;
   }

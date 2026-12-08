@@ -10,25 +10,36 @@ contract at `faf42856` (decisions D1–D13, §13). This revision describes the s
 - the AP2 goals;
 - the income-per-minute data basis (D9).
 
+**Revision B1, 8 December 2026.** The product owner approved two decisions as implemented:
+
+- D11: rewards of about one minute of income;
+- D12: the accountant trip from the highest open price factor.
+
+Sales goals now read a saved booked-sales counter (`Ap2State.bookedSales`, §8.1, §8.3). Before,
+they used total earned minus the claimed AP2 goal rewards. `SaveSystem.save` now refuses a
+market of the other economy before it writes (§9). No curve, staff value or demand changed.
+The 8-hour figures in §8.2 and §10 and in `docs/ap2a-simulation-report.md` were measured at
+`25498d9`, before B1. §8.3 compares the first two hours before and after.
+
 Every curve value is an approved **playtest value**, not a release value. The AP2 economy is
 switched on only by the engine option `economy: 'ap2'` together with an AP2 save. Flight Edition
 and AP1 play exactly as before. Nothing in rendering, UI, CSS, `main.ts` or `GameRuntime.ts`
 changed: wiring the `ap2-test` mode is coordinator work (§11).
 
-| File                                                                                                                       | Purpose                                                                                                                                       |
-| -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/game/data/departmentEconomy.ts`                                                                                       | Department registry (§2.4), curves (§3), exact bulk plans (§4), AP2 state and the state hooks for price, stand space, accountant and sellers. |
-| `src/game/data/departments.ts`                                                                                             | Department contract v2: ids, views, results, engine features (§12). AP1 tomato prototype unchanged.                                           |
-| `src/game/systems/DepartmentSystem.ts`                                                                                     | One service core for AP1 and AP2: staffed stands, per-item service, player help, purchases with x1/x10/MAX and events.                        |
-| `src/game/systems/IncomeMeter.ts`, `EconomySystem.ts`, `CheckoutSystem.ts`                                                 | Income-per-minute data basis (D9, §12.4).                                                                                                     |
-| `src/game/systems/GameEngine.ts`                                                                                           | Option `economy: 'ap2'`, `purchaseDepartmentUpgrade(id, kind, mode)`, `getIncomeRate()`.                                                      |
-| `src/game/systems/SaveSystem.ts`, `src/game/types.ts`                                                                      | Save version 3 and mutual refusal (§9).                                                                                                       |
-| `src/game/data/upgrades.ts`, `office.ts`, `src/game/systems/UpgradeSystem.ts`, `CustomerSystem.ts`                         | The single price path, Brand retirement, accountant trip, stand space and staffed stands in AP2.                                              |
-| `src/game/data/laterGoals.ts`, `career.ts`, `src/game/systems/CareerSystem.ts`, `validateCareer.ts`, `BusinessInsights.ts` | AP2 goal list and goal card (§8); `businessMilestones(state)` picks the list of the market.                                                   |
-| `tests/ap2-economy.test.ts`                                                                                                | Registry, curves and x1/x10/MAX on the shipped module.                                                                                        |
-| `tests/ap2-departments.test.ts`                                                                                            | Engine integration: gate, AP1 compatibility, service, rollout 2, purchases and events, prices, Brand, accountant, saves, goals, income meter. |
-| `tests/ap2-economy-sim.test.ts`, `tests/sim/ap2/ap2Bot.ts`, `tests/sim/ap2/metrics.ts`                                     | Engine smoke test (always) and the opt-in simulation report on production code (`AP2_SIM=<file>`).                                            |
-| `docs/ap2a-simulation-report.md`                                                                                           | The generated report: every run, checkpoint and comparison quoted in §8 and §10.                                                              |
+| File                                                                                                                       | Purpose                                                                                                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/game/data/departmentEconomy.ts`                                                                                       | Department registry (§2.4), curves (§3), exact bulk plans (§4), AP2 state and the state hooks for price, stand space, accountant and sellers.               |
+| `src/game/data/departments.ts`                                                                                             | Department contract v2: ids, views, results, engine features (§12). AP1 tomato prototype unchanged.                                                         |
+| `src/game/systems/DepartmentSystem.ts`                                                                                     | One service core for AP1 and AP2: staffed stands, per-item service, player help, purchases with x1/x10/MAX and events.                                      |
+| `src/game/systems/IncomeMeter.ts`, `EconomySystem.ts`, `CheckoutSystem.ts`                                                 | Income-per-minute data basis (D9, §12.4) and the booked-sales counter (§8.1).                                                                               |
+| `src/game/systems/GameEngine.ts`                                                                                           | Option `economy: 'ap2'`, `purchaseDepartmentUpgrade(id, kind, mode)`, `getIncomeRate()`.                                                                    |
+| `src/game/systems/SaveSystem.ts`, `src/game/types.ts`                                                                      | Save version 3, mutual refusal and the saved booked-sales counter (§9).                                                                                     |
+| `src/game/data/upgrades.ts`, `office.ts`, `src/game/systems/UpgradeSystem.ts`, `CustomerSystem.ts`                         | The single price path, Brand retirement, accountant trip, stand space and staffed stands in AP2.                                                            |
+| `src/game/data/laterGoals.ts`, `career.ts`, `src/game/systems/CareerSystem.ts`, `validateCareer.ts`, `BusinessInsights.ts` | AP2 goal list and goal card (§8); `businessMilestones(state)` picks the list of the market.                                                                 |
+| `tests/ap2-economy.test.ts`                                                                                                | Registry, curves and x1/x10/MAX on the shipped module.                                                                                                      |
+| `tests/ap2-departments.test.ts`                                                                                            | Engine integration: gate, AP1 compatibility, service, rollout 2, purchases and events, prices, Brand, accountant, saves, goals, booked sales, income meter. |
+| `tests/ap2-economy-sim.test.ts`, `tests/sim/ap2/ap2Bot.ts`, `tests/sim/ap2/metrics.ts`                                     | Engine smoke test (always) and the opt-in simulation report on production code (`AP2_SIM=<file>`).                                                          |
+| `docs/ap2a-simulation-report.md`                                                                                           | The generated report (at `25498d9`, before B1): every run, checkpoint and comparison quoted in §8.2 and §10.                                                |
 
 ## 1. Summary
 
@@ -48,9 +59,10 @@ changed: wiring the `ap2-test` mode is coordinator work (§11).
 - **Saves:** separate AP2 save, version 3. Flight/AP1 and AP2 refuse each other's saves and
   keep the original protected. No migration, no Brand refund.
 - **Goals:** AP2 goals replace the Brand goals. Rewards are fixed amounts of about one minute
-  of income, and sales goals ignore rewards. The draft's three-minute rewards reinforced
-  themselves (first hour 29 % faster); the shipped rewards give a lead that peaks at 13 % and
-  fades to 5 % (§8.2).
+  of income (D11, approved). Sales goals count only booked sales, a saved counter that no reward
+  or other money movement raises (B1, §8.1). The draft's three-minute rewards reinforced
+  themselves (first hour 29 % faster). The shipped rewards give a lead that peaks at 11 % and
+  fades to 5 % (§8.2, §8.3; 13 % as measured before B1).
 - **Income per minute (D9):** `getIncomeRate()`, the booked revenue of the last 60 s of game
   time, with tips and orders, ready for the AP2B display (§12.4).
 - **Measured on production code, layout 7, active play with goal rewards (§10):**
@@ -315,7 +327,8 @@ Why these shapes:
   without the player.
 - **Accountant (D12).**
   - AP1/Flight: `level × 100 × 1.5^brand`, unchanged.
-  - AP2: `floor(level × 100 × highest price factor of the open departments)`.
+  - AP2: `floor(level × 100 × highest price factor of the open departments)`. The product
+    owner approved the highest factor as the basis (B1).
   - The trip size never shrinks. Quality never falls, and a newly opened department starts at
     factor 1, which can never lower the maximum. (The mean factor of the draft would have
     dropped whenever a new department opened.)
@@ -397,8 +410,15 @@ when the goal was first complete.
 - The shared chapter goals stay as they are. `orders-100`, `full-market` and `made-here` keep
   their ids but carry AP2 rewards in the AP2 list. In AP2, "department" means a production
   family, so `full-market` says "Expand the store all four times".
-- **Sales goals count booked sales** (`ap2BookedSales`: total earned minus the AP2 goal rewards
-  claimed), never the rewards themselves (§8.2).
+- **Sales goals count booked sales** (`ap2BookedSales(state)`, which reads
+  `Ap2State.bookedSales`; B1, §8.3):
+  - **counted:** every paid order booked at checkout 1, checkout 2 or the drive-through, tips
+    included. This is the income meter's definition (§12.4). The counter rises once per
+    successful booking, in `EconomySystem.deposit`;
+  - **never counted:** chapter, department and contract rewards, collecting cash piles or the
+    vault, recovered cash and any other money movement;
+  - **refused bookings** (closed cash point, invalid amount, past the safe-integer limit) change
+    nothing.
 - `ap2-full-team` pays less than the hires it asks for ($234K for tomato sellers 3–6), so
   hiring for the reward never pays. The bot never needs six sellers within today's demand
   ceiling (§14).
@@ -430,15 +450,17 @@ themselves.
 
 - **Fixed amounts.** Every reward is a constant in `AP2_MILESTONES`, never a share of income,
   balance or price. Reaching a goal sooner never makes its reward bigger.
-- **Sales goals ignore rewards.** `ap2BookedSales` = total earned minus the claimed AP2
-  rewards. A reward can no longer complete a sales goal.
+- **Sales goals ignore rewards.** They read the booked-sales counter (§8.1), so no reward can
+  complete a sales goal. Until B1 they read total earned minus the claimed AP2 rewards, which
+  still counted chapter and contract rewards (§8.3).
 - **About one minute of income.** Each amount is about one minute of the income measured
   without department rewards when the goal is reached. A reward buys a short burst of
   upgrades: noticeable, but it moves the market only about a minute ahead.
 - **Each goal once.** Claimed goals stay claimed.
 
-**Measured (active bot, 8 h, production code).** Time until booked sales (goal rewards not
-counted) first reached each amount. Percentages are the time saved against the run without
+**Measured (active bot, 8 h, production code) at `25498d9`, before B1.** Time until booked
+sales (goal rewards not counted) first reached each amount. §8.3 has the corrected values for
+the first two hours. Percentages are the time saved against the run without
 department rewards. The two middle columns are calibration experiments
 (`AP2_SIM_CALIBRATE=claimed`, rewards scaled in the test process only); the last column is the
 shipped code.
@@ -465,7 +487,8 @@ shipped code.
 
 **Result: no self-reinforcing acceleration with the shipped rewards.**
 
-- **The lead fades.** Time saved peaks at 13 % around the first hour and falls to 7 % at
+- **The lead fades.** Time saved peaks at 13 % around the first hour (11 % after the B1
+  measurement correction, §8.3) and falls to 7 % at
   $1B and 5 % at $10B. The sales ratio peaks at 1.91 after one hour and falls to 1.12 after
   8 h. A self-reinforcing loop would make both grow.
 - **Rewards stay small when claimed early.** With rewards claimed, a goal paid 0.6–1.8 minutes of
@@ -484,6 +507,62 @@ shipped code.
   the first hour stayed 28 % faster.
 - Both runs claim the shared chapter goals ($810 in total), so the comparison isolates the
   department goals.
+
+### 8.3 B1: booked-sales counter (short comparison)
+
+**Defect.** Until B1, `ap2BookedSales` was total earned minus the claimed `AP2_MILESTONES`
+rewards. Total earned also contains the shared chapter rewards ($810 in all) and every contract
+reward, so these counted as sales for the sales goals. A contract reward could bring a sales goal
+closer: a small form of the loop that D11 rules out.
+
+**Fix.**
+
+- `Ap2State.bookedSales` is a saved counter, defined in §8.1.
+- `EconomySystem.deposit` is the only booking point for checkout 1, checkout 2 and the
+  drive-through, and the only place the counter rises.
+- `canDeposit` refuses a booking that would take the cash pile, total earned or the counter past
+  `Number.MAX_SAFE_INTEGER`. A refused booking changes nothing.
+- No balance, total or claimed goal changes; nothing is recalculated retroactively.
+
+**Short comparison.** Active bot, rewards claimed, first 120 minutes. The simulation is
+deterministic and the code is the same except B1.
+
+- **Before:** `ac51fb9`, which has the same game code as `25498d9`.
+- **After:** this revision.
+- **Not re-run:** the 8-hour campaign.
+
+| First 120 minutes                                                    | Before B1                                           | After B1  |
+| -------------------------------------------------------------------- | --------------------------------------------------- | --------- |
+| Goals reached (12 of 17) and their times                             | `orders-100` 7:10 … `ap2-earned-100000000` 1:31 h   | identical |
+| `ap2-earned-1000000` complete                                        | 34:59                                               | 34:59     |
+| Checkpoints 5–120 min: sales, rewards, income/min, department levels | 120 min: $289.27M sales, $7.77M rewards, $8.74M/min | identical |
+
+**Why the market plays the same.** The bot takes no contracts, so before B1 only the $810 of
+chapter rewards counted as sales. At the $136K per minute of income around the $1M goal, that
+is less than one second. The 1-second probe does not show it, and the bot buys the same
+upgrades in the same order. In real play every contract reward also counted; B1 removes both.
+
+**Measurement correction: sales thresholds.** The simulation's own sales probe was also
+indirect before B1. It subtracted goal rewards only at each checkpoint, so a reward claimed
+since the last checkpoint counted as sales until the next one. The "booked sales reached"
+times in §8.2 are therefore a little early. The simulation now reads the counter.
+
+| Booked sales | No department rewards | Shipped, before B1 (§8.2) | **Shipped, after B1** |
+| -----------: | --------------------: | ------------------------: | --------------------: |
+|         $10K |                 14:21 |               13:48 (4 %) |       **13:54 (3 %)** |
+|        $100K |                 24:57 |               22:48 (9 %) |       **23:37 (5 %)** |
+|          $1M |                 38:12 |               34:36 (9 %) |       **34:59 (8 %)** |
+|         $10M |                 59:40 |              51:41 (13 %) |      **52:59 (11 %)** |
+|        $100M |                1:39 h |              1:31 h (8 %) |      **1:31 h (8 %)** |
+
+The run without department rewards was repeated after B1 and gave the same times as in §8.2,
+the same checkpoints and the same goal times. Percentages are the time saved against that run.
+
+**Result.** The time saved by the department rewards peaks at about 11 % within the first two
+hours, not 13 %. From $100M it is unchanged at 8 %. The later thresholds ($1B, $10B: 7 % and
+5 %) were not re-measured; there each checkpoint segment's rewards are a few per cent of
+sales, so the probe error is small. The conclusion of §8.2 stands: the lead fades and the
+rewards do not reinforce themselves.
 
 ## 9. Saves (D10)
 
@@ -527,6 +606,27 @@ Implemented rules:
    When the curves change during the playtest, `ECONOMY_REVISION` rises; an older save keeps its
    levels and balance and plays on the new curve. Nothing is re-priced or refunded
    retroactively.
+6. **Booked sales are saved (B1).** `ap2.bookedSales` is part of the save, the backup and the
+   import. Loading keeps it as a whole number from 0 to the save's `totalEarned`: booked sales
+   are part of total earned and never exceed it. Save version and `ECONOMY_REVISION` stay as
+   they are, because the curves did not change.
+7. **Internal AP2 test saves from before B1** have no `ap2.bookedSales`. AP2 has not been
+   released, so only internal test saves can lack the counter. Such a save loads with the
+   counter at 0:
+   - the sales goals (`ap2-earned-…`) count sales booked from then on;
+   - goals already claimed stay claimed;
+   - money, cash piles, vault, total earned and every other value load unchanged;
+   - no sales are reconstructed from total earned, because total earned contains rewards.
+8. **Saving checks the economy first.** `SaveSystem.save` refuses a market that does not match
+   its economy (`saveMatchesEconomy`) before it reads, backs up or writes anything:
+   - status `invalid`, an error text, and the store and its backup unchanged;
+   - the Flight/AP1 build saves no AP2 market, and the AP2 build saves no Flight/AP1 market
+     and no version 3 market without `ap2`;
+   - the same check now also refuses, on load and save, a version 1 or 2 record that carries
+     AP2 data (`economy` or `ap2`). Both fields are new in this PR, so no released save has them.
+
+   Loading already refused such saves; this closes the write path, for example a state passed
+   in from the wrong engine.
 
 **Later, only after a product-owner policy:** an explicit "Start AP2 from this market" action
 could copy a Flight/AP1 save into the AP2 key and keep the original as recovery. Options to
@@ -538,6 +638,9 @@ effect; (c) any Brand compensation. This PR makes no conversion.
 
 ### 10.0 Setup
 
+- **Version.** The figures in §10 and in `docs/ap2a-simulation-report.md` were measured at
+  `25498d9`, before B1. The market plays the same after B1 (§8.3). Only the report's sales
+  thresholds came out slightly early; there the simulation now reads the counter.
 - **Engine.** `new GameEngine(createInitialState('ap2'), { economy: 'ap2' })`: the shipped AP2
   market on layout 7, 50 ms steps, deterministic.
 - **No mocks.** No price, accountant or service function is replaced and no engine system is
@@ -882,24 +985,27 @@ one `notice` and nothing else.
   extrapolation. A display may show "–" or the partial value until `measuredMs` reaches
   `windowMs`.
 - Same definition in every economy; it changes no game state.
+- **Lasting counterpart (AP2 only, B1).** `state.ap2.bookedSales`, read through
+  `ap2BookedSales(state)` from `src/game/data/departmentEconomy.ts`, adds up the same bookings
+  without a window. It is saved, and the sales goals read it (§8.1, §9).
 
 ## 13. Decisions (approved at `faf42856`)
 
-| #   | Decision                                                                    | Status                                                                                               |
-| --- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| D1  | Retire Brand in AP2 only; Flight/AP1 keep it.                               | Approved, implemented (§6).                                                                          |
-| D2  | 8 production families cover all 15 products.                                | Approved, implemented (§2.4).                                                                        |
-| D3  | Quality: +20 % of base per level, ×2 at 13 milestones, cap 500.             | Approved, implemented.                                                                               |
-| D4  | Price, cost and speed curves.                                               | Approved as provisional playtest values (§3).                                                        |
-| D5  | Milestone effects: seller place, four speed levels, four stand-space items. | Approved, implemented (§2.2).                                                                        |
-| D6  | Seller count applies to each open stand of a family.                        | Approved, implemented (§2.3).                                                                        |
-| D7  | Later departments start with one seller; tomato with none.                  | Approved, implemented (§2.4).                                                                        |
-| D8  | x1/x10/MAX exact; a bulk purchase may cross milestones.                     | Approved, implemented (§4).                                                                          |
-| D9  | Income per minute.                                                          | Compact display in AP2B; data basis delivered (§12.4).                                               |
-| D10 | Separate AP2 save, version 3; no automatic migration, no Brand refund.      | Approved, implemented (§9).                                                                          |
-| D11 | AP2 goals replace Brand goals.                                              | Approved; rewards set from the production-code simulation and checked for self-reinforcement (§8.2). |
-| D12 | Accountant trip from department prices.                                     | Approved, implemented with the highest open factor, never shrinking (§5).                            |
-| D13 | Late game runs at the store's existing demand ceiling.                      | Accepted for the first prototype only; follow-up work package §14 is mandatory.                      |
+| #   | Decision                                                                    | Status                                                                                                                           |
+| --- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Retire Brand in AP2 only; Flight/AP1 keep it.                               | Approved, implemented (§6).                                                                                                      |
+| D2  | 8 production families cover all 15 products.                                | Approved, implemented (§2.4).                                                                                                    |
+| D3  | Quality: +20 % of base per level, ×2 at 13 milestones, cap 500.             | Approved, implemented.                                                                                                           |
+| D4  | Price, cost and speed curves.                                               | Approved as provisional playtest values (§3).                                                                                    |
+| D5  | Milestone effects: seller place, four speed levels, four stand-space items. | Approved, implemented (§2.2).                                                                                                    |
+| D6  | Seller count applies to each open stand of a family.                        | Approved, implemented (§2.3).                                                                                                    |
+| D7  | Later departments start with one seller; tomato with none.                  | Approved, implemented (§2.4).                                                                                                    |
+| D8  | x1/x10/MAX exact; a bulk purchase may cross milestones.                     | Approved, implemented (§4).                                                                                                      |
+| D9  | Income per minute.                                                          | Compact display in AP2B; data basis delivered (§12.4).                                                                           |
+| D10 | Separate AP2 save, version 3; no automatic migration, no Brand refund.      | Approved, implemented (§9).                                                                                                      |
+| D11 | AP2 goals replace Brand goals.                                              | Approved; rewards of about one minute of income approved by the product owner (B1). Checked for self-reinforcement (§8.2, §8.3). |
+| D12 | Accountant trip from department prices.                                     | Approved; the highest open factor as its basis approved by the product owner (B1). Never shrinks (§5).                           |
+| D13 | Late game runs at the store's existing demand ceiling.                      | Accepted for the first prototype only; follow-up work package §14 is mandatory.                                                  |
 
 ## 14. Mandatory follow-up: demand development (D13)
 

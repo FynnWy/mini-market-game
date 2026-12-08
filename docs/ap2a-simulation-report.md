@@ -1,5 +1,12 @@
 # AP2 simulation report (production code)
 
+> **Measured at `25498d9`, before the B1 correction** (docs/AP2A_DEPARTMENT_ECONOMY.md §8.3).
+> Sales goals then read total earned minus the claimed AP2 goal rewards; since B1 they read the
+> saved booked-sales counter. The market plays the same in the first two hours after B1, with
+> identical checkpoints and goal times. Only the "booked sales reached" times in this report
+> are slightly early, because rewards claimed since the last checkpoint counted as sales until
+> the next one. Not regenerated: no full 8-hour campaign was run for B1.
+
 Production engine, layout 7, `economy: "ap2"`, rollout 2 (8 departments, 15 stands), 50 ms steps.
 No mocks: prices, service, purchases (x1) and goal rewards are the shipped code.
 Windows are the last five minutes before each checkpoint (or since the previous one).

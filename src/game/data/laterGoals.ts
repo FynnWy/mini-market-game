@@ -9,6 +9,7 @@ import { formatMoney } from './currency';
 import {
   AP2_CURVES,
   DEPARTMENTS,
+  ap2BookedSales,
   departmentOpen,
   levelCost,
   nextMilestone,
@@ -129,21 +130,12 @@ const everyStageGoal = (stage: number, title: string, money: number, xp: number)
       : 0,
   englishOnly: true,
 });
-/**
- * Booked sales of an AP2 market: everything earned minus the AP2 goal rewards it claimed. AP2
- * sales goals count only this, so a goal reward never brings the next sales goal (and its
- * reward) closer: the feedback loop decision D11 asks to rule out.
- */
-export const ap2BookedSales = (s: GameState): number =>
-  s.totalEarned -
-  AP2_MILESTONES.reduce(
-    (sum, goal) => (s.career.claimed.includes(goal.id) ? sum + goal.rewardMoney : sum),
-    0,
-  );
 const ap2Earned = (amount: number, title: string, money: number, xp: number) => ({
   ...earnedGoal(amount, title, money, xp),
   id: `ap2-earned-${amount}`,
-  description: `Sell ${formatMoney(amount)} worth of goods. Goal rewards do not count.`,
+  description: `Sell ${formatMoney(amount)} worth of goods. Rewards do not count.`,
+  // Sales only (`Ap2State.bookedSales`): a reward never brings a sales goal, and its reward,
+  // closer, the feedback loop decision D11 rules out.
   progress: (s: GameState) => ap2BookedSales(s) / amount,
 });
 const ap2Orders = (orders: number, title: string, money: number, xp: number) => ({

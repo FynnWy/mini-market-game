@@ -17,6 +17,7 @@ import { AP2_BUSINESS_MILESTONES } from '../src/game/data/career';
 import {
   AP2_CURVES,
   DEPARTMENTS,
+  ap2BookedSales,
   ap2Price,
   levelCost,
   stageOf,
@@ -105,8 +106,9 @@ interface Checkpoint {
   minute: number;
   window: WindowSummary;
   earned: number;
-  /** Booked sales only: total earned minus goal rewards. */
+  /** Booked sales only (`Ap2State.bookedSales`). */
   sales: number;
+  /** Everything else earned: goal and contract rewards. */
   rewards: number;
   served: number;
   money: number;
@@ -163,7 +165,6 @@ function runScenario(
   const { state } = engine;
   const collector = new Ap2Collector(engine);
   let peakMoney = 0;
-  let rewards = 0;
   const run: Run = {
     name,
     checkpoints: [],
@@ -180,7 +181,7 @@ function runScenario(
     peakMoney = Math.max(peakMoney, state.money, state.office.vault);
     if (state.elapsed < nextProbe) return;
     nextProbe = state.elapsed + 1000;
-    const sales = state.totalEarned - rewards;
+    const sales = ap2BookedSales(state);
     for (const threshold of SALES_THRESHOLDS)
       if (sales >= threshold) run.salesAt[threshold] ??= state.elapsed;
     for (const goal of AP2_BUSINESS_MILESTONES)
@@ -201,7 +202,6 @@ function runScenario(
         onStep();
       },
     });
-    rewards += report.rewards.reduce((sum, reward) => sum + reward.money, 0);
     run.purchases.push(...report.purchases);
     for (const purchase of report.purchases)
       if (purchase.stage) {
@@ -223,8 +223,8 @@ function runScenario(
       minute,
       window: collector.window(from, minute),
       earned: state.totalEarned,
-      sales: state.totalEarned - rewards,
-      rewards,
+      sales: ap2BookedSales(state),
+      rewards: state.totalEarned - ap2BookedSales(state),
       served: state.totalServed,
       money: state.money,
       vault: state.office.vault,

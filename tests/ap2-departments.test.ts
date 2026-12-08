@@ -15,6 +15,7 @@ import {
   AP2_CURVES,
   DEPARTMENTS,
   ECONOMY_REVISION,
+  ap2BookedSales,
   ap2Price,
   departmentOfProduct,
   extraStock,
@@ -26,7 +27,6 @@ import {
 } from '../src/game/data/departmentEconomy';
 import { DEPARTMENT_CONFIG, type DepartmentView } from '../src/game/data/departments';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
-import { ap2BookedSales } from '../src/game/data/laterGoals';
 import { queueSlot, shopperSpot, standSpot } from '../src/game/data/layout';
 import { accountantCapacity } from '../src/game/data/office';
 import { PRODUCTS, emptyItems, productById } from '../src/game/data/products';
@@ -733,7 +733,7 @@ describe('AP2 goals', () => {
     const { engine, state } = market();
     const million = AP2_BUSINESS_MILESTONES.find((m) => m.id === 'ap2-earned-1000000')!;
     state.ap2!.departments.tomato.quality = 100;
-    state.totalEarned = 999_000;
+    expect(engine.economy.deposit('store', 999_000)).toBe(true);
     expect(engine.career.claimMilestone('ap2-quality-100')).toBe(true);
     expect(engine.career.claimMilestone('ap2-quality-10')).toBe(true);
     // Rewards are money and count as earned, but not as sales.
@@ -741,11 +741,14 @@ describe('AP2 goals', () => {
     expect(ap2BookedSales(state)).toBe(999_000);
     expect(million.progress(state)).toBeLessThan(1);
     expect(engine.career.claimMilestone(million.id)).toBe(false);
-    state.totalEarned += 1000;
-    expect(million.progress(state)).toBeGreaterThanOrEqual(1);
+    expect(engine.economy.deposit('store', 1000)).toBe(true);
+    expect(million.progress(state)).toBe(1);
+    // Claiming the sales goal pays its reward and leaves the sales where they were.
+    expect(engine.career.claimMilestone(million.id)).toBe(true);
+    expect(ap2BookedSales(state)).toBe(1_000_000);
     // Every reward is a fixed amount: it does not grow with the market that reaches it.
     const reward = million.rewardMoney;
-    state.totalEarned *= 1000;
+    state.ap2!.bookedSales *= 1000;
     expect(million.rewardMoney).toBe(reward);
   });
 
@@ -765,6 +768,179 @@ describe('AP2 goals', () => {
     expect(goal.upgrade).not.toBe('brand');
     expect(goal.title).toMatch(/^Develop the /);
     expect(DEPARTMENTS.map((d) => standSpot(state, d.products[0]))).toContainEqual(goal.target);
+  });
+});
+
+describe('AP2 booked sales (B1: Ap2State.bookedSales)', () => {
+  it('rise exactly once for a paid order, by its basket and tip', () => {
+    const { engine, state } = market();
+    const price = salePrice(state, productById('egg')!);
+    state.upgrades.cashier = 1;
+    state.cashier = true;
+    state.customers = [
+      {
+        ...shopper(state, 1, 'egg', 0),
+        ...queueSlot(state, 0),
+        state: 'QUEUEING',
+        basket: { ...emptyItems(), egg: 2 },
+        queueOrder: 1,
+      },
+    ];
+    for (let t = 0; t < 20_000 && !state.totalServed; t += 50) engine.update(50);
+    expect(state.totalServed).toBe(1);
+    const paid = 2 * price + Math.ceil(2 * price * 0.5);
+    expect(state.ap2!.bookedSales).toBe(paid);
+    // The shopper leaves; nothing books the same order again.
+    for (let t = 0; t < 10_000; t += 50) engine.update(50);
+    expect(state.totalServed).toBe(1);
+    expect(state.ap2!.bookedSales).toBe(paid);
+    expect(state.totalEarned).toBe(paid);
+  });
+
+  it('count checkout 2 and the drive-through, and nothing for a refused booking', () => {
+    const { engine, state } = market();
+    // Closed cash points and invalid amounts book nothing.
+    expect(engine.economy.deposit('second', 100)).toBe(false);
+    expect(engine.economy.deposit('drive', 100)).toBe(false);
+    expect(engine.economy.deposit('store', 0)).toBe(false);
+    expect(engine.economy.deposit('store', 1.5)).toBe(false);
+    expect(state.ap2!.bookedSales).toBe(0);
+    state.upgrades.secondCashier = 1;
+    state.upgrades.driveThrough = 1;
+    expect(engine.economy.deposit('store', 30, 10)).toBe(true);
+    expect(engine.economy.deposit('second', 100, 20)).toBe(true);
+    expect(engine.economy.deposit('drive', 50)).toBe(true);
+    expect(state.ap2!.bookedSales).toBe(180);
+    expect(state.totalEarned).toBe(180);
+    // A booking past the safe-integer limit is refused whole: no cash, no total, no sales.
+    state.ap2!.bookedSales = Number.MAX_SAFE_INTEGER - 100;
+    expect(engine.economy.deposit('store', 101)).toBe(false);
+    expect(state.ap2!.bookedSales).toBe(Number.MAX_SAFE_INTEGER - 100);
+    expect(state.cashStacks.store.amount).toBe(30);
+    expect(state.totalEarned).toBe(180);
+    expect(engine.economy.deposit('store', 100)).toBe(true);
+    expect(state.ap2!.bookedSales).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it('ignore chapter, department and contract rewards, cash pickups and other money', () => {
+    const { engine, state } = market();
+    const reward = (id: string) => AP2_BUSINESS_MILESTONES.find((m) => m.id === id)!.rewardMoney;
+    expect(engine.economy.deposit('store', 300)).toBe(true);
+    // Chapter goals every market shares.
+    state.totalServed = 10;
+    expect(engine.career.claimMilestone('first-sale')).toBe(true);
+    expect(engine.career.claimMilestone('ten-orders')).toBe(true);
+    expect(state.ap2!.bookedSales).toBe(300);
+    // A department goal.
+    state.ap2!.departments.corn.quality = 10;
+    expect(engine.career.claimMilestone('ap2-quality-10')).toBe(true);
+    expect(state.ap2!.bookedSales).toBe(300);
+    // A contract.
+    expect(engine.career.acceptContract('variety')).toBe(true);
+    const contract = state.career.contract!;
+    for (const p of PRODUCTS)
+      state.career.sold[p.id] = contract.baseline[p.id] + contract.goals[p.id];
+    expect(engine.career.claimContract()).toBe(true);
+    expect(contract.rewardMoney).toBeGreaterThan(0);
+    expect(state.ap2!.bookedSales).toBe(300);
+    // Cash pickups, the vault, recovered money and spending.
+    expect(engine.economy.collect('store')).toBe(300);
+    state.office.vault = 500;
+    expect(engine.economy.collectVault()).toBe(500);
+    expect(engine.economy.recover(70)).toBe(true);
+    expect(engine.economy.spend(100)).toBe(true);
+    expect(state.ap2!.bookedSales).toBe(300);
+    expect(ap2BookedSales(state)).toBe(300);
+    expect(state.totalEarned).toBe(
+      300 +
+        reward('first-sale') +
+        reward('ten-orders') +
+        reward('ap2-quality-10') +
+        contract.rewardMoney,
+    );
+    // Flight Edition and AP1 markets have no counter.
+    const flight = new GameEngine();
+    expect(flight.economy.deposit('store', 40)).toBe(true);
+    expect(flight.state.ap2).toBeUndefined();
+    expect(ap2BookedSales(flight.state)).toBe(0);
+  });
+
+  it('keep the counter through save, load and backup import', () => {
+    const { engine } = market();
+    expect(engine.economy.deposit('store', 4_321, 21)).toBe(true);
+    const store = memoryStore();
+    const system = new SaveSystem(store, 'ap2');
+    expect(system.save(engine.snapshot())).toBe(true);
+    const raw = JSON.parse(store.values.get('save')!) as GameState;
+    expect(raw.ap2!.bookedSales).toBe(4_321);
+    const again = new GameEngine(new SaveSystem(store, 'ap2').load(), { economy: 'ap2' });
+    expect(again.state.ap2!.bookedSales).toBe(4_321);
+    expect(again.economy.deposit('store', 9)).toBe(true);
+    expect(again.state.ap2!.bookedSales).toBe(4_330);
+    const backup = system.export(again.snapshot());
+    expect(system.previewImport(backup).ap2!.bookedSales).toBe(4_330);
+    const other = memoryStore();
+    const importer = new SaveSystem(other, 'ap2');
+    expect(importer.restore(backup)).toBe(true);
+    expect(new SaveSystem(other, 'ap2').load().ap2!.bookedSales).toBe(4_330);
+  });
+
+  it('start an AP2 test save from before the counter at 0 and change no balance', () => {
+    const { engine, state } = market();
+    const million = AP2_BUSINESS_MILESTONES.find((m) => m.id === 'ap2-earned-1000000')!;
+    expect(engine.economy.deposit('store', 2_000)).toBe(true);
+    state.ap2!.departments.corn.quality = 10;
+    expect(engine.career.claimMilestone('ap2-quality-10')).toBe(true);
+    state.money = 1_234;
+    const raw = JSON.parse(JSON.stringify(engine.snapshot())) as {
+      ap2: Record<string, unknown>;
+    };
+    delete raw.ap2.bookedSales;
+    const loaded = validateSave(raw, 'ap2')!;
+    expect(loaded.ap2!.bookedSales).toBe(0);
+    expect(million.progress(loaded)).toBe(0);
+    expect(loaded.money).toBe(1_234);
+    expect(loaded.totalEarned).toBe(state.totalEarned);
+    expect(loaded.cashStacks.store.amount).toBe(2_000);
+    expect(loaded.career.claimed).toContain('ap2-quality-10');
+    // An edited counter never exceeds everything earned and is never negative or fractional.
+    for (const [value, expected] of [
+      [1e15, state.totalEarned],
+      [-5, 0],
+      ['x', 0],
+      [12.7, 12],
+    ] as const) {
+      raw.ap2.bookedSales = value;
+      expect(validateSave(raw, 'ap2')!.ap2!.bookedSales).toBe(expected);
+    }
+  });
+
+  it('let SaveSystem.save refuse a market of the other economy before writing anything', () => {
+    const ap2State = market().engine.snapshot();
+    const flightState = new GameEngine(createInitialState(), { ap1: true }).snapshot();
+    for (const [economy, own, foreign] of [
+      ['flight', flightState, ap2State],
+      ['ap2', ap2State, flightState],
+    ] as const) {
+      const store = memoryStore();
+      const system = economy === 'ap2' ? new SaveSystem(store, 'ap2') : new SaveSystem(store);
+      expect(system.save(foreign)).toBe(false);
+      expect(system.status).toBe('invalid');
+      expect(store.values.size).toBe(0);
+      expect(system.save(own)).toBe(true);
+      expect(system.save(own)).toBe(true);
+      const written = new Map(store.values);
+      expect(system.save(foreign)).toBe(false);
+      expect(store.values).toEqual(written);
+    }
+    // A Flight market with an empty `ap2` key is still a Flight market; an AP2 market without
+    // its departments is not an AP2 market.
+    expect(new SaveSystem(memoryStore()).save({ ...flightState, ap2: undefined })).toBe(true);
+    expect(new SaveSystem(memoryStore(), 'ap2').save({ ...ap2State, ap2: undefined })).toBe(false);
+    const mixed = JSON.parse(JSON.stringify(flightState)) as Record<string, unknown>;
+    mixed.ap2 = JSON.parse(JSON.stringify(ap2State.ap2)) as unknown;
+    expect(validateSave(mixed, 'flight')).toBeNull();
+    expect(new SaveSystem(memoryStore()).save(mixed as unknown as GameState)).toBe(false);
   });
 });
 

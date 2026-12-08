@@ -173,16 +173,21 @@ const point = (value: unknown, fallback: Vec2, outside = false): Vec2 => {
 };
 
 /**
- * Is `raw` a market this economy may load? Flight Edition/AP1 builds load versions 1 and 2
- * only; the AP2 build loads only version 3 AP2 markets of its own or an older curve revision.
+ * Is `raw` a market this economy may load or save? Flight Edition/AP1 builds take versions 1
+ * and 2 without AP2 data only; the AP2 build takes only version 3 AP2 markets with their AP2
+ * data, of its own or an older curve revision.
  * Each refuses the other's saves, so no market changes economy silently.
  */
 export function saveMatchesEconomy(value: unknown, economy: SaveEconomy): boolean {
   const raw = object(value);
-  if (economy === 'flight') return raw.version === 1 || raw.version === 2;
+  if (economy === 'flight')
+    return (
+      (raw.version === 1 || raw.version === 2) && raw.economy === undefined && raw.ap2 === undefined
+    );
   return (
     raw.version === 3 &&
     raw.economy === 'ap2' &&
+    Object.keys(object(raw.ap2)).length > 0 &&
     typeof raw.economyRevision === 'number' &&
     Number.isSafeInteger(raw.economyRevision) &&
     raw.economyRevision >= 1 &&
@@ -227,6 +232,10 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
   applyUpgradeEffects(state);
   state.money = integer(raw.money);
   state.totalEarned = integer(raw.totalEarned);
+  // AP2 booked sales never exceed everything earned. An AP2 test save from before the counter
+  // existed has none and starts at 0: its sales goals count sales booked from now on, claimed
+  // goals stay claimed, and no balance or total changes (docs/AP2A_DEPARTMENT_ECONOMY.md §9).
+  if (state.ap2) state.ap2.bookedSales = integer(object(raw.ap2).bookedSales, 0, state.totalEarned);
   state.totalServed = integer(raw.totalServed);
   state.totalHarvested = integer(raw.totalHarvested);
   state.xp = integer(raw.xp, state.totalServed * 5);
@@ -617,8 +626,21 @@ export class SaveSystem {
     }
   }
 
+  /**
+   * Writes `state` unless the original is protected or `state` is a market of the other
+   * economy. A Flight/AP1 save system never writes an AP2 market and an AP2 save system never
+   * writes a Flight/AP1 one: refused before anything is read, rotated or written.
+   */
   save(state: GameState): boolean {
     if (this.protectOriginal) return false;
+    if (!saveMatchesEconomy(state, this.economy)) {
+      this.status = 'invalid';
+      this.lastError =
+        this.economy === 'ap2'
+          ? 'This market has no departments; it was not saved over the department market.'
+          : 'This market uses departments; it was not saved over this market.';
+      return false;
+    }
     try {
       const previous = this.repository.read();
       this.lastWarning = null;
