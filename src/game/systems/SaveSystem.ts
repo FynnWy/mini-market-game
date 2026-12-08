@@ -1,6 +1,7 @@
 import { createOfficeState } from '../data/office';
 import { AP1_ENGAGEMENT, createDepartments } from '../data/departments';
 import { ECONOMY_REVISION, createAp2State } from '../data/departmentEconomy';
+import { AP3C_CURVES } from '../data/demandEconomy';
 import {
   restoreAp2Levels,
   restoreAp2Services,
@@ -33,7 +34,13 @@ import { applyUpgradeEffects } from './UpgradeSystem';
 import { RUSH } from './RushHourSystem';
 import { CUSTOMER_PATIENCE_MS } from './PatienceSystem';
 import { LAYOUT_VERSION } from '../data/worldLayout';
-import { COMPACT_LAYOUT, FLIGHT_LAYOUT, helperHubPosition } from '../data/layout';
+import {
+  COMPACT_LAYOUT,
+  FLIGHT_LAYOUT,
+  PARKING_BAYS,
+  helperHubPosition,
+  openCheckoutLanes,
+} from '../data/layout';
 import { migrateLayout } from './migrateLayout';
 import { createCareer, REGULARS } from '../data/career';
 import { validateCareer, workerPriority } from './validateCareer';
@@ -236,6 +243,14 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
   // existed has none and starts at 0: its sales goals count sales booked from now on, claimed
   // goals stay claimed, and no balance or total changes (docs/AP2A_DEPARTMENT_ECONOMY.md §9).
   if (state.ap2) state.ap2.bookedSales = integer(object(raw.ap2).bookedSales, 0, state.totalEarned);
+  // AP3C (economy revision 2): lanes 3 and 4 and the demand totals. A revision-1 save has
+  // neither and starts with no extra lane and zero totals (docs/AP3C_GROWING_DEMAND.md §7).
+  if (state.ap2) {
+    const market = object(raw.ap2);
+    state.ap2.checkoutLanes = integer(market.checkoutLanes, 0, AP3C_CURVES.checkout.maxExtraLanes);
+    const demand = object(market.demand);
+    state.ap2.demand = { arrived: integer(demand.arrived), missed: integer(demand.missed) };
+  }
   state.totalServed = integer(raw.totalServed);
   state.totalHarvested = integer(raw.totalHarvested);
   state.xp = integer(raw.xp, state.totalServed * 5);
@@ -386,7 +401,11 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
       ids.add(id);
       const basket: ItemCounts = emptyItems();
       const rawBasket = object(customer.basket);
-      const basketCapacity = Math.max(2, integer(customer.basketCapacity, 2, 6));
+      // AP2 baskets hold up to 12 items since AP3C; Flight Edition and AP1 keep 6.
+      const basketCapacity = Math.max(
+        2,
+        integer(customer.basketCapacity, 2, ap2 ? AP3C_CURVES.basket.maxItems : 6),
+      );
       let basketRoom = basketCapacity;
       for (const item of PRODUCTS) {
         basket[item.id] = state.unlockedProducts.includes(item.id)
@@ -431,6 +450,25 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
         customer.queueOrder > 0
       )
         restored.queueOrder = customer.queueOrder;
+      // AP3C: a visitor keeps its bay (unless another visitor holds it) and its lane while that
+      // lane is open; a closed lane's shopper falls back to lane 2 or the snake below.
+      if (ap2) {
+        const bay = customer.bay;
+        if (
+          typeof bay === 'number' &&
+          Number.isSafeInteger(bay) &&
+          bay >= 0 &&
+          bay < PARKING_BAYS &&
+          !state.customers.some((other) => other.bay === bay)
+        )
+          restored.bay = bay;
+        const lane = customer.lane;
+        if (
+          typeof lane === 'number' &&
+          openCheckoutLanes(state).some((open) => open.id === lane && lane > 2)
+        )
+          restored.lane = lane;
+      }
       // A leaving shopper has already paid. Never let its old basket pay twice.
       if (restored.state === 'LEAVING') restored.basket = emptyItems();
       if (
@@ -459,13 +497,26 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
       state.customers.push(restored);
     }
   }
+  if (ap2) {
+    // A visitor without a bay (a revision-1 save) takes the nearest free one.
+    const used = new Set(state.customers.map((customer) => customer.bay));
+    let free = 0;
+    for (const customer of state.customers) {
+      if (customer.bay !== undefined) continue;
+      while (used.has(free)) free++;
+      if (free >= PARKING_BAYS) break;
+      customer.bay = free;
+      used.add(free);
+    }
+  }
   if (ap2) restoreAp2Services(raw.ap2, state);
   else restoreDepartmentServices(raw.departments, state);
   state.checkoutProgress = state.customers.some((customer) => customer.state === 'PAYING')
     ? number(raw.checkoutProgress, 0, checkoutDuration(state) - 1)
     : 0;
+  // Lane 2's progress belongs to a shopper paying at lane 2; lanes 3 and 4 start a fresh scan.
   state.secondCheckoutProgress = state.customers.some(
-    (customer) => customer.state === 'SECOND_PAYING',
+    (customer) => customer.state === 'SECOND_PAYING' && (customer.lane ?? 2) === 2,
   )
     ? number(raw.secondCheckoutProgress, 0, checkoutDuration(state) - 1)
     : 0;

@@ -28,6 +28,20 @@ export const AP3C_CURVES = {
   },
   /** Arrivals and drive-pasts counted for the demand view (game time). */
   windowMs: 60_000,
+  /**
+   * Bottleneck indicator (§4.8), measured over `windowMs` every `sampleMs`. A stage is saturated
+   * when this share of the visitors in the store waits for it and its servers work at least
+   * `busy` of the time; parking when `missed` of the cars drove past; demand when `freeBays`
+   * of the bays stayed free.
+   */
+  bottleneck: {
+    sampleMs: 500,
+    waiting: 0.15,
+    busy: 0.8,
+    supplyWaiting: 0.05,
+    missed: 0.05,
+    freeBays: 0.1,
+  },
   checkout: {
     /** A staffed lane at cashier level 1: per order plus per item (4 items: 4.5 s). */
     orderMs: 1500,
@@ -85,6 +99,43 @@ export const shopperFraction = (id: number, salt = 0): number => {
   const value = (id + salt) * 0.6180339887498949;
   return value - Math.floor(value);
 };
+
+/** Stages of the visitor chain, upstream first (§4.1). */
+export type DemandStage = 'demand' | 'parking' | 'supply' | 'stands' | 'checkout';
+
+/**
+ * Demand and bottleneck view (AP3C §4.8), read-only and data only: it changes nothing in the
+ * game. Rates and shares are measured over the last `measuredMs` of game time (at most one
+ * minute; a loaded save starts a fresh window).
+ */
+export interface DemandView {
+  /** Demand D now, arrivals per minute (rush included). */
+  demandPerMinute: number;
+  /** Cars that parked and cars that drove past, per minute, measured. */
+  arrivalsPerMinute: number;
+  missedPerMinute: number;
+  measuredMs: number;
+  /** Since the market started (saved). */
+  totals: { arrived: number; missed: number };
+  /** Bays in use (= visitors), bays bought (= carts), and the lot's size. */
+  bays: { used: number; total: number; max: number };
+  /** Open checkout lanes (1–4) and the most a market can open. */
+  lanes: { open: number; max: number };
+  /** The most downstream saturated stage, or null while nothing is saturated. */
+  limitingStage: DemandStage | null;
+  stages: {
+    /** Share of visitors waiting for a lane; lanes scanning (busy lane time / open lane time). */
+    checkout: { waiting: number; busy: number; saturated: boolean };
+    /** Share of visitors waiting behind a served shopper; sellers working at stands with demand. */
+    stands: { waiting: number; busy: number; saturated: boolean };
+    /** Share of visitors waiting at an empty stand. */
+    supply: { waiting: number; saturated: boolean };
+    /** Share of arriving cars that drove past. */
+    parking: { missed: number; saturated: boolean };
+    /** Share of bays that stayed free. */
+    demand: { freeBays: number; saturated: boolean };
+  };
+}
 
 /**
  * One of `products`, weighted by `weight`, chosen deterministically by shopper `id`: the same

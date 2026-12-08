@@ -12,23 +12,17 @@ export const patienceRemaining = (customer: CustomerData): number =>
  * Abandoned goods aren't destroyed.
  */
 export class PatienceSystem {
+  /**
+   * `servedAtStands`: AP2 (AP3C §4.4) shoppers a seller or the player is serving at a stand
+   * right now. They are being served, like a paying shopper, and do not lose patience; waiting
+   * for a free seller or for stock still does.
+   */
   constructor(
     private readonly state: GameState,
     private readonly inventory: InventorySystem,
     private readonly emit: (event: GameEvent) => void = () => {},
+    private readonly servedAtStands: () => ReadonlySet<number> = () => new Set(),
   ) {}
-
-  /**
-   * AP2 (AP3C §4.4): a shopper a seller or the player is serving at a stand is being served,
-   * like a shopper paying, and does not lose patience. Waiting for a free seller still does.
-   */
-  private servedAtStands(): Set<number> {
-    const served = new Set<number>();
-    for (const department of Object.values(this.state.ap2?.departments ?? {}))
-      for (const slots of Object.values(department.services))
-        for (const slot of slots ?? []) served.add(slot.customerId);
-    return served;
-  }
 
   update(deltaMs: number): void {
     if (!Number.isFinite(deltaMs) || deltaMs <= 0) return;

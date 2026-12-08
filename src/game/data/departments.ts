@@ -75,6 +75,32 @@ export interface DepartmentStandView {
   waitingCustomers: number;
   /** As `DepartmentView.activeServices`, for this stand. */
   activeServices: number;
+  /**
+   * AP3C: sellers working on a shopper right now (0 … `sellers`). Sellers without a slot, or
+   * whose slot waits for stock, are idle. With `sellers`, the renderer can show working and
+   * idle sellers; `waitingCustomers > 0` says shoppers wait for a free seller.
+   */
+  activeSellers: number;
+  /** AP3C: service slots in seller order; slot n is worked by seller n while n < `sellers`. */
+  slots: readonly StandSlotView[];
+}
+
+/**
+ * One service slot at a stand (AP3C view, data only). A slot belongs to one shopper; it exists
+ * while a seller or the player is assigned to it, and stays while it waits for stock.
+ */
+export interface StandSlotView {
+  customerId: number;
+  /** Items this service hands over: the shopper's remaining need when it started. */
+  items: number;
+  /** Share of the service done, 0–1. */
+  progress: number;
+  /** 0-based seller working this slot, or null when only the player serves it. */
+  seller: number | null;
+  /** The player serves this slot (no seller) or helps the seller on it. */
+  player: boolean;
+  /** Progress advances now: someone works on the slot and the stand has stock. */
+  advancing: boolean;
 }
 
 /**
