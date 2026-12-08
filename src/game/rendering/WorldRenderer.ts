@@ -484,7 +484,9 @@ export class WorldRenderer {
     marker.position.set(this.player.group.position.x, 0.079, this.player.group.position.z);
     this.cashier.group.visible = state.cashier;
     this.cashier.animate(timeMs, false);
-    const cash = prototype ? (this.playerCash ??= new PlayerCash(this.player.group)) : undefined;
+    const cash = prototype
+      ? (this.playerCash ??= new PlayerCash(this.player.group, state.ap2 ? 0.66 : 1))
+      : undefined;
     if (cash) cash.target(this.cashTarget);
     else {
       this.cashTarget.copy(this.player.group.position);

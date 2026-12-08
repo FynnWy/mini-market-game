@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import type { InstancedMesh } from 'three';
 import { createServer } from 'node:http';
 import { expect, test, type Page } from '@playwright/test';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
@@ -370,11 +371,11 @@ test('live AP2 bulk purchases, shared stands and a handoff while changing stands
       page.evaluate(() =>
         ['tomato', 'tomatoPaste'].map((product) => {
           const stand = window.__MARKET__.world.scene.getObjectByName(`department:${product}`)!;
-          return [
-            stand.userData.developmentStage,
-            stand.children.filter(({ name, visible }) => name === 'department-seller' && visible)
-              .length,
-          ];
+          let sellers = 0;
+          stand.traverseVisible((object) => {
+            if (object.name === 'department-seller') sellers += (object as InstancedMesh).count;
+          });
+          return [stand.userData.developmentStage, sellers];
         }),
       ),
     )
