@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+test.use({ viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true });
+
 test('quotes and availability come from v2 for all three purchase modes', async ({
   page,
 }, testInfo) => {
@@ -10,6 +12,7 @@ test('quotes and availability come from v2 for all three purchase modes', async 
   await expect(panel).toBeVisible();
   await expect(panel.locator('.ap2-overview')).toContainText('$26');
   await expect(panel).toContainText('Next at product level 10');
+  await expect(panel).toContainText('1.8 s · Service per item');
   const quality = panel.locator('[data-department-upgrade="quality"]');
   await expect(quality).toHaveText('×1 · $450');
   await page.screenshot({ path: testInfo.outputPath('ap2b-x1.png') });
@@ -48,4 +51,9 @@ test('each family opens from every supplied stand and resets the selector', asyn
   await expect(panel).toContainText('Final milestone reached');
   await expect(panel.locator('[data-department-upgrade="quality"]')).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath('ap2b-stage14.png') });
+});
+
+test('waits for a full measurement window before displaying income', async ({ page }) => {
+  await page.goto('./e2e/fixtures/ap2b.html?income&partial');
+  await expect(page.locator('.ap2-income')).toBeHidden();
 });

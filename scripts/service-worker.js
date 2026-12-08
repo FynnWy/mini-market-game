@@ -1,6 +1,7 @@
 const scope = self.registration.scope;
-const { version, assets } = self.marketBuild;
-const prefix = `mini-market|${scope}|`;
+const { version, assets, edition } = self.marketBuild;
+const namespace = edition === 'flight' ? 'mini-market' : `mini-market-${edition}`;
+const prefix = `${namespace}|${scope}|`;
 const cacheName = prefix + version;
 const requests = assets.map(
   ([path, integrity]) => new Request(new URL(path, scope), { cache: 'reload', integrity }),

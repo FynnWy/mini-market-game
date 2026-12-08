@@ -60,7 +60,7 @@ test('fixture: a crowded stand distinguishes waits, active service and missing s
   expect(await inspect()).toMatchObject({
     customers: 36,
     staff: 2,
-    stock: 6,
+    stock: 8,
     queue: '8 waiting · 2 in service',
     prompt: 'Help here',
     checkout: '8 waiting · Help at checkout',
@@ -143,7 +143,7 @@ test('fixture: 48 shoppers keep department drawing and the existing cash and pro
     const effects = fixture.stressEffects();
     return { busy, drawCost, effects };
   });
-  expect(counts.busy).toMatchObject({ customers: 48, stock: 3, staff: 2 });
+  expect(counts.busy).toMatchObject({ customers: 48, stock: 5, staff: 2 });
   const { withDepartment, withoutDepartment } = counts.drawCost;
   expect(withDepartment - withoutDepartment).toBeLessThan(80);
   const { effects } = counts;

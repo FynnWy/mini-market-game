@@ -31,7 +31,7 @@ import {
   priceMultiplier,
 } from './game/data/upgrades';
 import { formatLedger, formatMoney } from './game/data/currency';
-import { accountantCapacity, accountantTripCapacity } from './game/data/office';
+import { accountantCapacity } from './game/data/office';
 import { helperCapacity, helperSpeedMultiplier } from './game/systems/WorkerSystem';
 import { GameRuntime } from './game/GameRuntime';
 import { AudioManager } from './game/managers/AudioManager';
@@ -64,21 +64,25 @@ document.querySelector('#app')!.textContent = t('Opening the market…');
 await Promise.all([loadMarketArt(), loadPlayerArt()]);
 
 const ap1Test = import.meta.env.MODE === 'ap1-test';
-const saveKey = ap1Test ? `${GAME_CONFIG.saveKey}.ap1` : GAME_CONFIG.saveKey;
-if (ap1Test) document.title = 'Mini Market · AP1 Playtest';
-const save = new SaveSystem({
-  read: () => localStorage.getItem(saveKey),
-  write: (value) => localStorage.setItem(saveKey, value),
-  clear: () => localStorage.removeItem(saveKey),
-  backup: (value) => localStorage.setItem(`${saveKey}.backup`, value),
-  readBackup: () => localStorage.getItem(`${saveKey}.backup`),
-  backupRecovery: (value) => localStorage.setItem(`${saveKey}.recovery`, value),
-  readRecovery: () => localStorage.getItem(`${saveKey}.recovery`),
-});
-const engine = new GameEngine(save.load(), {
-  ap1: ap1Test,
-  layout: ap1Test ? COMPACT_LAYOUT : FLIGHT_LAYOUT,
-});
+const ap2Test = import.meta.env.MODE === 'ap2-test';
+const saveKey = `${GAME_CONFIG.saveKey}${ap2Test ? '.ap2' : ap1Test ? '.ap1' : ''}`;
+if (ap1Test || ap2Test) document.title = `Mini Market · ${ap2Test ? 'AP2' : 'AP1'} Playtest`;
+const save = new SaveSystem(
+  {
+    read: () => localStorage.getItem(saveKey),
+    write: (value) => localStorage.setItem(saveKey, value),
+    clear: () => localStorage.removeItem(saveKey),
+    backup: (value) => localStorage.setItem(`${saveKey}.backup`, value),
+    readBackup: () => localStorage.getItem(`${saveKey}.backup`),
+    backupRecovery: (value) => localStorage.setItem(`${saveKey}.recovery`, value),
+    readRecovery: () => localStorage.getItem(`${saveKey}.recovery`),
+  },
+  ap2Test ? 'ap2' : 'flight',
+);
+const engine = new GameEngine(
+  save.load(),
+  ap2Test ? { economy: 'ap2' } : { ap1: ap1Test, layout: ap1Test ? COMPACT_LAYOUT : FLIGHT_LAYOUT },
+);
 const audio = new AudioManager();
 audio.setEnabled(engine.state.soundEnabled);
 audio.setVolumes(engine.state.effectsVolume, engine.state.musicVolume);
@@ -95,7 +99,7 @@ let managementMessage = '';
 let managementStateKey = '';
 let accountWasPaused = false;
 const hud = new Hud(document.querySelector('#app')!, {
-  account: () => accountController.open(),
+  account: () => accountController?.open(),
   sound: toggleSound,
   pause: () => setPaused(!paused),
   settings: () => showDialog('settings'),
@@ -110,20 +114,21 @@ try {
     audio,
     hud,
     refreshMenus: refreshManagement,
-    departmentDialog: ap1Test
-      ? {
-          opened: () => {
-            if (!ready || document.querySelector('dialog[open]')) return false;
-            departmentWasPaused = paused;
-            setPaused(true);
-            return true;
-          },
-          closed: () => {
-            if (!departmentWasPaused) setPaused(false);
-            else document.querySelector<HTMLButtonElement>('#resume-button')!.focus();
-          },
-        }
-      : undefined,
+    departmentDialog:
+      ap1Test || ap2Test
+        ? {
+            opened: () => {
+              if (!ready || document.querySelector('dialog[open]')) return false;
+              departmentWasPaused = paused;
+              setPaused(true);
+              return true;
+            },
+            closed: () => {
+              if (!departmentWasPaused) setPaused(false);
+              else document.querySelector<HTMLButtonElement>('#resume-button')!.focus();
+            },
+          }
+        : undefined,
   });
   ready = true;
   document.querySelector('#loading')!.remove();
@@ -137,35 +142,38 @@ try {
   document.querySelector('#retry-game')!.addEventListener('click', () => location.reload());
 }
 
-const accountController = new AccountController(
-  document.querySelector<HTMLDialogElement>('#account-dialog')!,
-  document.querySelector<HTMLButtonElement>('#account-button')!,
-  new AuthClient(ap1Test ? '' : (import.meta.env.VITE_API_URL ?? '')),
-  {
-    opened: () => {
-      accountWasPaused = paused;
-      setPaused(true);
-    },
-    closed: () => {
-      if (!accountWasPaused) setPaused(false);
-    },
-    cloud: {
-      snapshot: () => JSON.parse(JSON.stringify(engine.snapshot())) as Record<string, unknown>,
-      preview: (text) => {
-        const state = save.previewImport(text);
-        return `level ${playerLevel(state.xp)}, $${state.money.toLocaleString()}, ${state.totalServed} paid orders`;
+const accountController = ap2Test
+  ? undefined
+  : new AccountController(
+      document.querySelector<HTMLDialogElement>('#account-dialog')!,
+      document.querySelector<HTMLButtonElement>('#account-button')!,
+      new AuthClient(ap1Test ? '' : (import.meta.env.VITE_API_URL ?? '')),
+      {
+        opened: () => {
+          accountWasPaused = paused;
+          setPaused(true);
+        },
+        closed: () => {
+          if (!accountWasPaused) setPaused(false);
+        },
+        cloud: {
+          snapshot: () => JSON.parse(JSON.stringify(engine.snapshot())) as Record<string, unknown>,
+          preview: (text) => {
+            const state = save.previewImport(text);
+            return `level ${playerLevel(state.xp)}, $${state.money.toLocaleString()}, ${state.totalServed} paid orders`;
+          },
+          restore: (text) => {
+            if (!save.restore(text))
+              throw new Error(save.lastError ?? 'Could not restore this backup.');
+            resetting = true;
+            runtime.setPaused(true);
+            location.reload();
+          },
+        },
       },
-      restore: (text) => {
-        if (!save.restore(text))
-          throw new Error(save.lastError ?? 'Could not restore this backup.');
-        resetting = true;
-        runtime.setPaused(true);
-        location.reload();
-      },
-    },
-  },
-);
-void accountController.initialize();
+    );
+if (ap2Test) document.querySelector<HTMLElement>('#account-button')!.hidden = true;
+void accountController?.initialize();
 
 function setPaused(value: boolean): void {
   if (!ready) return;
@@ -205,7 +213,7 @@ function showDialog(kind: 'settings' | 'help'): void {
         : '') +
       (kind === 'help'
         ? helpContent()
-        : `<div class="setting-row phone-only"><span>Player account<small>Sign in for cloud backups</small></span><button id="dialog-account" class="secondary-button">Open account</button></div><div class="setting-row"><span>Market sounds<small>Original melodies & little rewards</small></span><button id="dialog-sound" class="secondary-button">${engine.state.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="setting-row audio-setting"><label for="effects-volume">Sound effects<small>Pickups, stocking and register chimes</small></label><input id="effects-volume" type="range" min="0" max="100" value="${Math.round(engine.state.effectsVolume * 100)}" aria-label="Sound effects volume"></div><div class="setting-row audio-setting"><label for="music-volume">Background music<small>Cheerful original tune · set to 0 to mute</small></label><input id="music-volume" type="range" min="0" max="100" value="${Math.round(engine.state.musicVolume * 100)}" aria-label="Background music volume"></div><div class="setting-row"><span>Your little business<small>${engine.state.totalServed} customers · $${engine.state.totalEarned} lifetime earned</small></span>${icon('leaf')}</div><div class="setting-row"><span>A fresh beginning<small>Erase this device’s market progress</small></span><button id="reset-button" class="danger-button">Reset game</button></div><p>Your market is saved automatically in this browser. Clearing browser data also clears your save.</p>`),
+        : `${ap2Test ? '' : '<div class="setting-row phone-only"><span>Player account<small>Sign in for cloud backups</small></span><button id="dialog-account" class="secondary-button">Open account</button></div>'}<div class="setting-row"><span>Market sounds<small>Original melodies & little rewards</small></span><button id="dialog-sound" class="secondary-button">${engine.state.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="setting-row audio-setting"><label for="effects-volume">Sound effects<small>Pickups, stocking and register chimes</small></label><input id="effects-volume" type="range" min="0" max="100" value="${Math.round(engine.state.effectsVolume * 100)}" aria-label="Sound effects volume"></div><div class="setting-row audio-setting"><label for="music-volume">Background music<small>Cheerful original tune · set to 0 to mute</small></label><input id="music-volume" type="range" min="0" max="100" value="${Math.round(engine.state.musicVolume * 100)}" aria-label="Background music volume"></div><div class="setting-row"><span>Your little business<small>${engine.state.totalServed} customers · $${engine.state.totalEarned} lifetime earned</small></span>${icon('leaf')}</div><div class="setting-row"><span>A fresh beginning<small>Erase this device’s market progress</small></span><button id="reset-button" class="danger-button">Reset game</button></div><p>Your market is saved automatically in this browser. Clearing browser data also clears your save.</p>`),
   );
   dialog.querySelector('#dialog-close')!.addEventListener('click', () => dialog.close());
   if (kind === 'settings')
@@ -222,7 +230,7 @@ function showDialog(kind: 'settings' | 'help'): void {
   // choice moves below the everyday settings.
   dialog.querySelector('#dialog-account')?.addEventListener('click', () => {
     // Open the account once Settings has closed and restored the pause state.
-    dialog.addEventListener('close', () => accountController.open(), { once: true });
+    dialog.addEventListener('close', () => accountController?.open(), { once: true });
     dialog.close();
   });
   const language = dialog.querySelector('.language-setting');
@@ -452,12 +460,15 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
       result.detail =
         'Thirty marketing levels. Each adds 20% of the base arrival rate. Shoppers still need available carts and stocked shelves.';
       break;
-    case 'accountant':
+    case 'accountant': {
       result.current = level ? `${formatLedger(accountantCapacity(state))} / trip` : 'Not hired';
-      result.next = `${formatLedger(accountantTripCapacity(next, state.upgrades.brand))} / trip`;
-      result.detail =
-        'Thirty accountant levels. Carry $100 per level from registers to the office, complete paperwork, then deposit in the vault. Collect from the vault yourself to spend it. Audits still earn bonus XP from paid orders.';
+      const nextState = { ...state, upgrades: { ...state.upgrades, accountant: next } };
+      result.next = `${formatLedger(accountantCapacity(nextState))} / trip`;
+      result.detail = state.ap2
+        ? 'Trip capacity grows with accountant levels and the highest department price factor. Collect deposited cash from the vault before spending it.'
+        : 'Thirty accountant levels. Carry $100 per level from registers to the office, complete paperwork, then deposit in the vault. Collect from the vault yourself to spend it. Audits still earn bonus XP from paid orders.';
       break;
+    }
     case 'driveThrough':
       result.current = level ? 'Lane open' : 'Not built';
       result.next = 'Cars & bikes enabled';
@@ -557,8 +568,9 @@ function renderManagement(): void {
     <div class="management-summary"><span>${icon('coin', 18)} <strong id="management-money">${formatLedger(state.money)}</strong></span><span>${icon('star', 16)} <span id="management-xp"></span></span><span>${state.workers.length} ${state.workers.length === 1 ? 'helper' : 'helpers'} working</span></div>
     <div class="management-tabs" role="tablist" aria-label="Management categories">${managementTabs.map((entry) => `<button id="management-tab-${entry.id}" role="tab" aria-selected="${entry.id === managementCategory}" aria-controls="management-panel" tabindex="${entry.id === managementCategory ? 0 : -1}" data-category="${entry.id}">${icon(entry.icon, 18)}${entry.title}</button>`).join('')}</div>
     <div class="management-content" id="management-panel" role="tabpanel" aria-labelledby="management-tab-${managementCategory}" tabindex="0">${managementCategory === 'goals' ? `${goalsPanel(state)}${rushCard}<details class="future-upgrades"><summary>Player-level roadmap</summary>${progressionOverview()}</details>` : insightPanel(state)}${managementCategory === 'staff' ? staffPanel(state) : ''}${managementCategory === 'machines' ? productionPanel(state) : ''}<p class="management-intro">${tab.subtitle}</p><div class="upgrade-grid">${UPGRADES.filter(
-      (upgrade) => upgrade.category === managementCategory,
+      ({ id }) => !state.ap2 || id !== 'brand',
     )
+      .filter((upgrade) => upgrade.category === managementCategory)
       .sort(
         (a, b) =>
           Number(upgradeAvailable(state, b.id)) - Number(upgradeAvailable(state, a.id)) ||
@@ -622,6 +634,7 @@ function currentManagementStateKey(): string {
     state.totalServed,
     state.workers.length,
     state.upgrades,
+    state.ap2 ? Object.values(state.ap2.departments).map(({ quality }) => quality) : null,
     state.career.claimed,
     state.career.contractsCompleted,
     state.career.style,
