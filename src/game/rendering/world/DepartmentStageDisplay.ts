@@ -7,7 +7,11 @@ import {
   Object3D,
 } from 'three';
 import type { DepartmentId } from '../../data/departments';
+import type { ProductId } from '../../types';
+import { referenceFurniture, referenceStand } from './DepartmentReferenceArt';
 import {
+  compactCounterDepth,
+  compactCounterX,
   createDepartmentFurniture,
   departmentArtMaterial,
   departmentSellerGeometry,
@@ -41,11 +45,14 @@ export class DepartmentStageDisplay {
   private lowPower?: boolean;
   private sellers = -1;
   private active = -1;
+  private readonly reference;
 
   constructor(
     parent: Object3D,
     private readonly family: DepartmentId,
+    product: ProductId,
   ) {
+    this.reference = referenceStand(product);
     this.root.name = 'department-stage-modules';
     this.furniture.name = 'department-furniture';
     this.idle = this.createSellers(false);
@@ -63,7 +70,9 @@ export class DepartmentStageDisplay {
   update(stage: number, staff: StaffDisplay, time: number, options: DisplayOptions): void {
     if (this.stage !== stage || this.lowPower !== options.lowPower) {
       this.furniture.geometry.dispose();
-      this.furniture.geometry = createDepartmentFurniture(this.family, stage, options.lowPower);
+      this.furniture.geometry = this.reference
+        ? referenceFurniture(this.reference, stage, options.lowPower)
+        : createDepartmentFurniture(this.family, stage, options.lowPower);
       this.stage = stage;
       this.lowPower = options.lowPower;
     }
@@ -79,7 +88,7 @@ export class DepartmentStageDisplay {
 
   private createSellers(serving: boolean): InstancedMesh {
     const group = new InstancedMesh(
-      departmentSellerGeometry(this.family, serving),
+      departmentSellerGeometry(this.family, serving, Boolean(this.reference)),
       departmentArtMaterial,
       SELLER_LIMIT,
     );
@@ -101,13 +110,27 @@ export class DepartmentStageDisplay {
     this.idle.count = sellers - active;
     const stamp = this.stamp;
     const gap = Math.min(0.38, 1.49 / Math.max(1, sellers - 1));
+    const front = Math.min(4, sellers);
     for (let index = 0; index < sellers; index++) {
-      const x = (index - (sellers - 1) / 2) * gap;
-      // Stagger the back row just enough to separate neighboring aprons in portrait view.
-      stamp.position.set(x, 0, -0.43 - (index % 2) * 0.1);
-      stamp.rotation.y = -x * 0.11;
-      const width = sellers >= 5 ? 0.95 : 1.05;
-      stamp.scale.set(width, 1.14, width);
+      if (this.reference) {
+        const rear = index >= front;
+        const x = rear
+          ? (index - front - (sellers - front - 1) / 2) * 0.25
+          : (index - (front - 1) / 2) * 0.223;
+        stamp.position.set(
+          x,
+          this.reference === 'bakery' ? 0.153 : 0.142,
+          rear ? -0.276 : -0.041 - (index % 2) * 0.035,
+        );
+        stamp.rotation.y = -x * 0.44;
+        stamp.scale.set(0.78, rear ? 1.15 : 1.02, 0.76);
+      } else {
+        const x = (index - (sellers - 1) / 2) * gap;
+        stamp.position.set(compactCounterX(x), 0, compactCounterDepth(-0.43 - (index % 2) * 0.1));
+        stamp.rotation.y = -x * 0.11;
+        const width = sellers >= 5 ? 0.78 : 0.88;
+        stamp.scale.set(width, 1.14, width);
+      }
       stamp.updateMatrix();
       if (index < active) this.serving.setMatrixAt(index, stamp.matrix);
       else this.idle.setMatrixAt(index - active, stamp.matrix);

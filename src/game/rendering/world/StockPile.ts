@@ -1,7 +1,13 @@
-import { Group, Matrix4, Vector3, type InstancedMesh, type Object3D } from 'three';
+import { Group, Matrix4, Vector3, InstancedMesh, type Object3D } from 'three';
 import type { ProductId } from '../../types';
 import { marketInstances } from '../MarketArt';
 import { createProduce } from '../Models';
+import { compactCounterDepth, compactCounterX, departmentArtMaterial } from './DepartmentStandArt';
+import {
+  referenceProduceGeometry,
+  referenceProduceSpots,
+  type ReferenceStand,
+} from './DepartmentReferenceArt';
 
 const MAX_MODELS = 8;
 const LOW_POWER_MODELS = 5;
@@ -39,12 +45,15 @@ export class StockPile {
     x: number,
     y: number,
     z: number,
+    private readonly reference?: ReferenceStand,
   ) {
     this.root.name = name;
     this.root.position.set(x, y, z);
     this.root.visible = false;
     parent.add(this.root);
-    this.models = marketInstances(product, MAX_MODELS);
+    this.models = reference
+      ? new InstancedMesh(referenceProduceGeometry(reference), departmentArtMaterial, MAX_MODELS)
+      : marketInstances(product, MAX_MODELS);
     if (this.models) {
       this.models.name = `produce-${product}`;
       this.models.count = 0;
@@ -94,18 +103,27 @@ export class StockPile {
     this.root.visible = count > 0;
     const span = Math.max(0, height * (lowPower ? 0.83 : 1) - 0.18);
     const bounce = amount > this.from ? Math.sin(progress * Math.PI) * (1 - progress) * 0.13 : 0;
+    const spots =
+      this.reference && stage ? referenceProduceSpots(this.reference, stage) : undefined;
     for (let index = 0; index < count; index++) {
       const row = index % 2 === 0 ? -1 : 1;
       const y = 0.09 + ((span + bounce) * index) / Math.max(1, count - 1);
       const center = (this.centers[index] ??= new Vector3());
       const rear = stage && index >= (lowPower ? 3 : 4);
-      if (stage) {
+      const spot = spots?.[index];
+      if (spot) {
+        center.set(spot.x, spot.y + bounce * 0.75, spot.z);
+      } else if (stage) {
         const column = index % (lowPower ? 3 : 4);
         const x = lowPower ? [0, -0.4, 0.4][column] : [-0.18, 0.18, -0.54, 0.54][column];
-        center.set(x, (rear && stage >= 2 ? 0.939 : 0.678) + bounce, rear ? -0.064 : 0.235);
+        center.set(
+          compactCounterX(x),
+          (rear && stage >= 2 ? 0.939 : 0.678) + bounce,
+          compactCounterDepth(rear ? -0.064 : 0.235),
+        );
       } else center.set(row * 0.042, y, row * 0.025);
-      const scale = stage ? 1.26 : 1.42 * Math.min(1, 0.18 + this.shown - index);
-      const angle = stage ? row * 0.23 : index * 0.51;
+      const scale = stage ? 1.06 : 1.42 * Math.min(1, 0.18 + this.shown - index);
+      const angle = spot?.angle ?? (stage ? row * 0.23 : index * 0.51);
       if (this.models) {
         this.matrix.makeRotationY(angle).scale(this.size.setScalar(scale)).setPosition(center);
         this.models.setMatrixAt(index, this.matrix);

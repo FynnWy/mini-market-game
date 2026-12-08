@@ -1,7 +1,8 @@
 import { productById } from '../../data/products';
 import type { GameEvent, ProductId } from '../../types';
 import { DepartmentStageDisplay } from './DepartmentStageDisplay';
-import { departmentFinishes } from './DepartmentStandArt';
+import { compactCounterDepth, departmentFinishes } from './DepartmentStandArt';
+import { referenceStand } from './DepartmentReferenceArt';
 import type { DepartmentStandView, DepartmentView } from '../../data/departments';
 import { Group, Vector3, type Mesh, type MeshBasicMaterial, type Object3D } from 'three';
 import {
@@ -87,6 +88,7 @@ export class DepartmentDisplays {
   ): void {
     const { productId } = counter;
     const ap2 = family.economy === 'ap2';
+    const reference = ap2 ? referenceStand(productId) : undefined;
     let stand = this.stands.get(productId);
     if (!stand) {
       stand = this.create(productId, family);
@@ -109,14 +111,7 @@ export class DepartmentDisplays {
         stand.ap2Stage.develop(oldStage, newStage, time, options);
       }
       stand.ap2Stage.update(view.developmentStage, counter, time, options);
-      const header = view.developmentStage >= 7;
-      const crown = view.developmentStage >= 10;
-      stand.heading.object.position.set(
-        0,
-        crown ? 1.565 : header ? 1.441 : 0.28,
-        crown ? -0.695 : header ? -0.766 : 0.47,
-      );
-      stand.heading.object.scale.y = header ? 0.137 : 0.17;
+      this.positionHeading(stand.heading.object, productId, view.developmentStage);
     } else if (stand.legacy) {
       if (stand.stage !== view.developmentStage) {
         if (view.developmentStage > stand.stage) stand.developedAt = time;
@@ -165,7 +160,7 @@ export class DepartmentDisplays {
             .join(' · ');
       stand.queue.setText(queue, '#ffffff', view.stock === 0 ? '#923c26' : '#27614c');
     }
-    stand.staffCount.object.visible = view.staffCount > 0;
+    stand.staffCount.object.visible = view.staffCount > (reference ? 4 : 0);
     if (view.staffCount)
       stand.staffCount.setText(ap2 ? `×${view.staffCount}` : this.copy.staff(view.staffCount));
 
@@ -195,6 +190,31 @@ export class DepartmentDisplays {
         ? 0.12 * Math.sin(time / 155)
         : 0;
     (stand.serviceRing.material as MeshBasicMaterial).opacity = 0.8 + pulse;
+  }
+
+  private positionHeading(heading: Object3D, product: ProductId, stage: number) {
+    const reference = referenceStand(product);
+    if (reference) {
+      if (reference === 'bakery' && stage >= 10) {
+        heading.position.set(0, 1.499, -0.167);
+        heading.scale.set(0.43, 0.068, 1);
+      } else if (reference === 'tomato' && stage >= 4) {
+        heading.position.set(0, stage >= 10 ? 1.486 : 1.202, stage >= 10 ? -0.071 : -0.134);
+        heading.scale.set(0.62, 0.092, 1);
+      } else {
+        heading.position.set(0, reference === 'bakery' ? 0.208 : 0.207, 0.429);
+        heading.scale.set(0.63, 0.105, 1);
+      }
+    } else {
+      const header = stage >= 7;
+      const crown = stage >= 10;
+      heading.position.set(
+        0,
+        crown ? 1.565 : header ? 1.441 : 0.28,
+        compactCounterDepth(crown ? -0.695 : header ? -0.766 : 0.47),
+      );
+      heading.scale.y = header ? 0.137 : 0.17;
+    }
   }
 
   private updateLegacySellers(stand: Stand, count: number, time: number, options: DisplayOptions) {
@@ -239,6 +259,7 @@ export class DepartmentDisplays {
 
   private create(productId: ProductId, family: DepartmentView): Stand {
     const ap2 = family.economy === 'ap2';
+    const reference = ap2 ? referenceStand(productId) : undefined;
     const root = new Group();
     const service = new Group();
     root.name = `department:${productId}`;
@@ -252,13 +273,18 @@ export class DepartmentDisplays {
       ap2 ? 0 : -0.47,
       ap2 ? 0 : 0.55,
       ap2 ? 0 : 0.11,
+      reference,
     );
-    const stockCount = label(root, '', 0.41, 0.155, {
+    const stockCount = label(root, '', reference ? 0.3 : 0.41, reference ? 0.111 : 0.155, {
       id: `department:${productId}:stock`,
       kind: 'status',
-      mount: 'billboard',
+      mount: reference ? 'surface' : 'billboard',
     });
-    stockCount.object.position.set(ap2 ? -0.62 : -0.49, 0.45, ap2 ? 0.49 : 0.43);
+    stockCount.object.position.set(
+      reference ? -0.472 : ap2 ? -0.62 : -0.49,
+      reference ? 0.235 : 0.45,
+      reference ? 0.431 : ap2 ? 0.49 : 0.43,
+    );
     const heading = label(root, this.copy.title, ap2 ? 1.05 : 1.45, ap2 ? 0.17 : 0.22, {
       id: `department:${productId}:heading`,
       kind: 'object',
@@ -269,12 +295,22 @@ export class DepartmentDisplays {
       foreground: ap2 ? '#fff3d6' : '#234c3b',
     });
     heading.object.position.set(0, ap2 ? 0.28 : 1.09, ap2 ? 0.47 : -0.19);
-    const queue = label(root, '', ap2 ? 0.86 : 1.96, ap2 ? 0.16 : 0.21, {
-      id: `department:${productId}:queue`,
-      kind: 'status',
-      mount: 'billboard',
-    });
-    queue.object.position.set(ap2 ? 0.54 : 0, ap2 ? 1.04 : 1.49, ap2 ? 0.62 : -0.29);
+    const queue = label(
+      root,
+      '',
+      reference ? 0.66 : ap2 ? 0.86 : 1.96,
+      reference ? 0.125 : ap2 ? 0.16 : 0.21,
+      {
+        id: `department:${productId}:queue`,
+        kind: 'status',
+        mount: 'billboard',
+      },
+    );
+    queue.object.position.set(
+      ap2 ? 0.54 : 0,
+      reference ? 0.83 : ap2 ? 1.04 : 1.49,
+      reference ? 0.42 : ap2 ? 0.62 : -0.29,
+    );
     const prompt = label(service, '', 1.24, 0.2, {
       id: `department:${productId}:prompt`,
       kind: 'action',
@@ -294,7 +330,7 @@ export class DepartmentDisplays {
     const serviceRing = ring(service, 0.31, C.gold);
     serviceRing.name = 'department-service-ring';
     return {
-      ap2Stage: ap2 ? new DepartmentStageDisplay(root, family.id) : undefined,
+      ap2Stage: ap2 ? new DepartmentStageDisplay(root, family.id, productId) : undefined,
       root,
       service,
       legacy,

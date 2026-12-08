@@ -8,6 +8,7 @@ import {
   Object3D,
   SphereGeometry,
 } from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { DepartmentId } from '../../data/departments';
 
@@ -36,6 +37,7 @@ const charcoal = 0x40393e;
 const foam = 0xf4eee2;
 
 const cube = new BoxGeometry(1, 1, 1);
+const bevel = new RoundedBoxGeometry(1, 1, 1, 1, 0.1);
 const cylinder = new CylinderGeometry(0.5, 0.5, 1, 10);
 const sphere = new SphereGeometry(0.5, 10, 7);
 
@@ -45,13 +47,26 @@ export const departmentArtMaterial = new MeshStandardMaterial({
   roughness: 0.77,
 });
 
-class Shapes {
+// The previous counter art fills a larger box than the layout's existing 156 × 88 shelf.
+export const compactCounterX = (x: number) => x * 0.79;
+export const compactCounterDepth = (z: number) => z * 0.52 + 0.163;
+
+export class Shapes {
+  constructor(
+    private readonly contactShade = false,
+    private readonly lowPower = false,
+  ) {}
+
   private readonly pieces: BufferGeometry[] = [];
   private readonly transform = new Object3D();
   private readonly color = new Color();
 
   box(x: number, y: number, z: number, w: number, h: number, d: number, color: number) {
     this.add(cube, x, y, z, w, h, d, color);
+  }
+
+  bevel(x: number, y: number, z: number, w: number, h: number, d: number, color: number, tilt = 0) {
+    this.add(this.lowPower ? cube : bevel, x, y, z, w, h, d, color, tilt);
   }
 
   round(x: number, y: number, z: number, w: number, h: number, d: number, color: number) {
@@ -71,20 +86,24 @@ class Shapes {
     h: number,
     d: number,
     tone: number,
+    tilt = 0,
   ) {
-    const part = primitive.toNonIndexed();
+    const part = primitive.index ? primitive.toNonIndexed() : primitive.clone();
     const transform = this.transform;
     transform.position.set(x, y, z);
     transform.scale.set(w, h, d);
+    transform.rotation.x = tilt;
     transform.updateMatrix();
     part.applyMatrix4(transform.matrix);
     part.deleteAttribute('uv');
     const { r, g, b } = this.color.setHex(tone);
-    const colors = new Float32Array(part.getAttribute('position').count * 3);
+    const positions = part.getAttribute('position');
+    const colors = new Float32Array(positions.count * 3);
     for (let i = 0; i < colors.length; i += 3) {
-      colors[i] = r;
-      colors[i + 1] = g;
-      colors[i + 2] = b;
+      const shade = this.contactShade ? 0.74 + 0.26 * Math.min(1, positions.getY(i / 3) / 0.48) : 1;
+      colors[i] = r * shade;
+      colors[i + 1] = g * shade;
+      colors[i + 2] = b * shade;
     }
     part.setAttribute('color', new Float32BufferAttribute(colors, 3));
     this.pieces.push(part);
@@ -232,20 +251,25 @@ export function createDepartmentFurniture(
     for (const x of [-0.86, 0.86]) art.box(x, 0.36, 0.455, 0.075, 0.29, 0.059, bronze);
     art.box(0, 1.638, -0.721, wide - 0.075, 0.032, 0.028, bronze);
   }
-  return art.finish();
+  return art.finish().scale(compactCounterX(1), 1, 0.52).translate(0, 0, compactCounterDepth(0));
 }
 
 const sellerGeometries = new Map<string, BufferGeometry>();
 
 /** One apron silhouette per paid seller. A serving pose reaches toward the customer. */
-export function departmentSellerGeometry(family: DepartmentId, serving: boolean): BufferGeometry {
-  const key = `${family}/${serving}`;
+export function departmentSellerGeometry(
+  family: DepartmentId,
+  serving: boolean,
+  tailoredUniform: boolean,
+): BufferGeometry {
+  const key = `${family}/${serving}/${tailoredUniform}`;
   const cached = sellerGeometries.get(key);
   if (cached) return cached;
   const mesh = new Shapes();
   const finish = departmentFinishes[family];
   const skin = 0xe5ac85;
-  const sleeve = 0xf7e4c5;
+  const sleeve = tailoredUniform ? 0xf7f0dc : 0xf7e4c5;
+  const cap = tailoredUniform ? (family === 'bakery' ? 0xffdf8d : 0x167059) : finish.trim;
   for (const side of [-1, 1]) {
     const x = side * 0.058;
     mesh.box(x, 0.163, 0.002, 0.084, 0.26, 0.116, charcoal);
@@ -265,8 +289,8 @@ export function departmentSellerGeometry(family: DepartmentId, serving: boolean)
   mesh.box(0, 0.467, 0.116, 0.188, 0.294, 0.043, finish.accent);
   mesh.box(0.046, 0.44, 0.143, 0.06, 0.066, 0.01, finish.trim);
   mesh.round(0, 0.769, 0.025, 0.227, 0.237, 0.22, skin);
-  mesh.round(0, 0.867, 0.018, 0.256, 0.13, 0.248, finish.trim);
-  mesh.box(0, 0.848, 0.115, 0.23, 0.025, 0.118, finish.trim);
+  mesh.round(0, 0.867, 0.018, 0.256, 0.13, 0.248, cap);
+  mesh.box(0, 0.848, 0.115, 0.23, 0.025, 0.118, cap);
   mesh.box(-0.041, 0.78, 0.124, 0.018, 0.024, 0.013, charcoal);
   mesh.box(0.041, 0.78, 0.124, 0.018, 0.024, 0.013, charcoal);
   const geometry = mesh.finish();

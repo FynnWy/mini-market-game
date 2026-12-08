@@ -10,7 +10,11 @@ it('assembles distinct modular stages for every family within a fixed mesh budge
   const finishes = new Set<number>();
   for (const family of DEPARTMENTS) {
     const parent = new Group();
-    const display = new DepartmentStageDisplay(parent, family.id);
+    const display = new DepartmentStageDisplay(
+      parent,
+      family.id,
+      family.id === 'tomato' ? 'tomatoPaste' : family.products[0],
+    );
     let growth = 0;
     for (let stage = 1; stage <= 14; stage++) {
       display.update(stage, staff, 0, regular);
@@ -37,7 +41,7 @@ it('assembles distinct modular stages for every family within a fixed mesh budge
 });
 
 it('shows each paid seller, including in low power, and only poses actual services', () => {
-  const display = new DepartmentStageDisplay(new Group(), 'bakery');
+  const display = new DepartmentStageDisplay(new Group(), 'bakery', 'bread');
   const getBatch = (serving: boolean) =>
     display.root.children.find(
       (child) => child instanceof InstancedMesh && child.userData.serving === serving,
@@ -59,7 +63,7 @@ it('shows each paid seller, including in low power, and only poses actual servic
 });
 
 it('plays one build wave for a bulk upgrade and settles immediately with reduced motion', () => {
-  const display = new DepartmentStageDisplay(new Group(), 'bakery');
+  const display = new DepartmentStageDisplay(new Group(), 'bakery', 'bread');
   const wave = display.root.getObjectByName('department-build-wave')!;
   display.develop(1, 14, 100, regular);
   display.update(14, staff, 100, regular);
