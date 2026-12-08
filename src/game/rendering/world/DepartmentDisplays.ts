@@ -163,7 +163,12 @@ export class DepartmentDisplays {
       stand.queue.setText(queue, '#ffffff', view.stock === 0 ? '#923c26' : '#27614c');
     }
     stand.staffCount.object.visible = view.staffCount > 0;
-    if (view.staffCount) stand.staffCount.setText(this.copy.staff(view.staffCount));
+    if (view.staffCount) {
+      stand.staffCount.setText(this.copy.staff(view.staffCount));
+      // Leave space for the active queue label or, when idle, the product name.
+      if (ap2)
+        stand.staffCount.object.position.set(0.55, stand.queue.object.visible ? 1.12 : 1.41, -0.3);
+    }
 
     stand.service.visible = Boolean(view.stock && (view.waitingCustomers || view.activeServices));
     stand.prompt.object.visible = !options.compact;
