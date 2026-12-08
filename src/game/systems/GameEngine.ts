@@ -24,7 +24,7 @@ import type {
   PlayerInput,
   ProductDefinition,
 } from '../types';
-import { CheckoutSystem } from './CheckoutSystem';
+import { CheckoutSystem, type CheckoutLaneOffer, type CheckoutLaneView } from './CheckoutSystem';
 import { CustomerSystem, distance } from './CustomerSystem';
 import { EconomySystem } from './EconomySystem';
 import { FarmingSystem } from './FarmingSystem';
@@ -219,6 +219,30 @@ export class GameEngine {
     mode: BulkMode = 1,
   ): DepartmentCommandResult {
     return this.departments.purchase(id, kind, mode);
+  }
+  /**
+   * AP2 (AP3C): the next checkout lane for sale, or null. The game offers lanes 3 and 4 once
+   * the renderer draws them (AP3C-C); the engine and the simulation bot can buy them now.
+   */
+  getCheckoutLaneOffer(): CheckoutLaneOffer | null {
+    return this.checkout.laneOffer();
+  }
+  /** AP2 (AP3C): buys checkout lane 3 or 4. Its counter blocks walking from now on. */
+  purchaseCheckoutLane(): ReturnType<CheckoutSystem['buyLane']> {
+    const result = this.checkout.buyLane();
+    if (result.ok) {
+      if (!this.canWalk(this.state.player))
+        this.state.player = nearestStandable(this.state, this.state.player, 'manager') ?? {
+          ...GAME_CONFIG.playerStart,
+        };
+      for (const actor of [...this.state.customers, ...this.state.workers])
+        repairWalk(this.state, actor);
+    }
+    return result;
+  }
+  /** AP2 (AP3C): every open checkout lane, lane 1 first; empty outside AP2 markets. */
+  getCheckoutLaneViews(): readonly CheckoutLaneView[] {
+    return this.state.ap2 ? this.checkout.laneViews() : [];
   }
   /** Income per minute of booked sales (IncomeMeter.ts); read-only, every economy. */
   getIncomeRate(): IncomeRateView {

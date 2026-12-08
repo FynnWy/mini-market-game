@@ -142,6 +142,8 @@ function market(setup: Setup): GameEngine {
 }
 
 type Phase = 'exterior' | 'toStand' | 'atStand' | 'checkout';
+const SNAKE: CustomerState[] = ['MOVING_TO_CHECKOUT', 'QUEUEING', 'PAYING'];
+const LANES: CustomerState[] = ['MOVING_TO_SECOND_CHECKOUT', 'SECOND_QUEUEING', 'SECOND_PAYING'];
 const phase = (state: CustomerState): Phase =>
   state === 'ENTERING' || state === 'LEAVING'
     ? 'exterior'
@@ -187,8 +189,9 @@ function probe(setup: Setup) {
     if (state.elapsed >= start) {
       for (const customer of state.customers) {
         const before = last.get(customer.id);
-        if (customer.state === 'LEAVING' && before === 'PAYING') sample.till1++;
-        if (customer.state === 'LEAVING' && before === 'SECOND_PAYING') sample.till2++;
+        // A paid order leaves from the snake (lane 1) or from a lane of its own (lanes 2–4).
+        if (customer.state === 'LEAVING' && before && SNAKE.includes(before)) sample.till1++;
+        if (customer.state === 'LEAVING' && before && LANES.includes(before)) sample.till2++;
       }
       const queue = orderedQueue(state);
       sample.steps++;

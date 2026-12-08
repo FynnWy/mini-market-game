@@ -26,7 +26,12 @@ export type BulkKey = `${BulkMode}`;
  * Curve revision stored in AP2 saves (`economyRevision`). Raise it whenever a curve below
  * changes; a save keeps its levels and plays on the curves of the build that loads it.
  */
-export const ECONOMY_REVISION = 1;
+export const ECONOMY_REVISION = 2;
+/**
+ * Revision 2 (AP3C, docs/AP3C_GROWING_DEMAND.md): growing demand, parking bays, baskets and
+ * preference by stage, per-item scanning, checkout lanes 3 and 4. A revision-1 save loads and
+ * plays on these rules; nothing is re-priced or refunded.
+ */
 
 export interface DepartmentDefinition {
   id: DepartmentId;
@@ -133,6 +138,13 @@ export interface Ap2State {
    * Saved; an AP2 test save from before this counter loads with 0 (SaveSystem.ts).
    */
   bookedSales: number;
+  /** AP3C: checkout lanes bought beyond the second checkout (lanes 3 and 4), 0–2. Saved. */
+  checkoutLanes: number;
+  /**
+   * AP3C: arrivals since the market opened. `arrived` found a bay and became a visitor;
+   * `missed` found none and drove past, booking nothing. Saved; a revision-1 save starts at 0.
+   */
+  demand: { arrived: number; missed: number };
 }
 
 export const createAp2DepartmentState = (): Ap2DepartmentState => ({
@@ -147,6 +159,8 @@ export const createAp2State = (): Ap2State => ({
     DEPARTMENT_IDS.map((id) => [id, createAp2DepartmentState()]),
   ) as Record<DepartmentId, Ap2DepartmentState>,
   bookedSales: 0,
+  checkoutLanes: 0,
+  demand: { arrived: 0, missed: 0 },
 });
 
 export const isDepartmentId = (value: unknown): value is DepartmentId =>

@@ -32,7 +32,8 @@ export const FLIGHT_LAYOUT = 6 as const;
 /** AP1 compact growth map (AP1D). */
 export const COMPACT_LAYOUT = 7 as const;
 
-type LayoutState = Pick<GameState, 'layoutVersion' | 'upgrades' | 'unlockedProducts'>;
+type LayoutState = Pick<GameState, 'layoutVersion' | 'upgrades' | 'unlockedProducts'> &
+  Partial<Pick<GameState, 'ap2'>>;
 
 export const layoutVersionOf = (state: Pick<GameState, 'layoutVersion'>): LayoutVersion =>
   state.layoutVersion === COMPACT_LAYOUT ? COMPACT_LAYOUT : FLIGHT_LAYOUT;
@@ -474,6 +475,9 @@ export function layoutSolids(state: LayoutState): Rect[] {
   for (const counter of [
     GAME_CONFIG.checkout,
     ...(state.upgrades.secondCashier ? [GAME_CONFIG.secondCheckout] : []),
+    ...openCheckoutLanes(state)
+      .filter((lane) => lane.id > 2)
+      .map((lane) => lane.counter),
   ])
     solids.push({
       left: counter.x - 37,
@@ -498,7 +502,153 @@ export function geometryKey(state: LayoutState): string {
     MACHINES.map(({ upgrade }) => (state.upgrades[upgrade] > 0 ? 1 : 0)).join(''),
     state.upgrades.secondCashier > 0 ? 1 : 0,
     state.upgrades.driveThrough > 0 ? 1 : 0,
+    openCheckoutLanes(state).length,
   ].join('|');
+}
+
+// ---------------------------------------------------------------------------------------------
+// AP3C checkout lanes and parking (docs/AP3C_GROWING_DEMAND.md §6). AP2 markets, layout 7.
+
+export type CheckoutLaneId = 1 | 2 | 3 | 4;
+/** One checkout lane: its counter, where its cashier stands and where its shoppers stand. */
+export interface CheckoutLaneSpots {
+  id: CheckoutLaneId;
+  counter: Vec2;
+  cashier: Vec2;
+  /** Where the shopper pays. Lane 1: the head of the shared snake. */
+  pay: Vec2;
+  /**
+   * Next-customer spots behind the paying spot, nearest first. Lane 1 has none: its next
+   * shoppers wait in the shared snake.
+   */
+  next: readonly Vec2[];
+  /** The cash pile the lane books into. */
+  cash: 'store' | 'second';
+}
+
+/**
+ * Lanes 1 and 2 are the existing checkouts; lanes 3 and 4 are AP3C purchases (§6.2). Lanes 2–4
+ * each have a line of their own: the paying spot and four spots south of it, away from the
+ * snake. Shoppers join the shortest line (CustomerSystem).
+ */
+export const CHECKOUT_LANES: readonly CheckoutLaneSpots[] = [
+  {
+    id: 1,
+    counter: GAME_CONFIG.checkout,
+    cashier: GAME_CONFIG.cashierSpot,
+    pay: GAME_CONFIG.queueStart,
+    next: [],
+    cash: 'store',
+  },
+  {
+    id: 2,
+    counter: GAME_CONFIG.secondCheckout,
+    cashier: GAME_CONFIG.secondCashierSpot,
+    pay: GAME_CONFIG.secondQueueStart,
+    next: [
+      { x: 1773, y: 953 },
+      { x: 1773, y: 991 },
+      { x: 1773, y: 1029 },
+      { x: 1773, y: 1067 },
+    ],
+    cash: 'second',
+  },
+  {
+    id: 3,
+    counter: { x: 1960, y: 880 },
+    cashier: { x: 2010, y: 880 },
+    pay: { x: 1903, y: 915 },
+    next: [
+      { x: 1903, y: 953 },
+      { x: 1903, y: 991 },
+      { x: 1903, y: 1029 },
+      { x: 1903, y: 1067 },
+    ],
+    cash: 'second',
+  },
+  {
+    id: 4,
+    counter: { x: 1640, y: 880 },
+    cashier: { x: 1690, y: 880 },
+    pay: { x: 1583, y: 915 },
+    next: [
+      { x: 1583, y: 953 },
+      { x: 1583, y: 991 },
+      { x: 1583, y: 1029 },
+      { x: 1583, y: 1067 },
+    ],
+    cash: 'store',
+  },
+];
+
+export const checkoutLane = (id: CheckoutLaneId): CheckoutLaneSpots =>
+  CHECKOUT_LANES.find((lane) => lane.id === id)!;
+
+/**
+ * Open lanes, lane 1 first: lane 2 with the second checkout, lanes 3 and 4 with the AP2 lanes
+ * bought (`ap2.checkoutLanes`). Lanes 3 and 4 exist only in AP2 markets on layout 7.
+ */
+export function openCheckoutLanes(state: LayoutState): CheckoutLaneSpots[] {
+  const lanes = [CHECKOUT_LANES[0]];
+  if (!state.upgrades.secondCashier) return lanes;
+  lanes.push(CHECKOUT_LANES[1]);
+  const extra = compactLayout(state) && state.ap2 ? state.ap2.checkoutLanes : 0;
+  return [...lanes, ...CHECKOUT_LANES.slice(2, 2 + Math.max(0, Math.min(2, extra)))];
+}
+
+/**
+ * The west parking lot (§6.1): a ground lot of two rows of 12 bays facing a central aisle, and
+ * a deck above it with two rows of 13 for bays 25–50. Visitors take the free bay with the lowest index, nearest the
+ * footpath first. Shoppers still arrive at and leave from the existing promenade points, which
+ * lie at the lot's footpath; the lot is data for the renderer and draws no solids.
+ */
+export const PARKING_LOT = {
+  /** Footprint of the ground lot (to y 1760) and the deck (one row longer). */
+  area: { left: -800, right: -480, top: 1160, bottom: 1810 },
+  /** Bays per row on the ground and on the deck; two rows each. */
+  groundRow: 12,
+  deckRow: 13,
+  /** Bay size: width along the row, depth from the aisle. */
+  bay: { width: 50, depth: 100 },
+  /** The central aisle and its footpath onto the promenade. */
+  aisle: { x: -640, width: 120 },
+  footpath: { x: -640, y: 1150 },
+  /** Cars enter and leave from the drive-through road along the aisle. */
+  access: { x: -640, y: 2400 },
+} as const;
+/** Bays in the lot: the most visitors a market can hold (GAME_CONFIG.customerMax). */
+export const PARKING_BAYS = (PARKING_LOT.groundRow + PARKING_LOT.deckRow) * 2;
+
+export interface ParkingBaySpot {
+  index: number;
+  /** Centre of the bay. */
+  x: number;
+  y: number;
+  /** 0: ground, 1: deck. */
+  level: number;
+  /** The side of the aisle: -1 west, 1 east. Cars face the aisle. */
+  side: -1 | 1;
+}
+
+/**
+ * Bay `index` (0-based). Bays alternate west and east of the aisle from the footpath south;
+ * bays 0–23 are on the ground, 24–49 on the deck.
+ */
+export function parkingBay(index: number): ParkingBaySpot {
+  const { area, groundRow, bay, aisle } = PARKING_LOT;
+  const ground = groundRow * 2;
+  const clamped = Math.max(0, Math.min(PARKING_BAYS - 1, Math.floor(index)));
+  const level = clamped < ground ? 0 : 1;
+  const onLevel = level ? clamped - ground : clamped;
+  const row = Math.floor(onLevel / 2);
+  const side: -1 | 1 = onLevel % 2 === 0 ? -1 : 1;
+  return {
+    index: clamped,
+    x: aisle.x + side * (aisle.width / 2 + bay.depth / 2),
+    y: area.top + bay.width / 2 + row * bay.width,
+    level,
+    side,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

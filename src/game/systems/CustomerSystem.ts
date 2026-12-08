@@ -3,8 +3,15 @@ import { AP1_ENGAGEMENT, DEPARTMENT_CONFIG, ap1Enabled } from '../data/departmen
 import { ap2StaffedStand } from '../data/departmentEconomy';
 import { emptyItems, productById } from '../data/products';
 import { cartCapacity } from '../data/upgrades';
+import { AP3C_CURVES } from '../data/demandEconomy';
 import { REGULARS } from '../data/career';
-import { flightQueueSlot, queueApproach, queueSlot, shopperSpot } from '../data/layout';
+import {
+  flightQueueSlot,
+  openCheckoutLanes,
+  queueApproach,
+  queueSlot,
+  shopperSpot,
+} from '../data/layout';
 import type { CustomerData, GameState, ProductId, Vec2 } from '../types';
 import { InventorySystem, itemCount } from './InventorySystem';
 import { canStand, clearWalk, walkRoute, vaultAccessAllows } from './Navigation';
@@ -17,6 +24,15 @@ export const isInQueue = (customer: CustomerData): boolean =>
   ['MOVING_TO_CHECKOUT', 'QUEUEING', 'PAYING'].includes(customer.state);
 export const orderedQueue = (state: GameState): CustomerData[] =>
   state.customers.filter(isInQueue).sort((a, b) => (a.queueOrder ?? a.id) - (b.queueOrder ?? b.id));
+/** The lane (2–4) a shopper in a SECOND_* state belongs to; saves from before AP3C mean lane 2. */
+export const laneOf = (customer: CustomerData): number => customer.lane ?? 2;
+const inLane = (customer: CustomerData): boolean =>
+  ['MOVING_TO_SECOND_CHECKOUT', 'SECOND_QUEUEING', 'SECOND_PAYING'].includes(customer.state);
+/** Shoppers walking to, waiting at or paying at lane `id` (2–4), in queue order. */
+export const laneShoppers = (state: GameState, id: number): CustomerData[] =>
+  state.customers
+    .filter((customer) => inLane(customer) && laneOf(customer) === id)
+    .sort((a, b) => (a.queueOrder ?? a.id) - (b.queueOrder ?? b.id));
 export const remainingCustomerNeed = (customer: CustomerData): number =>
   Math.max(
     0,
@@ -68,6 +84,17 @@ function move(customer: CustomerData, deltaMs: number): void {
     }
   }
 }
+
+/** Length of a shopper's remaining route. */
+const routeLength = (customer: CustomerData): number => {
+  let from: Vec2 = customer;
+  let length = 0;
+  for (const point of customer.path) {
+    length += distance(from, point);
+    from = point;
+  }
+  return length;
+};
 
 function distanceToSegment(point: Vec2, start: Vec2, end: Vec2): number {
   const dx = end.x - start.x;
@@ -189,7 +216,31 @@ export class CustomerSystem {
     this.state.customers.push(customer);
   }
 
+  /**
+   * AP2 (AP3C): a shopper who is done shopping joins the shortest line: a lane of its own
+   * (lanes 2–4) with a free spot and fewer shoppers than the snake, otherwise the snake.
+   */
+  private joinLane(customer: CustomerData): boolean {
+    const snake = orderedQueue(this.state).length;
+    const best = openCheckoutLanes(this.state)
+      .slice(1)
+      .map((lane) => ({ lane, count: laneShoppers(this.state, lane.id).length }))
+      .filter((entry) => entry.count <= entry.lane.next.length && entry.count < snake)
+      .sort((a, b) => a.count - b.count || a.lane.id - b.lane.id)[0];
+    if (!best) return false;
+    const target = best.count === 0 ? best.lane.pay : best.lane.next[best.count - 1];
+    customer.state = 'MOVING_TO_SECOND_CHECKOUT';
+    customer.lane = best.lane.id;
+    customer.checkoutWaitElapsed = 0;
+    customer.queueOrder = this.nextQueueOrder++;
+    const route = walkRoute(this.state, customer, target);
+    customer.path = route.length ? route : [{ ...target }];
+    customer.waitTime = 0;
+    return true;
+  }
+
   private joinCheckout(customer: CustomerData): void {
+    if (this.state.ap2 && this.joinLane(customer)) return;
     // A shopping route can cross the payment lane. Wait for a gap before
     // joining it; queue collision checks only run on subsequent frames.
     if (orderedQueue(this.state).some((other) => distance(customer, other) < 26)) return;
@@ -427,6 +478,30 @@ export class CustomerSystem {
     return false;
   }
 
+  /**
+   * AP2 (AP3C): a shopper still far from the snake's head never holds up the next one who
+   * already stands at it. The two swap places in line; the far one walks to the second slot.
+   * Without this, a shopper who joined a long snake and is still on its way would become the
+   * head after a fast run of sales and keep every lane waiting.
+   */
+  private letFrontPass(queue: CustomerData[]): void {
+    const [first, second] = queue;
+    if (!first || !second) return;
+    // Remaining walk to the head: the first one's route ends there, the second's one slot back.
+    const ahead =
+      routeLength(first) +
+      distance(first.path[first.path.length - 1] ?? first, GAME_CONFIG.queueStart);
+    const behind = routeLength(second) + GAME_CONFIG.queueSpacing;
+    if (ahead <= behind + AP3C_CURVES.checkout.passMargin) return;
+    const order = first.queueOrder ?? first.id;
+    first.queueOrder = second.queueOrder ?? second.id;
+    second.queueOrder = order;
+    const route = walkRoute(this.state, first, queueSlot(this.state, 1));
+    first.path = route.length ? route : [queueSlot(this.state, 1)];
+    first.state = 'MOVING_TO_CHECKOUT';
+    this.queueIndices.set(first.id, 1);
+  }
+
   update(deltaMs: number): void {
     const interval =
       baseSpawnInterval(this.state) /
@@ -439,6 +514,7 @@ export class CustomerSystem {
         this.spawn();
       } else this.spawnElapsed = interval;
     }
+    if (this.state.ap2) this.letFrontPass(orderedQueue(this.state));
     const queue = orderedQueue(this.state);
     for (const customer of [
       ...queue,

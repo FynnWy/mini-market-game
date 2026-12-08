@@ -1,0 +1,167 @@
+/**
+ * AP3C growing customer demand (docs/AP3C_GROWING_DEMAND.md), AP2 markets only.
+ *
+ * - Demand: arrivals per minute grow with store development and marketing (§4.2).
+ * - Visitors: every visitor holds one parking bay, and bays are the cart capacity (§4.3). An
+ *   arrival that finds no free bay drives past: it is counted as missed demand, nothing is
+ *   booked and nobody queues outside.
+ * - Stands: shoppers prefer developed departments, and baskets grow with stages (§4.4).
+ * - Checkout: scanning time per item, the belt rule, lanes with next-customer spots and up to
+ *   four lanes (§4.5); the player's help at a staffed lane (§4.6).
+ *
+ * Flight Edition and AP1 states have no `ap2` field and never reach these rules. All numbers are
+ * playtest values (decision D6), calibrated with tests/ap2-economy-sim.test.ts.
+ */
+import { DEPARTMENTS, departmentOfProduct, departmentOpen, stageOf } from './departmentEconomy';
+import type { GameState, ProductId } from '../types';
+
+export const AP3C_CURVES = {
+  demand: {
+    /** Arrivals per minute of a new store. */
+    base: 12,
+    /** Each marketing level adds this share of the base … */
+    perMarketing: 0.06,
+    /** … each store expansion this share … */
+    perExpansion: 0.25,
+    /** … and each department stage above 1 this share (summed over open departments). */
+    perStage: 0.02,
+  },
+  /** Arrivals and drive-pasts counted for the demand view (game time). */
+  windowMs: 60_000,
+  checkout: {
+    /** A staffed lane at cashier level 1: per order plus per item (4 items: 4.5 s). */
+    orderMs: 1500,
+    itemMs: 750,
+    /** The player alone at an unstaffed lane (4 items: 1.0 s, as before). */
+    personalOrderMs: 400,
+    personalItemMs: 150,
+    /**
+     * The player's help at a staffed lane works as a second register on the same order: its
+     * time (4 items: 1.5 s, the AP1 assist) is never slower than the lane's cashier.
+     */
+    assistOrderMs: 600,
+    assistItemMs: 225,
+    /**
+     * Belt rule: the cashier starts the next basket while its shopper is within this distance
+     * of the paying spot; the order completes once the shopper stands there.
+     */
+    beltRadius: 45,
+    /**
+     * Lanes 2–4 take the snake's next shopper once it is within this distance of the snake's
+     * head (four queue slots), standing or still stepping up.
+     */
+    dispatchRadius: 152,
+    /**
+     * The snake's head lets the next shopper pass when its own walk to the head is longer than
+     * the next one's by more than this.
+     */
+    passMargin: 40,
+    /** Lanes 3 and 4 open after the second checkout and the last expansion. */
+    extraLanesAfterExpansion: 4,
+    maxExtraLanes: 2,
+    /** Lanes 3 and 4: price and player level (AP2 income scale, calibrated in the report). */
+    extraLaneCost: [2_000_000, 40_000_000],
+    extraLaneLevel: [40, 60],
+  },
+  basket: {
+    /** Total items in one basket. */
+    maxItems: 12,
+    /** Items at the first stand: 2 + expansions + one per `stagesPerItem` stages, at most … */
+    firstStandMax: 8,
+    stagesPerItem: 4,
+    /** Chance of a second stand: base + (mean stage − 1) × perStage, at most max. */
+    secondBase: 1 / 3,
+    secondPerStage: 1 / 30,
+    secondMax: 2 / 3,
+    /** Items at the second stand: 2 + one per `stagesPerItem` stages of its department. */
+    secondItems: 2,
+  },
+  /** First-stand weight: 1 + perStage × (stage − 1). */
+  preferencePerStage: 0.25,
+} as const;
+
+/** Golden-ratio sequence: a deterministic, evenly spread fraction for shopper `id`. */
+export const shopperFraction = (id: number, salt = 0): number => {
+  const value = (id + salt) * 0.6180339887498949;
+  return value - Math.floor(value);
+};
+
+/** Department stage of a stand's department; 1 for a self-service product. */
+export const standStage = (state: Pick<GameState, 'ap2'>, product: ProductId): number => {
+  const definition = departmentOfProduct(product);
+  return definition && state.ap2 ? stageOf(state.ap2.departments[definition.id].quality) : 1;
+};
+
+/** Store development S: stages above 1 summed over open departments. */
+export const storeDevelopment = (state: Pick<GameState, 'ap2' | 'unlockedProducts'>): number =>
+  state.ap2
+    ? DEPARTMENTS.filter((definition) => departmentOpen(state, definition)).reduce(
+        (sum, definition) => sum + stageOf(state.ap2!.departments[definition.id].quality) - 1,
+        0,
+      )
+    : 0;
+
+/** Mean stage of the open departments (1 when none is open). */
+export const meanStage = (state: Pick<GameState, 'ap2' | 'unlockedProducts'>): number => {
+  const open = DEPARTMENTS.filter((definition) => departmentOpen(state, definition)).length;
+  return open ? 1 + storeDevelopment(state) / open : 1;
+};
+
+/** Demand D: arrivals per minute before rush hours (§4.2). */
+export const demandPerMinute = (
+  state: Pick<GameState, 'ap2' | 'unlockedProducts' | 'upgrades'>,
+): number => {
+  const { demand } = AP3C_CURVES;
+  return (
+    demand.base *
+    (1 + demand.perMarketing * state.upgrades.customers) *
+    (1 + demand.perExpansion * state.upgrades.expansion + demand.perStage * storeDevelopment(state))
+  );
+};
+
+/** First-stand weight of a stand: developed departments draw more shoppers (§4.4). */
+export const preferenceWeight = (state: Pick<GameState, 'ap2'>, product: ProductId): number =>
+  1 + AP3C_CURVES.preferencePerStage * (standStage(state, product) - 1);
+
+/** Items a shopper takes at the first stand, at most (§4.4). */
+export const firstStandItems = (
+  state: Pick<GameState, 'ap2' | 'upgrades'>,
+  product: ProductId,
+): number =>
+  Math.min(
+    AP3C_CURVES.basket.firstStandMax,
+    2 +
+      state.upgrades.expansion +
+      Math.floor((standStage(state, product) - 1) / AP3C_CURVES.basket.stagesPerItem),
+  );
+
+/** Items a shopper takes at a second stand (§4.4). */
+export const secondStandItems = (state: Pick<GameState, 'ap2'>, product: ProductId): number =>
+  AP3C_CURVES.basket.secondItems +
+  Math.floor((standStage(state, product) - 1) / AP3C_CURVES.basket.stagesPerItem);
+
+/** Chance that a shopper visits a second stand (§4.4). */
+export const secondStandChance = (state: Pick<GameState, 'ap2' | 'unlockedProducts'>): number => {
+  const { basket } = AP3C_CURVES;
+  return Math.min(
+    basket.secondMax,
+    basket.secondBase + (meanStage(state) - 1) * basket.secondPerStage,
+  );
+};
+
+/** A staffed lane's time for one order of `items` items at cashier speed `multiplier` (§4.5). */
+export const laneScanMs = (items: number, multiplier: number): number =>
+  (AP3C_CURVES.checkout.orderMs + AP3C_CURVES.checkout.itemMs * Math.max(1, items)) / multiplier;
+
+/** The player's time alone at an unstaffed lane (§4.5). */
+export const personalScanMs = (items: number, multiplier: number): number =>
+  (AP3C_CURVES.checkout.personalOrderMs +
+    AP3C_CURVES.checkout.personalItemMs * Math.max(1, items)) /
+  multiplier;
+
+/** The player's register beside a staffed lane's cashier, never slower than the cashier (§4.6). */
+export const assistScanMs = (items: number, multiplier: number): number =>
+  Math.min(
+    laneScanMs(items, multiplier),
+    AP3C_CURVES.checkout.assistOrderMs + AP3C_CURVES.checkout.assistItemMs * Math.max(1, items),
+  );
