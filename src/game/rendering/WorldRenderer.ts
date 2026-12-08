@@ -69,7 +69,6 @@ interface CustomerVisual {
   cart: ShoppingCartVisual;
   id: number;
   previous: Vec2;
-  previousStand?: { product: ProductId; count: number };
   bubble: Group;
   item: Record<ProductId, Group>;
   quantity: WorldLabel;
@@ -86,6 +85,7 @@ interface Transfer {
   to: Vector3;
   started: number;
   harvest?: { product: ProductId; amount: number };
+  receivingCustomer?: number;
 }
 interface DriveVehicleVisual {
   group: Group;
@@ -167,6 +167,10 @@ export class WorldRenderer {
   private readonly playerTray: ReturnType<Group['getObjectByName']>;
   private readonly cashier: CharacterModel;
   private readonly customers: CustomerVisual[] = [];
+  private readonly previousDepartmentStops = new Map<
+    number,
+    { product: ProductId; count: number }
+  >();
   private departmentViews: readonly DepartmentView[] = [];
   private departmentStands = new Map<ProductId, DepartmentStandView>();
   private readonly departmentDisplays = new DepartmentDisplays(this.scene, toWorld);
@@ -524,6 +528,8 @@ export class WorldRenderer {
     this.ensureCustomerVisuals(state.customers.length);
     for (const id of this.regularGreetings.keys())
       if (!state.customers.some((c) => c.id === id)) this.regularGreetings.delete(id);
+    for (const id of this.previousDepartmentStops.keys())
+      if (!state.customers.some((c) => c.id === id)) this.previousDepartmentStops.delete(id);
     this.customers.forEach((visual, index) => {
       const customer = state.customers[index];
       visual.model.group.visible = Boolean(customer);
@@ -536,7 +542,6 @@ export class WorldRenderer {
         : undefined;
       if (visual.id !== customer.id) {
         visual.id = customer.id;
-        visual.previousStand = undefined;
         visual.walk.reset();
         visual.previous = { x: customer.x, y: customer.y };
         visual.model.setColor(customer.color);
@@ -557,11 +562,18 @@ export class WorldRenderer {
       visual.previous = { x: customer.x, y: customer.y };
       const department = this.departmentStands.get(customer.targetProduct);
       const atStand = department && customer.state === 'WAITING_FOR_PRODUCT';
-      const previous = visual.previousStand;
-      const count = customer.basket[customer.targetProduct];
-      if (department && previous?.product === department.productId && count > previous.count)
-        this.showDepartmentHandoff(department, visual, timeMs, state.lowPower);
-      visual.previousStand = atStand ? { product: customer.targetProduct, count } : undefined;
+      const previous = this.previousDepartmentStops.get(customer.id);
+      // A shopper can receive their last item and route to another stand in the same tick.
+      if (previous && customer.basket[previous.product] > previous.count) {
+        const source = this.departmentStands.get(previous.product);
+        if (source) this.showDepartmentHandoff(source, visual, timeMs, state.lowPower);
+      }
+      if (atStand)
+        this.previousDepartmentStops.set(customer.id, {
+          product: customer.targetProduct,
+          count: customer.basket[customer.targetProduct],
+        });
+      else this.previousDepartmentStops.delete(customer.id);
       if (regular) {
         if (
           !this.regularGreetings.has(customer.id) &&
@@ -792,7 +804,7 @@ export class WorldRenderer {
     group.name = 'department-handoff';
     group.position.copy(from);
     this.scene.add(group);
-    this.transfers.push({ group, from, to, started: time });
+    this.transfers.push({ group, from, to, started: time, receivingCustomer: customer.id });
   }
 
   showDepartmentDevelopment(
@@ -992,12 +1004,21 @@ export class WorldRenderer {
 
   private updateTransfers(time: number): void {
     for (let index = this.transfers.length - 1; index >= 0; index--) {
-      const { group, from, to, started, harvest } = this.transfers[index];
+      const { group, from, to, started, harvest, receivingCustomer } = this.transfers[index];
       const progress = Math.max(0, (time - started) / TRANSFER_MS);
       if (progress >= 1) {
         this.scene.remove(group);
         this.transfers.splice(index, 1);
         continue;
+      }
+      if (receivingCustomer !== undefined) {
+        const customer = this.customers.find(
+          ({ id, model }) => id === receivingCustomer && model.group.visible,
+        );
+        if (customer) {
+          customer.cart.group.getWorldPosition(to);
+          to.y += 0.28;
+        }
       }
       const ease = progress * progress * (3 - 2 * progress);
       const arc = Math.sin(progress * Math.PI);
