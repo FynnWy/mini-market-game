@@ -17,14 +17,14 @@ import type { GameState, ProductId } from '../types';
 
 export const AP3C_CURVES = {
   demand: {
-    /** Arrivals per minute of a new store. */
-    base: 12,
+    /** Arrivals per minute of a new store (above what its first carts can serve). */
+    base: 16,
     /** Each marketing level adds this share of the base … */
     perMarketing: 0.06,
     /** … each store expansion this share … */
-    perExpansion: 0.25,
+    perExpansion: 0.15,
     /** … and each department stage above 1 this share (summed over open departments). */
-    perStage: 0.02,
+    perStage: 0.015,
   },
   /** Arrivals and drive-pasts counted for the demand view (game time). */
   windowMs: 60_000,
@@ -85,6 +85,27 @@ export const shopperFraction = (id: number, salt = 0): number => {
   const value = (id + salt) * 0.6180339887498949;
   return value - Math.floor(value);
 };
+
+/**
+ * One of `products`, weighted by `weight`, chosen deterministically by shopper `id`: the same
+ * market and shopper always make the same choice.
+ */
+export function weightedChoice<T>(
+  items: readonly T[],
+  weight: (item: T) => number,
+  id: number,
+  salt = 0,
+): T | undefined {
+  const weights = items.map(weight);
+  const total = weights.reduce((sum, value) => sum + value, 0);
+  if (!items.length || total <= 0) return items[0];
+  let mark = shopperFraction(id, salt) * total;
+  for (let index = 0; index < items.length; index++) {
+    mark -= weights[index];
+    if (mark < 0) return items[index];
+  }
+  return items[items.length - 1];
+}
 
 /** Department stage of a stand's department; 1 for a self-service product. */
 export const standStage = (state: Pick<GameState, 'ap2'>, product: ProductId): number => {

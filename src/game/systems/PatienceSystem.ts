@@ -7,7 +7,10 @@ export const CUSTOMER_PATIENCE_MS = 120000;
 export const patienceRemaining = (customer: CustomerData): number =>
   Math.max(0, 1 - (customer.patienceElapsed ?? 0) / CUSTOMER_PATIENCE_MS);
 
-/** Walking and actual payment never consume patience. Abandoned goods aren't destroyed. */
+/**
+ * Walking and actual payment never consume patience, nor (AP2) being served at a stand.
+ * Abandoned goods aren't destroyed.
+ */
 export class PatienceSystem {
   constructor(
     private readonly state: GameState,
@@ -15,8 +18,21 @@ export class PatienceSystem {
     private readonly emit: (event: GameEvent) => void = () => {},
   ) {}
 
+  /**
+   * AP2 (AP3C §4.4): a shopper a seller or the player is serving at a stand is being served,
+   * like a shopper paying, and does not lose patience. Waiting for a free seller still does.
+   */
+  private servedAtStands(): Set<number> {
+    const served = new Set<number>();
+    for (const department of Object.values(this.state.ap2?.departments ?? {}))
+      for (const slots of Object.values(department.services))
+        for (const slot of slots ?? []) served.add(slot.customerId);
+    return served;
+  }
+
   update(deltaMs: number): void {
     if (!Number.isFinite(deltaMs) || deltaMs <= 0) return;
+    const served = this.servedAtStands();
     for (const customer of this.state.customers) {
       if (['QUEUEING', 'SECOND_QUEUEING'].includes(customer.state))
         customer.checkoutWaitElapsed = Math.min(
@@ -25,6 +41,7 @@ export class PatienceSystem {
         );
       if (!['WAITING_FOR_PRODUCT', 'QUEUEING', 'SECOND_QUEUEING'].includes(customer.state))
         continue;
+      if (served.has(customer.id)) continue;
       customer.patienceElapsed = Math.min(
         CUSTOMER_PATIENCE_MS,
         (customer.patienceElapsed ?? 0) + deltaMs,

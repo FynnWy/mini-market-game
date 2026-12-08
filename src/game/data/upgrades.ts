@@ -583,3 +583,13 @@ export const startCarts = (state: GameState): number =>
     : GAME_CONFIG.customerStartCarts;
 export const cartCapacity = (state: GameState): number =>
   Math.min(GAME_CONFIG.customerMax, startCarts(state) + state.upgrades.carts);
+/**
+ * Highest level of an upgrade that can still be bought. AP2 markets (AP3C §4.3): carts are
+ * parking bays, and the last cart level is the one that reaches 50 bays, so no level is sold
+ * that adds nothing. Everything else, and Flight Edition and AP1, keep `maxLevel`.
+ */
+export const upgradeLimit = (state: GameState, id: UpgradeId): number => {
+  const max = upgradeById(id).maxLevel;
+  if (id !== 'carts' || !state.ap2) return max;
+  return Math.max(state.upgrades.carts, Math.min(max, GAME_CONFIG.customerMax - startCarts(state)));
+};

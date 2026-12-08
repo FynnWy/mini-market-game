@@ -4,12 +4,15 @@
  *
  *   AP3C_PROBE=1 npx vitest run tests/ap3c-demand-probe.test.ts --silent=false
  *
+ * AP3C_PROBE_OUT=<file> also writes the table to that file.
+ *
  * Each setup builds a market with the store levels of the AP2 automation run at that minute
  * (docs/ap2a-simulation-report.md) on the production engine, layout 7, plays two minutes to
  * settle and measures the next five, without purchases. Shelves are topped up every step unless
  * the setup uses the helpers' own supply, so demand and service are measured without stock
  * shortages. Probe only: no engine code is replaced or changed.
  */
+import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEPARTMENTS, maxSpeed } from '../src/game/data/departmentEconomy';
 import type { DepartmentId } from '../src/game/data/departments';
@@ -214,7 +217,10 @@ function probe(setup: Setup) {
   play(120_000);
   start = state.elapsed;
   const served = state.totalServed;
+  const demand = { ...state.ap2!.demand };
   play(300_000);
+  const arrived = state.ap2!.demand.arrived - demand.arrived;
+  const missed = state.ap2!.demand.missed - demand.missed;
   const n = Math.max(1, done.length);
   const mean = (key: Phase | 'items') => done.reduce((sum, visit) => sum + visit[key], 0) / n;
   const steps = Math.max(1, sample.steps);
@@ -236,6 +242,7 @@ function probe(setup: Setup) {
     till1Busy: sample.busy1 / steps,
     till1IdleWithQueue: sample.idle / steps,
     walkouts: state.totalWalkouts,
+    missedShare: missed / Math.max(1, arrived + missed),
   };
 }
 
@@ -245,15 +252,16 @@ describe.skipIf(!process.env.AP3C_PROBE)('AP3C-A demand probe', () => {
   it('measures the shopper cycle and the checkout in AP2 markets', () => {
     const rows = SETUPS.map(probe);
     const lines = [
-      '| Setup | Carts | Orders/min | Items/order | Cycle s: outside / to stand / at stand / checkout area | Carts full | Queue | Till 1 / 2 orders/min | Till 1 busy | Till 1 idle with a queue |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      '| Setup | Carts | Orders/min | Items/order | Cycle s: outside / to stand / at stand / checkout area | Carts full | Queue | Till 1 / 2 orders/min | Till 1 busy | Till 1 idle with a queue | Missed cars | Walkouts |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
       ...rows.map((r) => {
         const s = r.seconds;
         const cycle = s.exterior + s.toStand + s.atStand + s.checkout;
-        return `| ${r.name} | ${r.carts} | ${r.ordersPerMinute.toFixed(1)} | ${r.itemsPerOrder.toFixed(1)} | ${cycle.toFixed(1)}: ${s.exterior.toFixed(1)} / ${s.toStand.toFixed(1)} / ${s.atStand.toFixed(1)} / ${s.checkout.toFixed(1)} | ${pct(r.cartsFull)} | ${r.meanQueue.toFixed(1)} | ${r.till1PerMinute.toFixed(1)} / ${r.till2PerMinute.toFixed(1)} | ${pct(r.till1Busy)} | ${pct(r.till1IdleWithQueue)} |`;
+        return `| ${r.name} | ${r.carts} | ${r.ordersPerMinute.toFixed(1)} | ${r.itemsPerOrder.toFixed(1)} | ${cycle.toFixed(1)}: ${s.exterior.toFixed(1)} / ${s.toStand.toFixed(1)} / ${s.atStand.toFixed(1)} / ${s.checkout.toFixed(1)} | ${pct(r.cartsFull)} | ${r.meanQueue.toFixed(1)} | ${r.till1PerMinute.toFixed(1)} / ${r.till2PerMinute.toFixed(1)} | ${pct(r.till1Busy)} | ${pct(r.till1IdleWithQueue)} | ${pct(r.missedShare)} | ${r.walkouts} |`;
       }),
     ];
     console.log(lines.join('\n'));
+    if (process.env.AP3C_PROBE_OUT) writeFileSync(process.env.AP3C_PROBE_OUT, lines.join('\n'));
     for (const row of rows) expect(row.walkouts).toBe(0);
   }, 600_000);
 });
