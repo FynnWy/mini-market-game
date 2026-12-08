@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Mini Market · AP3C Fixture</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #204339;
+        font:
+          600 14px/1.35 system-ui,
+          sans-serif;
+        background: #e9eee5;
+      }
+      #scene {
+        position: fixed;
+        inset: 0;
+      }
+      aside {
+        position: fixed;
+        top: max(14px, env(safe-area-inset-top));
+        left: 14px;
+        right: 14px;
+        padding: 11px 15px;
+        border-radius: 12px;
+        background: #fff9e9;
+        box-shadow: 0 3px 0 #254e3440;
+      }
+      aside span,
+      aside strong {
+        display: block;
+      }
+      aside span {
+        color: #4a7566;
+        font-size: 11px;
+      }
+      aside strong {
+        font-size: 18px;
+      }
+      #note {
+        position: fixed;
+        left: 14px;
+        bottom: max(18px, env(safe-area-inset-bottom));
+        max-width: calc(100% - 28px);
+        padding: 7px 10px;
+        border-radius: 8px;
+        background: #234e42;
+        color: #fff9e9;
+      }
+      #buy {
+        position: fixed;
+        transform: translate(-50%, 15%);
+        padding: 5px 9px;
+        color: white;
+        font: inherit;
+        background: #286d52;
+        border: 0;
+        border-radius: 6px;
+        touch-action: manipulation;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="scene"></div>
+    <aside><span>MINI MARKET · AP3C-FIXTURE</span><strong id="title"></strong></aside>
+    <div id="note"></div>
+    <button id="buy" type="button" hidden>Ausbauen</button>
+    <script type="module" src="./preview.ts"></script>
+  </body>
+</html>
