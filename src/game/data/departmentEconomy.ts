@@ -78,7 +78,7 @@ export const AP2_CURVES = {
   /** … and every milestone doubles the department's prices. */
   milestonePriceStep: 2,
   /** Quality level q → q+1 costs factor × primary base price × price factor(q) × growth^(q−1). */
-  qualityCost: { factor: 6, growth: 1.01 },
+  qualityCost: { factor: 6, growth: 1.012 },
   /** Seller n+1 (with n sellers per stand) costs factor × primary base price × growth^n. */
   hireCost: { factor: 12, growth: 5 },
   /** Speed level s → s+1 costs factor × primary base price × growth^(s−1). */

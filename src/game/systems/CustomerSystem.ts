@@ -416,11 +416,13 @@ export class CustomerSystem {
         0.25,
       )!;
       customer.targetProduct = second;
-      // Up to the stand's second-visit size (AP3C §4.4), spread evenly over shoppers.
+      // Up to the stand's second-visit size (AP3C §4.4), at least half of it, spread evenly
+      // over shoppers.
       const most = secondStandItems(this.state, second);
+      const least = Math.ceil(most / 2);
       customer.targetQuantity = Math.min(
         room,
-        1 + Math.floor(shopperFraction(customer.id, 0.75) * most),
+        least + Math.floor(shopperFraction(customer.id, 0.75) * (most - least + 1)),
       );
       customer.basketCapacity = items + customer.targetQuantity;
       customer.waitTime = 0;

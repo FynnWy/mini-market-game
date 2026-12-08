@@ -311,7 +311,7 @@ export function playAp2Market({
     return (last[product] - first[product]) / minutes;
   };
   const seen: Array<{
-    till: boolean;
+    till: number | boolean;
     short: boolean;
     stand: Record<string, number>;
     carts: boolean;
@@ -320,7 +320,13 @@ export function playAp2Market({
   const bottlenecks = (): Set<Ap2PurchaseId> => {
     const front = orderedQueue(state)[0];
     seen.push({
-      till: front?.state === 'PAYING',
+      // AP3C: share of open lanes scanning (the belt rule leaves little time in PAYING).
+      till: (() => {
+        const lanes = engine.getCheckoutLaneViews();
+        return lanes.length
+          ? lanes.filter((lane) => lane.servingCustomerId !== null).length / lanes.length
+          : front?.state === 'PAYING';
+      })(),
       short: state.customers.some(
         (customer) =>
           customer.state === 'WAITING_FOR_PRODUCT' && state.shelves[customer.targetProduct] === 0,
@@ -336,8 +342,9 @@ export function playAp2Market({
     const share = (pick: (entry: (typeof seen)[number]) => number | boolean) =>
       seen.reduce((sum, entry) => sum + Number(pick(entry)), 0) / seen.length;
     const wanted = new Set<Ap2PurchaseId>();
-    if (share((entry) => entry.till) >= 0.8)
-      for (const id of ['cashier', 'secondCashier'] as const) wanted.add(id);
+    // Lanes busy most of the time: faster scanning, then more lanes.
+    if (share((entry) => entry.till) >= 0.7)
+      for (const id of ['cashier', 'secondCashier', 'checkoutLane'] as const) wanted.add(id);
     if (share((entry) => entry.short) >= 0.4) {
       for (const id of ['helpers', 'helperCapacity', 'helperSpeed'] as const) wanted.add(id);
       for (const customer of state.customers) {
@@ -367,6 +374,18 @@ export function playAp2Market({
     // Full bays: more bays (AP3C: marketing only adds cars that drive past then).
     if (limited('parking') >= 0.3 || share((entry) => entry.carts) >= 0.9) wanted.add('carts');
     if (limited('demand') >= 0.3) wanted.add('customers');
+    // A full lot of 50 bays cannot grow: only shorter visits add orders (§4.1), so lanes,
+    // scanning speed and the slowest stand.
+    const lotFull = state.upgrades.carts >= upgradeLimit(state, 'carts');
+    if (lotFull && limited('parking') >= 0.3) {
+      for (const id of ['cashier', 'secondCashier', 'checkoutLane'] as const) wanted.add(id);
+      const longest = DEPARTMENTS.map((definition) => ({
+        id: definition.id,
+        line: share((entry) => entry.stand[definition.id] ?? 0),
+      })).sort((a, b) => b.line - a.line)[0];
+      if (longest && longest.line > 0)
+        for (const kind of ['staff', 'speed'] as const) wanted.add(`${longest.id}:${kind}`);
+    }
     // Stands limit: sellers and speed where the line is longest.
     if (limited('stands') >= 0.3) {
       const longest = DEPARTMENTS.map((definition) => ({

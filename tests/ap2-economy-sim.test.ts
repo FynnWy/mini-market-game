@@ -393,6 +393,10 @@ function writeReport(): void {
     );
     log(goalTable(plain));
     log(capacityTable(plain));
+    // Pacing corridor (§8): first department at q100 (stage 6) and q300 (stage 10).
+    const first = (stage: number) =>
+      Math.min(...Object.values(plain.stages).map((stages) => stages?.[stage] ?? Infinity));
+    log(`q100 first at ${clock(first(6))}, q300 first at ${clock(first(10))}`);
     log(
       SALES_THRESHOLDS.map(
         (threshold) => `sales ${money(threshold)} at ${clock(plain.salesAt[threshold])}`,
