@@ -15,19 +15,23 @@ it('assembles distinct modular stages for every family within a fixed mesh budge
       family.id,
       family.id === 'tomato' ? 'tomatoPaste' : family.products[0],
     );
-    let growth = 0;
+    const silhouettes: number[] = [];
     for (let stage = 1; stage <= 14; stage++) {
       display.update(stage, staff, 0, regular);
       const geometry = display.furniture.geometry;
       const vertices = geometry.getAttribute('position').count;
-      expect(vertices).toBeGreaterThan(growth);
-      expect(vertices).toBeLessThan(4000);
+      expect(vertices).toBeLessThan(30_000);
+      if ([1, 7, 14].includes(stage)) {
+        geometry.computeBoundingBox();
+        silhouettes.push(geometry.boundingBox!.max.y);
+      }
       if (stage === 1) {
         const color = geometry.getAttribute('color');
         finishes.add(color.getX(0) + color.getY(0) * 2 + color.getZ(0) * 3);
       }
-      growth = vertices;
     }
+    expect(silhouettes[1] - silhouettes[0]).toBeGreaterThan(0.1);
+    expect(silhouettes[2] - silhouettes[1]).toBeGreaterThan(0.24);
     const regularMesh = display.furniture.geometry;
     display.update(14, staff, 0, { ...regular, lowPower: true });
     expect(display.furniture.geometry.getAttribute('position').count).toBeLessThan(

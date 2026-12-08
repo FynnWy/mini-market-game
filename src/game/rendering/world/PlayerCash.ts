@@ -54,9 +54,13 @@ export class PlayerCash {
   private to = 0;
   private started = 0;
 
-  constructor(parent: Object3D) {
+  constructor(
+    parent: Object3D,
+    private readonly displayScale = 1,
+  ) {
     this.anchor.position.set(-0.36, 0.19, -0.035);
     this.stack.name = 'player-cash-stack';
+    this.stack.scale.setScalar(displayScale);
     this.stack.visible = false;
     this.anchor.add(this.stack);
     parent.add(this.anchor);
@@ -103,7 +107,7 @@ export class PlayerCash {
     const bounce = this.to > this.from ? Math.sin(progress * Math.PI) * (1 - progress) * 0.06 : 0;
     this.height = this.from + (this.to - this.from) * ease + bounce;
     this.stack.visible = this.height > 0.001;
-    this.stack.scale.y = Math.max(0.001, this.height / this.packedHeight);
+    this.stack.scale.y = Math.max(0.001, (this.height / this.packedHeight) * this.displayScale);
     if (!this.stack.visible && this.to === 0 && this.count) {
       this.count = 0;
       this.models.present(0);
@@ -113,6 +117,6 @@ export class PlayerCash {
   }
 
   target(out: Vector3): Vector3 {
-    return this.anchor.localToWorld(out.set(0, this.height + 0.035, 0));
+    return this.anchor.localToWorld(out.set(0, this.height * this.displayScale + 0.035, 0));
   }
 }
