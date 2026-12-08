@@ -11,7 +11,7 @@
  * for that experiment only, never in the report). The runs
  * are deterministic.
  */
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { AP2_BUSINESS_MILESTONES } from '../src/game/data/career';
 import {
@@ -34,6 +34,11 @@ import { Ap2Collector, type WindowSummary } from './sim/ap2/metrics';
 import { playMarket } from './sim/marketBot';
 
 const REPORT = process.env.AP2_SIM;
+/** `AP2_SIM_LOG=<file>`: calibration output is also appended to this file. */
+const log = (text: string) => {
+  console.log(text);
+  if (process.env.AP2_SIM_LOG) appendFileSync(process.env.AP2_SIM_LOG, `${text}\n`);
+};
 /** Goal calibration: '1' runs without department rewards, 'claimed' with them. */
 const CALIBRATE = process.env.AP2_SIM_CALIBRATE;
 /** Calibration experiments only: scales every AP2 goal reward in this process. */
@@ -125,6 +130,23 @@ interface Checkpoint {
   gap: { median: number; longest: number };
 }
 
+/** AP3C columns of a checkpoint: throughput, demand, lanes and the limiting stage. */
+const LIMIT_NAMES = ['demand', 'parking', 'supply', 'stands', 'checkout', 'none'] as const;
+const limitCell = (window: WindowSummary) =>
+  LIMIT_NAMES.filter((stage) => (window.limits[stage] ?? 0) >= 0.05)
+    .sort((a, b) => (window.limits[b] ?? 0) - (window.limits[a] ?? 0))
+    .map((stage) => `${stage} ${pct(window.limits[stage] ?? 0)}`)
+    .join(', ');
+const capacityCells = (c: Checkpoint) => [
+  `${c.window.ordersPerMin.toFixed(1)} orders/min`,
+  `${c.window.itemsPerMin.toFixed(0)} items/min (${c.window.itemsPerOrder.toFixed(1)}/order)`,
+  `D ${c.window.demandPerMin.toFixed(0)}, cars ${c.window.carsPerMin.toFixed(0)}, missed ${pct(c.window.missedShare)}, free bays ${pct(c.window.freeBays)}`,
+  `lanes ${c.window.lanes.toFixed(1)} busy ${pct(c.window.lanesBusy)} idle/queue ${pct(c.window.lanesIdleWithQueue)}`,
+  `sellers busy ${pct(c.window.sellerBusy)}`,
+  `limit: ${limitCell(c.window)}`,
+  `walkouts ${c.window.walkouts}`,
+];
+
 interface GoalReach {
   at: number;
   /** Booked revenue in the 60 s before (income meter). */
@@ -142,6 +164,8 @@ interface Run {
   goals: Record<string, GoalReach>;
   /** Sales thresholds: first time booked sales reached them. */
   salesAt: Record<number, number>;
+  /** Income per minute (income meter) every ten seconds, for capacity prices (A12). */
+  income: Array<{ at: number; perMinute: number }>;
 }
 
 const SALES_THRESHOLDS = [1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10] as const;
@@ -174,6 +198,7 @@ function runScenario(
     peakMoney: 0,
     goals: {},
     salesAt: {},
+    income: [],
   };
   let nextProbe = 0;
   const onStep = () => {
@@ -181,6 +206,8 @@ function runScenario(
     peakMoney = Math.max(peakMoney, state.money, state.office.vault);
     if (state.elapsed < nextProbe) return;
     nextProbe = state.elapsed + 1000;
+    if (state.elapsed % 10_000 < 1000)
+      run.income.push({ at: state.elapsed, perMinute: engine.getIncomeRate().perMinute });
     const sales = ap2BookedSales(state);
     for (const threshold of SALES_THRESHOLDS)
       if (sales >= threshold) run.salesAt[threshold] ??= state.elapsed;
@@ -235,7 +262,7 @@ function runScenario(
         staff: view.staffCount,
         speed: view.speedLevel,
       })),
-      store: `checkout ${state.upgrades.cashier}${state.upgrades.secondCashier ? ' + 2nd' : ''}, helpers ${state.upgrades.helpers}, carts ${state.upgrades.carts}, marketing ${state.upgrades.customers}, expansion ${state.upgrades.expansion}`,
+      store: `checkout ${state.upgrades.cashier}${state.upgrades.secondCashier ? ' + 2nd' : ''}, helpers ${state.upgrades.helpers}, carts ${state.upgrades.carts}, marketing ${state.upgrades.customers}, expansion ${state.upgrades.expansion}, extra lanes ${state.ap2?.checkoutLanes ?? 0}`,
       purchases: inWindow.length,
       levels: inWindow.reduce((sum, purchase) => sum + purchase.levels, 0),
       maxPrice: Math.max(...PRODUCTS.map((product) => salePrice(state, product))),
@@ -283,6 +310,35 @@ function branch(frozen: GameState, mode: 'active' | 'automation' | 'help' | 'til
     orders: state.totalServed - start.served,
     walkouts: state.totalWalkouts - frozen.totalWalkouts,
   };
+}
+
+/** AP3C store capacity (§5): every level bought, its price and the income when bought. */
+const CAPACITY: ReadonlySet<string> = new Set([
+  'carts',
+  'customers',
+  'cashier',
+  'secondCashier',
+  'checkoutLane',
+]);
+function capacityTable(run: Run): string {
+  const incomeAt = (at: number) =>
+    [...run.income].reverse().find((entry) => entry.at <= at)?.perMinute ?? 0;
+  return table(
+    ['Purchase', 'Level', 'Bought', 'Price', 'Income/min then', 'Price ÷ income/min'],
+    run.purchases
+      .filter((purchase) => CAPACITY.has(purchase.id))
+      .map((purchase) => {
+        const income = incomeAt(purchase.at);
+        return [
+          purchase.id,
+          String(purchase.level),
+          clock(purchase.at),
+          money(purchase.cost),
+          money(income),
+          income ? `${(purchase.cost / income).toFixed(2)} min` : '–',
+        ];
+      }),
+  );
 }
 
 function goalTable(run: Run, claimed?: Run): string {
@@ -335,17 +391,18 @@ function writeReport(): void {
       { mode: 'active', claimGoals },
       CHECKPOINTS,
     );
-    console.log(goalTable(plain));
-    console.log(
+    log(goalTable(plain));
+    log(capacityTable(plain));
+    log(
       SALES_THRESHOLDS.map(
         (threshold) => `sales ${money(threshold)} at ${clock(plain.salesAt[threshold])}`,
       ).join('\n'),
     );
-    console.log(
+    log(
       plain.checkpoints
         .map(
           (c) =>
-            `${c.minute} min: sales ${money(c.sales)}, rewards ${money(c.rewards)}, ${money(c.window.incomePerMin)}/min, ${c.departments
+            `${c.minute} min: sales ${money(c.sales)}, rewards ${money(c.rewards)}, ${money(c.window.incomePerMin)}/min, ${capacityCells(c).join(' · ')}, ${c.store}, level ${c.level}, ${c.departments
               .map((d) => `${d.id} ${d.quality}/${d.staff}/${d.speed}`)
               .join(' ')}`,
         )
@@ -449,6 +506,46 @@ function writeReport(): void {
     );
   };
   for (const run of Object.values(runs)) describeRun(run);
+
+  lines.push('## AP3C demand and capacity (docs/AP3C_GROWING_DEMAND.md §9)', '');
+  for (const run of Object.values(runs))
+    lines.push(
+      `### ${run.name}`,
+      '',
+      table(
+        [
+          'Minute',
+          'Orders/min',
+          'Items/min',
+          'Items/order',
+          'Demand D',
+          'Cars/min',
+          'Missed',
+          'Free bays',
+          'Lanes open',
+          'Lanes busy',
+          'Lane idle, line waiting',
+          'Limiting stage (share of seconds)',
+        ],
+        run.checkpoints.map((c) => [
+          String(c.minute),
+          c.window.ordersPerMin.toFixed(1),
+          c.window.itemsPerMin.toFixed(0),
+          c.window.itemsPerOrder.toFixed(1),
+          c.window.demandPerMin.toFixed(0),
+          c.window.carsPerMin.toFixed(0),
+          pct(c.window.missedShare),
+          pct(c.window.freeBays),
+          c.window.lanes.toFixed(1),
+          pct(c.window.lanesBusy),
+          pct(c.window.lanesIdleWithQueue),
+          limitCell(c.window),
+        ]),
+      ),
+      '',
+    );
+  lines.push('### Store capacity purchases (active run, rewards claimed)', '');
+  lines.push(capacityTable(runs.active), '');
 
   lines.push('## Goal rewards (D11): with and without claiming the department goals', '');
   lines.push(goalTable(runs.plain, runs.active), '');

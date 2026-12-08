@@ -5,11 +5,13 @@
  * minute so the 60 s windows add up exactly. Windows summarise it.
  */
 import { GAME_CONFIG } from '../../../src/game/data/gameConfig';
+import type { DemandStage } from '../../../src/game/data/demandEconomy';
 import {
   UPGRADES,
   cartCapacity,
   upgradeAvailable,
   upgradeCost,
+  upgradeLimit,
 } from '../../../src/game/data/upgrades';
 import { orderedQueue } from '../../../src/game/systems/CustomerSystem';
 import type { GameEngine } from '../../../src/game/systems/GameEngine';
@@ -37,6 +39,18 @@ interface Sample {
   helping: boolean;
   /** At full minutes only: revenue and tips booked in the minute before (income meter). */
   minute?: { revenue: number; tips: number };
+  /** AP3C: items sold so far (career counters), cars so far, lanes and the limiting stage. */
+  items: number;
+  arrived: number;
+  missed: number;
+  demandPerMin: number;
+  lanes: number;
+  lanesBusy: number;
+  /** Open lanes that scan nothing while shoppers wait for them. */
+  lanesIdleWithQueue: number;
+  bays: number;
+  visitors: number;
+  limit: DemandStage | null;
 }
 
 export interface WindowSummary {
@@ -60,6 +74,21 @@ export interface WindowSummary {
   helping: number;
   /** Share of the window's booked revenue that is personal-service tips. */
   tipShare: number;
+  /** AP3C: items sold per minute and per order. */
+  itemsPerMin: number;
+  itemsPerOrder: number;
+  /** AP3C: demand D (mean), cars per minute that parked or drove past, share that drove past. */
+  demandPerMin: number;
+  carsPerMin: number;
+  missedShare: number;
+  /** AP3C: mean share of bays left free. */
+  freeBays: number;
+  /** AP3C: open lanes (mean), lane time scanning, lane time idle while shoppers wait. */
+  lanes: number;
+  lanesBusy: number;
+  lanesIdleWithQueue: number;
+  /** AP3C: share of seconds each stage was the limit (bottleneck view). */
+  limits: Partial<Record<DemandStage | 'none', number>>;
 }
 
 const near = (a: Vec2, b: Vec2) =>
@@ -90,7 +119,7 @@ export class Ap2Collector {
       (upgrade) =>
         upgrade.id !== 'brand' &&
         upgrade.id !== 'sprint' &&
-        state.upgrades[upgrade.id] < upgrade.maxLevel &&
+        state.upgrades[upgrade.id] < upgradeLimit(state, upgrade.id) &&
         upgradeAvailable(state, upgrade.id) &&
         upgradeCost(state, upgrade.id) <= state.money,
     ).length;
@@ -98,6 +127,8 @@ export class Ap2Collector {
       for (const upgrade of view.upgrades) if (upgrade.bulk['1'].available) affordable++;
     const income = minuteDue ? this.engine.getIncomeRate() : undefined;
     const front = orderedQueue(state)[0];
+    const lanes = this.engine.getCheckoutLaneViews();
+    const demand = this.engine.getDemandView();
     this.samples.push({
       at: state.elapsed,
       earned: state.totalEarned,
@@ -108,10 +139,7 @@ export class Ap2Collector {
       till2: state.upgrades.secondCashier
         ? state.customers.some((customer) => customer.state === 'SECOND_PAYING')
         : null,
-      sellersBusy: stands.reduce(
-        (sum, stand) => sum + Math.min(stand.activeServices, stand.sellers),
-        0,
-      ),
+      sellersBusy: stands.reduce((sum, stand) => sum + stand.activeSellers, 0),
       sellers: stands.reduce((sum, stand) => sum + stand.sellers, 0),
       waiting: stands.reduce((sum, stand) => sum + stand.waitingCustomers, 0),
       shortage: state.customers.some(
@@ -123,6 +151,17 @@ export class Ap2Collector {
       helping:
         near(state.player, GAME_CONFIG.cashierSpot) || stands.some((stand) => stand.playerServing),
       ...(income ? { minute: { revenue: income.perMinute, tips: income.tipsPerMinute } } : {}),
+      items: Object.values(state.career.sold).reduce((sum, count) => sum + count, 0),
+      arrived: state.ap2?.demand.arrived ?? 0,
+      missed: state.ap2?.demand.missed ?? 0,
+      demandPerMin: demand?.demandPerMinute ?? 0,
+      lanes: lanes.length,
+      lanesBusy: lanes.filter((lane) => lane.servingCustomerId !== null).length,
+      lanesIdleWithQueue: lanes.filter((lane) => lane.servingCustomerId === null && lane.queued)
+        .length,
+      bays: cartCapacity(state),
+      visitors: state.customers.length,
+      limit: demand?.limitingStage ?? null,
     });
   };
 
@@ -162,6 +201,32 @@ export class Ap2Collector {
       affordableAvg: share((sample) => sample.affordable),
       canInvest: share((sample) => sample.affordable > 0),
       helping: share((sample) => sample.helping),
+      ...(() => {
+        const items = last.items - (before ? first.items : 0);
+        const cars = last.arrived + last.missed - (before ? first.arrived + first.missed : 0);
+        const missed = last.missed - (before ? first.missed : 0);
+        const lanes = inside.reduce((sum, sample) => sum + sample.lanes, 0);
+        const bays = inside.reduce((sum, sample) => sum + sample.bays, 0);
+        const limits: WindowSummary['limits'] = {};
+        for (const sample of inside) {
+          const key = sample.limit ?? 'none';
+          limits[key] = (limits[key] ?? 0) + 1 / inside.length;
+        }
+        return {
+          itemsPerMin: items / minutes,
+          itemsPerOrder: orders ? items / orders : 0,
+          demandPerMin: share((sample) => sample.demandPerMin),
+          carsPerMin: cars / minutes,
+          missedShare: cars ? missed / cars : 0,
+          freeBays: bays ? 1 - inside.reduce((sum, sample) => sum + sample.visitors, 0) / bays : 0,
+          lanes: share((sample) => sample.lanes),
+          lanesBusy: lanes ? inside.reduce((sum, sample) => sum + sample.lanesBusy, 0) / lanes : 0,
+          lanesIdleWithQueue: lanes
+            ? inside.reduce((sum, sample) => sum + sample.lanesIdleWithQueue, 0) / lanes
+            : 0,
+          limits,
+        };
+      })(),
       tipShare: (() => {
         const minutes = inside.filter((sample) => sample.minute);
         const revenue = minutes.reduce((sum, sample) => sum + sample.minute!.revenue, 0);

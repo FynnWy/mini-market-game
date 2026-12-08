@@ -58,7 +58,7 @@ export class DemandMonitor {
       bays: cartCapacity(this.state),
       lanes: lanes.length,
       lanesBusy: lanes.filter((lane) => lane.servingCustomerId !== null).length,
-      laneWaiting: lanes.reduce((sum, lane) => sum + lane.waiting, 0),
+      laneWaiting: lanes.reduce((sum, lane) => sum + lane.queued, 0),
       standWaiting: stands.waiting,
       sellers: stands.sellers,
       sellersWorking: stands.working,

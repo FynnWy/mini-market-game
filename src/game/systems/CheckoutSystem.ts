@@ -57,6 +57,8 @@ export interface CheckoutLaneView {
   progress: number;
   /** Shoppers who wait for this lane: the snake for lane 1, the lane's own spots otherwise. */
   waiting: number;
+  /** Of those, shoppers standing in line now (not walking up, not being scanned). */
+  queued: number;
 }
 
 export class CheckoutSystem {
@@ -425,6 +427,12 @@ export class CheckoutSystem {
         servingCustomerId: serving,
         progress: reference > 0 ? Math.min(1, progress / reference) : 0,
         waiting: shoppers.filter((customer) => customer.id !== serving).length,
+        queued: shoppers.filter(
+          (customer) =>
+            customer.id !== serving &&
+            (customer.state === 'QUEUEING' || customer.state === 'SECOND_QUEUEING') &&
+            !customer.path.length,
+        ).length,
       };
     });
   }

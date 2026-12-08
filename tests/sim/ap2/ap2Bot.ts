@@ -20,6 +20,7 @@ import {
   stageOf,
   type BulkMode,
 } from '../../../src/game/data/departmentEconomy';
+import type { DemandStage } from '../../../src/game/data/demandEconomy';
 import type { DepartmentId, DepartmentUpgrade } from '../../../src/game/data/departments';
 import { GAME_CONFIG } from '../../../src/game/data/gameConfig';
 import { farmSpot, machineSpot, standSpot, trashPosition } from '../../../src/game/data/layout';
@@ -33,6 +34,7 @@ import {
   playerLevel,
   upgradeAvailable,
   upgradeCost,
+  upgradeLimit,
 } from '../../../src/game/data/upgrades';
 import { orderedQueue } from '../../../src/game/systems/CustomerSystem';
 import type { GameEngine } from '../../../src/game/systems/GameEngine';
@@ -60,7 +62,8 @@ const OPENERS: ReadonlySet<UpgradeId> = new Set([
 ]);
 const DEPARTMENT_GOALS = new Set(AP2_MILESTONES.map((milestone) => milestone.id));
 
-export type Ap2PurchaseId = UpgradeId | `${DepartmentId}:${DepartmentUpgrade}`;
+/** `checkoutLane`: AP3C lanes 3 and 4 (GameEngine.purchaseCheckoutLane). */
+export type Ap2PurchaseId = UpgradeId | `${DepartmentId}:${DepartmentUpgrade}` | 'checkoutLane';
 
 export interface Ap2Purchase {
   at: number;
@@ -305,6 +308,7 @@ export function playAp2Market({
     stand: Record<string, number>;
     carts: boolean;
   }> = [];
+  const limits: Array<DemandStage | null> = [];
   const bottlenecks = (): Set<Ap2PurchaseId> => {
     const front = orderedQueue(state)[0];
     seen.push({
@@ -342,8 +346,28 @@ export function playAp2Market({
     for (const definition of DEPARTMENTS)
       if (share((entry) => entry.stand[definition.id] ?? 0) >= 2)
         for (const kind of ['staff', 'speed'] as const) wanted.add(`${definition.id}:${kind}`);
-    if (share((entry) => entry.carts) >= 0.9 && share((entry) => entry.till) < 0.6)
-      for (const id of ['carts', 'customers'] as const) wanted.add(id);
+    // AP3C: the engine's bottleneck view names the limiting stage of the last minute.
+    const limit = engine.getDemandView()?.limitingStage;
+    limits.push(limit ?? null);
+    if (limits.length > 60) limits.shift();
+    const limited = (stage: DemandStage) =>
+      limits.filter((entry) => entry === stage).length / limits.length;
+    // A stage that limits a third of the last minute is worth a purchase: early markets switch
+    // between stages within seconds.
+    if (limited('checkout') >= 0.3)
+      for (const id of ['cashier', 'secondCashier', 'checkoutLane'] as const) wanted.add(id);
+    // Full bays: more bays (AP3C: marketing only adds cars that drive past then).
+    if (limited('parking') >= 0.3 || share((entry) => entry.carts) >= 0.9) wanted.add('carts');
+    if (limited('demand') >= 0.3) wanted.add('customers');
+    // Stands limit: sellers and speed where the line is longest.
+    if (limited('stands') >= 0.3) {
+      const longest = DEPARTMENTS.map((definition) => ({
+        id: definition.id,
+        line: share((entry) => entry.stand[definition.id] ?? 0),
+      })).sort((a, b) => b.line - a.line)[0];
+      if (longest && longest.line >= 1)
+        for (const kind of ['staff', 'speed'] as const) wanted.add(`${longest.id}:${kind}`);
+    }
     return wanted;
   };
 
@@ -357,9 +381,11 @@ export function playAp2Market({
     const open: Offer[] = UPGRADES.filter(
       (upgrade) =>
         !SKIP.has(upgrade.id) &&
-        state.upgrades[upgrade.id] < upgrade.maxLevel &&
+        state.upgrades[upgrade.id] < upgradeLimit(state, upgrade.id) &&
         upgradeAvailable(state, upgrade.id),
     ).map((upgrade) => ({ id: upgrade.id, cost: upgradeCost(state, upgrade.id) }));
+    const lane = engine.getCheckoutLaneOffer();
+    if (lane?.available) open.push({ id: 'checkoutLane', cost: lane.cost });
     for (const view of engine.getDepartmentViews())
       for (const upgrade of view.upgrades) {
         const plan = upgrade.bulk['1'];
@@ -382,6 +408,20 @@ export function playAp2Market({
   };
 
   const buy = (offer: Offer): boolean => {
+    if (offer.id === 'checkoutLane') {
+      const result = engine.purchaseCheckoutLane();
+      if (!result.ok) return false;
+      replanIn = 0;
+      purchases.push({
+        at: state.elapsed,
+        id: offer.id,
+        levels: 1,
+        level: result.lane,
+        cost: result.cost,
+      });
+      mark(`checkoutLane:${result.lane}`);
+      return true;
+    }
     if (offer.id.includes(':')) {
       const [id, kind] = offer.id.split(':') as [DepartmentId, DepartmentUpgrade];
       const bulk: BulkMode = kind === 'quality' ? qualityBulk : 1;

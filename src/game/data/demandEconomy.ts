@@ -18,7 +18,7 @@ import type { GameState, ProductId } from '../types';
 export const AP3C_CURVES = {
   demand: {
     /** Arrivals per minute of a new store (above what its first carts can serve). */
-    base: 16,
+    base: 20,
     /** Each marketing level adds this share of the base … */
     perMarketing: 0.06,
     /** … each store expansion this share … */
@@ -124,7 +124,10 @@ export interface DemandView {
   /** The most downstream saturated stage, or null while nothing is saturated. */
   limitingStage: DemandStage | null;
   stages: {
-    /** Share of visitors waiting for a lane; lanes scanning (busy lane time / open lane time). */
+    /**
+     * Share of visitors standing in a lane's line; lanes scanning (busy lane time / open lane
+     * time).
+     */
     checkout: { waiting: number; busy: number; saturated: boolean };
     /** Share of visitors waiting behind a served shopper; sellers working at stands with demand. */
     stands: { waiting: number; busy: number; saturated: boolean };
