@@ -454,6 +454,8 @@ AP2 has not been released, so AP3C ships as **AP2 economy revision 2** (`ECONOMY
 
 ## 9. Acceptance criteria
 
+> A4, A5, A7 (bay measure) and A12 (payback) are revised in §14.6.
+
 Measured with the AP2 report (`tests/ap2-economy-sim.test.ts`), extended with the probe's
 columns:
 
@@ -740,6 +742,8 @@ corridor times (q100, q300). `AP2_SIM_UNTIL=<minutes>` stops early.
 
 ### 13.8 Open levers (decisions, not built)
 
+> Lever 2 (early automation) and lever 3 (A12 wording) are settled in §14.4 and §14.6.
+
 1. **Late stage after the full lot (A1, A3, A5, A6).** One of: drive-through orders that grow
    with department stages and need no bay (§4.7, D10); 64 bays after the iPhone measurement
    (D3, A14), about a quarter more ceiling; or stand and lane times that grow with basket size,
@@ -748,6 +752,217 @@ corridor times (q100, q300). `AP2_SIM_UNTIL=<minutes>` stops early.
    stage-1 stands in AP2, so that the stands limit less while only the active player can help.
 3. **A12 wording.** Payback ≤ 5 min for store capacity as a whole (for example bays from one
    expansion), not per single-bay level.
+
+## 14. AP3C-B final balancing pass
+
+Product review of PR #26 at 424c8a3: sellers and lanes idled, active help added little, and every
+department served at one shared pace. This pass changes the department curves, the seller
+places, the checkout measure and the sim bot's capacity rules. It adds no mechanic: no
+drive-through work, no 64 bays, no new lane rule, no change to rendering or seller art.
+Economy revision stays 2: PR #26 has not shipped, and nothing here needs a migration step.
+
+### 14.1 Department service times
+
+Before, every department served at 3.5 s per item, 4.5 % faster per speed level, down to
+0.25 s: at quality 500 (speed 60) every seller handed over 230 items a minute, and a dairy seller
+earned 2.8 × a tomato seller. Now each department has a base time and a floor of its own
+(`AP2_CURVES.service`, `departmentItemMs(department, speed)`); the speed step stays 4.5 % per
+level. Speed stays one of the three local upgrades.
+
+| Department | Base price (q1) | s per item, speed 1 | Floor, s | Floor from speed | Items/min per seller, speed 1 → floor |
+| ---------- | --------------: | ------------------: | -------: | ---------------- | ------------------------------------: |
+| tomato     |              $5 |                 2.6 |     0.35 | 47 (quality 350) |                            23.1 → 171 |
+| egg        |              $7 |                 3.2 |     0.40 | 49 (quality 400) |                            18.8 → 150 |
+| corn       |             $10 |                 3.5 |     0.45 | 48 (quality 350) |                            17.1 → 133 |
+| coffee     |             $12 |                 4.0 |     0.55 | 47 (quality 350) |                            15.0 → 109 |
+| berry      |             $11 |                 4.0 |     0.55 | 47 (quality 350) |                            15.0 → 109 |
+| garden     |              $8 |                 4.4 |     0.60 | 47 (quality 350) |                            13.6 → 100 |
+| bakery     |             $13 |                 4.8 |     0.65 | 47 (quality 350) |                             12.5 → 92 |
+| dairy      |             $14 |                 5.2 |     0.70 | 47 (quality 350) |                             11.5 → 86 |
+
+One seller, primary product, at equal quality with every speed level open there
+(`tests/ap3c-balance-lab.test.ts`, "Departments at equal levels"): price · s per item · items
+per minute · revenue per minute.
+
+| Department | q1, speed 8            | q25, speed 16            | q100, speed 28            | q300, speed 44              | q500, speed 60               |
+| ---------- | ---------------------- | ------------------------ | ------------------------- | --------------------------- | ---------------------------- |
+| tomato     | $5 · 1.91 · 31 · $157  | $116 · 1.34 · 45 · $5.2K | $3.3K · 0.79 · 76 · $252K | $156K · 0.39 · 153 · $23.8M | $4.13M · 0.35 · 171 · $708M  |
+| egg        | $7 · 2.35 · 26 · $179  | $162 · 1.65 · 36 · $5.9K | $4.7K · 0.97 · 62 · $287K | $218K · 0.48 · 124 · $27.1M | $5.78M · 0.40 · 150 · $867M  |
+| corn       | $10 · 2.57 · 23 · $233 | $232 · 1.81 · 33 · $7.7K | $6.7K · 1.07 · 56 · $375K | $311K · 0.53 · 114 · $35.4M | $8.26M · 0.45 · 133 · $1.10B |
+| coffee     | $12 · 2.94 · 20 · $245 | $278 · 2.07 · 29 · $8.1K | $8.0K · 1.22 · 49 · $393K | $374K · 0.60 · 100 · $37.2M | $9.91M · 0.55 · 109 · $1.08B |
+| berry      | $11 · 2.94 · 20 · $225 | $255 · 2.07 · 29 · $7.4K | $7.3K · 1.22 · 49 · $360K | $342K · 0.60 · 100 · $34.1M | $9.08M · 0.55 · 109 · $991M  |
+| garden     | $8 · 3.23 · 19 · $148  | $186 · 2.27 · 26 · $4.9K | $5.3K · 1.34 · 45 · $238K | $249K · 0.66 · 90 · $22.5M  | $6.61M · 0.60 · 100 · $661M  |
+| bakery     | $13 · 3.53 · 17 · $221 | $302 · 2.48 · 24 · $7.3K | $8.7K · 1.46 · 41 · $355K | $405K · 0.72 · 83 · $33.6M  | $10.73M · 0.65 · 92 · $991M  |
+| dairy      | $14 · 3.82 · 16 · $220 | $325 · 2.69 · 22 · $7.3K | $9.3K · 1.58 · 38 · $353K | $436K · 0.78 · 77 · $33.4M  | $11.56M · 0.70 · 86 · $991M  |
+
+- Tomato is the fastest department at every speed level; its floor is half of dairy's.
+- A later department no longer gets both a higher price and the same item rate: its price per
+  item is up to 2.8 × tomato's, its item rate at most 0.5–0.6 × tomato's. Per seller minute the
+  best department earns 1.4–1.6 × tomato (was 2.8 ×), and garden earns less than tomato.
+- No waiting time is added and nobody is slowed across the board. Tomato became faster than
+  before (2.6 s, was 3.5 s), egg and corn serve near the old pace, the later departments take
+  longer and reach their floor at quality 350.
+- Realised booked revenue per department (frozen markets, staff only, §14.5): at 4 h tomato
+  books $27.3M a minute, second of eight after garden ($36.2M), and its seller minute is worth
+  $6.8M (garden $9.1M, dairy $2.1M). Egg stays the smallest department (one stand,
+  $1.75M a minute).
+
+### 14.2 Seller places
+
+At most four sellers per stand (`AP2_CURVES.maxStaff`), per stand and not per department.
+Two places from the start, a third at quality 25, a fourth at quality 100
+(`AP2_CURVES.staffSlots`, `maxStaff(quality)`). Hiring gets steeply dearer: seller n + 1 costs
+12 × base price × `hireCost.steps[n]` with steps 1, 5, 120, 2600 (before: 5ⁿ, six places).
+
+| Seller | Opens at    | Tomato |   Corn |  Dairy |
+| ------ | ----------- | -----: | -----: | -----: |
+| 1st    | start       |    $60 |   $120 |   $168 |
+| 2nd    | start       |   $300 |   $600 |   $840 |
+| 3rd    | quality 25  |  $7.2K | $14.4K | $20.2K |
+| 4th    | quality 100 |  $156K |  $312K |  $437K |
+
+The purchase message names the quality that opens the next place ("Reach quality 25 to hire
+more sellers"); a full stand says "Every seller place is filled". The goal `ap2-full-team`
+(four sellers on a stand) now pays $150K (was $200K for six), and its progress counts towards
+four. Nothing in the rendering changes.
+
+**Transition rule for saves.** Before this pass a stand took stage + 1 sellers, at most six.
+
+- A save keeps every seller it hired under that rule (`keptStaff`). Loading never removes a
+  seller who was bought within the old rule, and those sellers serve.
+- No seller beyond today's places can be bought: a stand with five or six sellers stays as it
+  is, and a stand with three sellers at quality 10 hires again only at quality 100.
+- The view reports `maxStaff` as the larger of today's places and the sellers on the stand,
+  so a seller row never shows more sellers than places.
+- Only sellers beyond even the old rule (an edited save) are cut, to the old rule's limit.
+- Flight Edition and AP1 saves have no sellers per stand and are untouched.
+
+### 14.3 Checkout: measure and investments
+
+**Measure.** A shopper who steps up in a moving snake walks again (`MOVING_TO_CHECKOUT`), and
+in a fast line shoppers walk at the line's pace without ever standing. The lane views counted
+only standing shoppers (`queued`), so the bottleneck view and the bot saw almost no line while
+a third of the bays were held at the checkout. Additive and read-only:
+
+- `CheckoutLaneView.inLine` (and `CheckoutSystem.shoppersInLine()`): shoppers in the lane's
+  line, standing, stepping up after standing, or walking within 2.5 queue spacings of their
+  place. Only the walk from the shelves to the line is left out.
+- The bottleneck view counts `inLine` as waiting, and a lane as busy while it scans or while a
+  line steps up to it.
+- Parking: `stages.demand.freeBays` counts every shopper on the lot, arriving and leaving
+  ones too, because each holds a bay.
+
+**Bot.** It no longer buys lanes or scanning speed because the lot is full. Lanes, the second
+checkout and scanning speed come only from a real checkout bottleneck: lanes busy (scanning or
+with a line stepping up) at least 85 % of the last minute while a line waits at least half of
+it, or the bottleneck view naming the checkout a third of the minute. At a full lot the bot
+buys speed for the department where shoppers spend the most seller time, and a seller there
+only where a line waits. Independently of the store's limit it hires where a line waits while
+the department's sellers are busy 80 % of the time.
+
+**Two, three and four lanes under otherwise equal conditions** (frozen markets, staff only,
+4 min each; "slow scanning" sets cashier level 1, a real checkout bottleneck):
+
+| Market                     | Lanes, scanning as frozen: orders/min (busy · shoppers in line) | Slow scanning: orders/min (busy · in line)              |
+| -------------------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
+| 20 min (1 lane, cashier 5) | 1 lane 33.3 (81 % · 1.8); 2 lanes 32.8 (43 % · 0.9)             | –                                                       |
+| 1 h (2 lanes, cashier 6)   | 2: 41.5 (56 % · 2.1); 3: 41.0; 4: 42.0                          | 2: 27.3 (95 % · 13.4); 3: 34.0 (+25 %); 4: 39.5 (+45 %) |
+| 4 h (3 lanes, cashier 19)  | 2: 78.8; 3: 77.8 (31 % · 2.9); 4: 78.3                          | 2: 24.8 (98 % · 37); 3: 34.5 (+39 %); 4: 45.3 (+83 %)   |
+
+- Where the lanes limit, every lane adds a quarter to four fifths more orders and pays back in
+  minutes. Where they do not, a third or fourth lane adds ±1 %.
+- The lab's earlier 4-h market (bot before the measure fix, two lanes, cashier 13) showed the
+  case in between: a third lane +3.4 % orders for 0.11 min of income (payback 2.2 min), a
+  fourth +7.8 % (7.2 min). The bot now sees that line and buys the third lane there.
+
+### 14.4 Early automation
+
+`AP3C_LAB_EARLY`: an active and an automation run side by side to 60 min. "Behind by": how many
+minutes earlier the active run reached the automation run's sales.
+
+| Variant (bot as of this pass unless noted)            | Ratio 20 min | Ratio 60 min | Behind by at 60 min |
+| ----------------------------------------------------- | -----------: | -----------: | ------------------: |
+| Revision 2 as reviewed (one pace, 3.5 s; §13.6)       |            – |         62 % |                   – |
+| Tomato 2.8 s, first-stand basket base 2 (earlier bot) |         72 % |         71 % |             3.6 min |
+| Tomato 2.8 s, first-stand basket base 1 (earlier bot) |         65 % |         68 % |             4.4 min |
+| Tomato 2.4 s (earlier bot)                            |        115 % |        103 % |        none (ahead) |
+| Tomato 2.6 s (earlier bot)                            |         81 % |         79 % |             2.8 min |
+| **Tomato 2.6 s, final**                               |     **66 %** |     **95 %** |         **0.7 min** |
+
+- A smaller first-stand basket (base 1 instead of 2 items) does not help: service gets
+  shorter, but every visit buys less, in the automation run too, which fell further behind
+  (68 % instead of 71 %, 4.4 min instead of 3.6). The basket stays at base 2.
+- The first stand's time is the lever: at 2.4 s the active player loses every lead, at 2.6 s
+  the active run stays ahead at every checkpoint from 10 to 60 min (automation at 62–82 % of
+  its sales between 10 and 45 min) while automation keeps up with its throughput by 1 h.
+- The ratio at 1 h swings between runs (70–95 %): sales grow about tenfold between 45 and
+  60 min, so a lead of one or two minutes moves it by a quarter. The lag in minutes is the
+  steadier measure.
+
+### 14.5 Frozen markets: marginal value of staff, lanes and help
+
+Bot markets at 20, 60 and 240 min, loaded as saves, 60 s to settle, 4 min measured, one factor
+changed at a time. Full tables: [ap3c-balance-lab.md](ap3c-balance-lab.md).
+
+| Market | Orders/min | Visit s (walk · served · line) | Bays: arriving · shopping · checkout · leaving | Sellers · busy | Lanes busy |
+| ------ | ---------: | ------------------------------ | ---------------------------------------------- | -------------- | ---------: |
+| 20 min |       33.3 | 40.6 (24.9 · 8.6 · 3.7)        | 14 · 40 · 24 · 16 %                            | 13 · 36 %      |       81 % |
+| 1 h    |       41.5 | 43.5 (28.3 · 10.4 · 3.2)       | 13 · 41 · 26 · 16 %                            | 28 · 26 %      |       56 % |
+| 4 h    |       77.8 | 38.1 (30.9 · 4.3 · 2.5)        | 16 · 32 · 27 · 20 %                            | 34 · 15 %      |       31 % |
+
+Marginal value against the market as frozen (staff only):
+
+| Change                              | 20 min                                            | 1 h                                 | 4 h                      |
+| ----------------------------------- | ------------------------------------------------- | ----------------------------------- | ------------------------ |
+| 1 seller per stand                  | −1 % orders                                       | −2 % orders, −2 % basket            | −1 % orders, −1 % basket |
+| 2 sellers per stand                 | +2 % orders, +10 % basket; $2.5K, payback 4.8 min | +2 % orders, +2 % basket; $1.3K     | ±0                       |
+| 3–4 sellers per stand               | as 2                                              | as 2; 4th seller payback 47 min     | ±0                       |
+| Player helps (till or longest line) | +4 % orders, +8 % basket, tips +15 % of basket    | +1 % orders, tips +6 % of basket    | −1 % orders, no tips     |
+| Active player (supply and help)     | +2 % orders, +4 % basket, tips +2 %               | +2 % orders, +2 % basket, tips +5 % | ±0 orders, tips +0.6 %   |
+
+- Seller utilisation per department (1 h): tomato 23 %, egg 21 %, corn 42 %, coffee 30 %,
+  berry 53 %, garden 33 %, bakery 30 %, dairy 8 %; all sellers 26 %. At 4 h: 7–25 %, all 15 %.
+- A second seller per stand pays where a line waits; a third or fourth seller adds nothing in
+  these markets. The cap of four costs no throughput. The bot market at 4 h runs with 34
+  sellers, 15 % busy; under the six-place rule and the old bot it ran with 70 sellers, 10 %
+  busy, and had bought lanes and scanning at a full lot (cashier 30, lanes 3).
+- Late markets: a visit takes 38 s, 31 s of it walking (81 %), and arriving and leaving
+  shoppers hold 36 % of the bays. With all 50 bays full, orders ≈ 50 ÷ visit time. Service
+  and checkout are 19 % of a visit; making them faster (sellers, speed, lanes, help) can
+  shorten a visit by a few per cent at most. This is the limit behind low late utilisation.
+
+### 14.6 Acceptance criteria, revised (P1)
+
+Replaces A4, A5, A7's bay measure and A12's payback in §9. A1–A3, A6, A8–A11 and A13–A14 stay;
+the goals of active throughput gain (A3) and stage rotation (A6) are unchanged.
+
+| #    | Criterion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A4′  | No required number of sellers. Frozen markets (20 min, 1 h, 4 h) report the marginal value of 1–4 sellers per stand (orders, items, basket value per minute, price, payback) and seller utilisation per department and over all sellers, separately. Met when: a second seller pays back within 5 min wherever a line waits, the bot never hires where the department's line is short and its sellers idle, and no department runs above 90 % busy with a waiting line for a whole window. |
+| A5′  | Checkout lines count shoppers stepping up and walking with a moving line. On frozen markets with 2, 3 and 4 lanes: a lane adds ≥ 10 % orders where the checkout limits (slow scanning) and the bot buys lanes and scanning only there; lanes bought by the bot are busy (scanning or with a line) ≥ 50 % in the window they were bought.                                                                                                                                                   |
+| A7′  | Free bays count every shopper on the lot, arriving and leaving ones included.                                                                                                                                                                                                                                                                                                                                                                                                              |
+| A12′ | Payback by type of capacity. Sellers and speed: ≤ 5 min where a line waits. Lanes: ≤ 15 min where the checkout limits. Bays: judged per expansion or for the lot as a whole; a single cart level may take longer than 5 min (one bay of up to 50 is ≤ 2 % of throughput). The price rule (D4) stays.                                                                                                                                                                                       |
+
+### 14.7 Progression (final run)
+
+PROGRESSION
+
+### 14.8 How to measure
+
+```
+AP3C_LAB=<report.md> AP3C_LAB_CACHE=<dir> npx vitest run tests/ap3c-balance-lab.test.ts -t frozen
+AP3C_LAB_EARLY=<report.md> npx vitest run tests/ap3c-balance-lab.test.ts -t "side by side"
+AP3C_LAB_SET='{"service.tomato.itemMs":2400}' …   # a candidate value, this process only
+AP2_SIM=docs/ap3c-simulation-report.md npx vitest run tests/ap2-economy-sim.test.ts
+```
+
+`AP3C_LAB_PHASES` (default `20,60,240`) and `AP3C_LAB_MINUTES` (default 4) pick the markets
+and the measured time. The cache directory keeps the bot markets as save files, so a second
+lab run skips the bot runs. The lab is opt-in; without its variables it is skipped.
+
+### 14.9 Open points
+
+OPEN
 
 ## Appendix A. Probe
 
