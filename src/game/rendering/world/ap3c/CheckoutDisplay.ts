@@ -60,6 +60,7 @@ class LaneDisplay {
       kind: 'object',
       mount: 'billboard',
       background: '#255142',
+      foreground: '#fff9e6',
     });
     number.object.position.set(0, 1.07, 0.09);
     this.scanner = block(counter, -0.21, 0.824, 0.08, 0.16, 0.015, 0.22, 0x456257, false);

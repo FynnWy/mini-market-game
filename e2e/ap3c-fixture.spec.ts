@@ -47,6 +47,11 @@ test('fixture pairs an arrival with its visitor and opens only the offered lanes
   await page.evaluate(seek, 27595);
   expect((await page.evaluate(sample)).cashFlight).toBeGreaterThan(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.evaluate(seek, 27600);
-  expect((await page.evaluate(sample)).cashFlight).toBe(0);
+  await page.waitForFunction(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  await expect
+    .poll(async () => {
+      await page.evaluate(seek, 27600);
+      return (await page.evaluate(sample)).cashFlight;
+    })
+    .toBe(0);
 });

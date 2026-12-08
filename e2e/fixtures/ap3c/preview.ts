@@ -68,7 +68,7 @@ const returning = createCharacter('customer', 0xc35f4f);
 returning.group.name = 'fixture-visit:1';
 returning.group.scale.setScalar(1.09);
 world.scene.add(pedestrian.group, returning.group);
-const offerPosition: Vec2 = { x: 1978, y: 1020 };
+const offerPosition: Vec2 = { x: 1925, y: 1068 };
 
 buy.addEventListener('click', () => {
   checkouts.buy((lane) => {
@@ -248,11 +248,11 @@ function frame(time: number) {
 
   // Product camera parameters stay untouched. Wider framing here is for the comparison only.
   const camera = world.camera;
-  camera.zoom = parkingFocus ? 1.13 : active < 4 ? 1.01 : 0.88;
+  camera.zoom = parkingFocus ? (advanced ? 0.94 : 1.13) : active < 4 ? 0.91 : 0.81;
   camera.updateProjectionMatrix();
   engine.state.player = parkingFocus
-    ? { x: -615, y: advanced ? 1510 : 1420 }
-    : { x: active < 4 ? 1730 : 1736, y: 984 };
+    ? { x: -615, y: advanced ? 1498 : 1420 }
+    : { x: active < 4 ? 1748 : 1755, y: 964 };
   world.setDepartmentViews(departments, options.reducedMotion);
   hideOriginalCheckout();
   world.update(engine.state, time, dt, 0, []);
@@ -263,7 +263,7 @@ function frame(time: number) {
   const marker = world.scene.getObjectByName('player-marker');
   if (marker) marker.visible = false;
   world.renderer.render(world.scene, camera);
-  const projected = world.screenPosition(offerPosition.x, offerPosition.y, 0.1);
+  const projected = world.screenPosition(offerPosition.x, offerPosition.y + 14, 0.1);
   buy.hidden = !offer || !projected.visible;
   buy.style.left = `${projected.x}px`;
   buy.style.top = `${projected.y}px`;
