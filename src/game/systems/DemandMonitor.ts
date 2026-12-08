@@ -15,6 +15,8 @@ import type { DepartmentSystem } from './DepartmentSystem';
 interface Sample {
   at: number;
   visitors: number;
+  /** Bays held: every shopper on the lot, arriving and leaving ones included. */
+  held: number;
   bays: number;
   lanes: number;
   lanesBusy: number;
@@ -55,10 +57,12 @@ export class DemandMonitor {
       visitors: this.state.customers.filter(
         (customer) => customer.state !== 'ENTERING' && customer.state !== 'LEAVING',
       ).length,
+      held: this.state.customers.length,
       bays: cartCapacity(this.state),
       lanes: lanes.length,
-      lanesBusy: lanes.filter((lane) => lane.servingCustomerId !== null).length,
-      laneWaiting: lanes.reduce((sum, lane) => sum + lane.queued, 0),
+      // A lane is busy while it scans or while shoppers of its line step up to it.
+      lanesBusy: lanes.filter((lane) => lane.servingCustomerId !== null || lane.inLine > 0).length,
+      laneWaiting: lanes.reduce((sum, lane) => sum + lane.inLine, 0),
       standWaiting: stands.waiting,
       sellers: stands.sellers,
       sellersWorking: stands.working,
@@ -87,7 +91,7 @@ export class DemandMonitor {
     };
     const supply = { waiting: ratio(sum('supplyWaiting'), visitors) };
     const parking = { missed: ratio(recent.missed, recent.arrived + recent.missed) };
-    const demand = { freeBays: this.samples.length ? 1 - ratio(sum('visitors'), sum('bays')) : 0 };
+    const demand = { freeBays: this.samples.length ? 1 - ratio(sum('held'), sum('bays')) : 0 };
     const saturated: Record<DemandStage, boolean> = {
       checkout: checkout.waiting >= curve.waiting && checkout.busy >= curve.busy,
       stands: stands.waiting >= curve.waiting && stands.busy >= curve.busy,

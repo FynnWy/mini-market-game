@@ -15,7 +15,7 @@ import {
 } from '../../../src/game/data/upgrades';
 import { orderedQueue } from '../../../src/game/systems/CustomerSystem';
 import type { GameEngine } from '../../../src/game/systems/GameEngine';
-import type { Vec2 } from '../../../src/game/types';
+import type { CustomerState, Vec2 } from '../../../src/game/types';
 
 interface Sample {
   at: number;
@@ -50,8 +50,26 @@ interface Sample {
   lanesIdleWithQueue: number;
   bays: number;
   visitors: number;
+  /** AP3C §14: visitors by phase; each holds a bay from arrival until it drives off. */
+  phases: Record<BayPhase, number>;
+  /** AP3C §14: sellers employed and sellers serving, per department (all its stands). */
+  departments: Record<string, { sellers: number; busy: number }>;
   limit: DemandStage | null;
 }
+
+export type BayPhase = 'arriving' | 'shopping' | 'checkout' | 'leaving';
+const PHASE: Record<CustomerState, BayPhase> = {
+  ENTERING: 'arriving',
+  MOVING_TO_SHELF: 'shopping',
+  WAITING_FOR_PRODUCT: 'shopping',
+  MOVING_TO_CHECKOUT: 'checkout',
+  QUEUEING: 'checkout',
+  PAYING: 'checkout',
+  MOVING_TO_SECOND_CHECKOUT: 'checkout',
+  SECOND_QUEUEING: 'checkout',
+  SECOND_PAYING: 'checkout',
+  LEAVING: 'leaving',
+};
 
 export interface WindowSummary {
   fromMin: number;
@@ -65,6 +83,8 @@ export interface WindowSummary {
   tillBusy: number;
   till2Busy: number | null;
   sellerBusy: number;
+  /** Mean sellers employed in the whole market. */
+  sellersMean: number;
   waitingAvg: number;
   shortage: number;
   cartsFull: number;
@@ -83,6 +103,10 @@ export interface WindowSummary {
   missedShare: number;
   /** AP3C: mean share of bays left free. */
   freeBays: number;
+  /** AP3C §14: mean share of the bays held by visitors in each phase (arrival to departure). */
+  bayPhases: Record<BayPhase, number>;
+  /** AP3C §14: per department, mean sellers employed and the share of them serving. */
+  departmentBusy: Record<string, { sellers: number; busy: number }>;
   /** AP3C: open lanes (mean), lane time scanning, lane time idle while shoppers wait. */
   lanes: number;
   lanesBusy: number;
@@ -157,10 +181,26 @@ export class Ap2Collector {
       demandPerMin: demand?.demandPerMinute ?? 0,
       lanes: lanes.length,
       lanesBusy: lanes.filter((lane) => lane.servingCustomerId !== null).length,
-      lanesIdleWithQueue: lanes.filter((lane) => lane.servingCustomerId === null && lane.queued)
+      lanesIdleWithQueue: lanes.filter((lane) => lane.servingCustomerId === null && lane.inLine)
         .length,
       bays: cartCapacity(state),
       visitors: state.customers.length,
+      phases: state.customers.reduce<Record<BayPhase, number>>(
+        (phases, customer) => {
+          phases[PHASE[customer.state]] += 1;
+          return phases;
+        },
+        { arriving: 0, shopping: 0, checkout: 0, leaving: 0 },
+      ),
+      departments: Object.fromEntries(
+        views.map((view) => [
+          view.id,
+          {
+            sellers: view.stands.reduce((sum, stand) => sum + stand.sellers, 0),
+            busy: view.stands.reduce((sum, stand) => sum + stand.activeSellers, 0),
+          },
+        ]),
+      ),
       limit: demand?.limitingStage ?? null,
     });
   };
@@ -195,6 +235,7 @@ export class Ap2Collector {
       sellerBusy: sellers
         ? inside.reduce((sum, sample) => sum + sample.sellersBusy, 0) / sellers
         : 0,
+      sellersMean: sellers / inside.length,
       waitingAvg: share((sample) => sample.waiting),
       shortage: share((sample) => sample.shortage),
       cartsFull: share((sample) => sample.cartsFull),
@@ -219,6 +260,30 @@ export class Ap2Collector {
           carsPerMin: cars / minutes,
           missedShare: cars ? missed / cars : 0,
           freeBays: bays ? 1 - inside.reduce((sum, sample) => sum + sample.visitors, 0) / bays : 0,
+          bayPhases: Object.fromEntries(
+            (['arriving', 'shopping', 'checkout', 'leaving'] as const).map((phase) => [
+              phase,
+              bays ? inside.reduce((sum, sample) => sum + sample.phases[phase], 0) / bays : 0,
+            ]),
+          ) as Record<BayPhase, number>,
+          departmentBusy: (() => {
+            const totals: Record<string, { sellers: number; busy: number }> = {};
+            for (const sample of inside)
+              for (const [id, entry] of Object.entries(sample.departments)) {
+                const total = (totals[id] ??= { sellers: 0, busy: 0 });
+                total.sellers += entry.sellers;
+                total.busy += entry.busy;
+              }
+            return Object.fromEntries(
+              Object.entries(totals).map(([id, total]) => [
+                id,
+                {
+                  sellers: total.sellers / inside.length,
+                  busy: total.sellers ? total.busy / total.sellers : 0,
+                },
+              ]),
+            );
+          })(),
           lanes: share((sample) => sample.lanes),
           lanesBusy: lanes ? inside.reduce((sum, sample) => sum + sample.lanesBusy, 0) / lanes : 0,
           lanesIdleWithQueue: lanes

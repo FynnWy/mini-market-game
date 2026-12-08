@@ -19,7 +19,7 @@ import {
   ap2Price,
   departmentOfProduct,
   extraStock,
-  itemServiceMs,
+  departmentItemMs,
   levelCost,
   maxSpeed,
   maxStaff,
@@ -190,9 +190,9 @@ describe('AP2 economy gate and compatibility', () => {
       servicePosition: standSpot(state, 'tomato'),
       salePrice: 5,
       // One seller's time for a shopper, as in v1: here the two-item reference shopper.
-      serviceDurationMs: 2 * itemServiceMs(1),
+      serviceDurationMs: 2 * departmentItemMs('tomato', 1),
       serviceModel: 'perItem',
-      itemServiceMs: 3500,
+      itemServiceMs: AP2_CURVES.service.tomato.itemMs,
       personalItemMs: AP2_CURVES.personalItemMs,
       maxStaff: 2,
       stock: 12,
@@ -203,15 +203,18 @@ describe('AP2 economy gate and compatibility', () => {
 });
 
 describe('AP2 service', () => {
-  it('serves per item: one seller takes 3.5 s for each item a shopper wants', () => {
+  it("serves per item at the department's own pace: eggs 3.2 s, corn 3.5 s per item", () => {
     const { engine, state } = market();
+    const egg = departmentItemMs('egg', 1) * 2;
+    const corn = departmentItemMs('corn', 1) * 4;
+    expect([egg, corn]).toEqual([6400, 14000]);
     state.customers = [shopper(state, 1, 'egg', 0, 2), shopper(state, 2, 'corn', 0, 4)];
-    serve(engine, 7000 - 50);
+    serve(engine, egg - 50);
     expect(state.customers[0].basket.egg).toBe(0);
     serve(engine, 50);
     expect(state.customers[0].basket.egg).toBe(2);
     expect(state.customers[1].basket.corn).toBe(0);
-    serve(engine, 7000 - 50);
+    serve(engine, corn - egg - 50);
     expect(state.customers[1].basket.corn).toBe(0);
     serve(engine, 50);
     expect(state.customers[1].basket.corn).toBe(4);
@@ -230,7 +233,7 @@ describe('AP2 service', () => {
     expect(state.customers[0].basket.tomato).toBe(2);
     expect(view(engine, 'tomato').stands[0].playerServing).toBe(true);
     state.ap2!.departments.tomato.staff = 1;
-    const helped = 1 / (1 / (itemServiceMs(1) * 2) + 1 / personal);
+    const helped = 1 / (1 / (departmentItemMs('tomato', 1) * 2) + 1 / personal);
     serve(engine, Math.ceil(helped / 50) * 50 - 50);
     expect(state.customers[1].basket.tomato).toBe(0);
     serve(engine, 50);
@@ -297,7 +300,7 @@ describe('AP2 service', () => {
     expect(state.customers[1].basket.egg).toBe(1);
     expect(view(engine, 'egg')).toMatchObject({ waitingCustomers: 1, activeServices: 0 });
     state.shelves.egg = 5;
-    serve(engine, itemServiceMs(1));
+    serve(engine, departmentItemMs('egg', 1));
     expect(state.customers[1].basket.egg).toBe(2);
     expect(state.shelves.egg).toBe(4);
   });
@@ -470,7 +473,7 @@ describe('AP2 purchases', () => {
     });
     expect(engine.purchaseDepartmentUpgrade('egg', 'staff')).toEqual({
       ok: false,
-      reason: 'Reach quality 10 to hire more sellers',
+      reason: 'Reach quality 25 to hire more sellers',
     });
     expect(engine.purchaseDepartmentUpgrade('egg', 'speed', 'max')).toMatchObject({
       ok: true,
@@ -483,8 +486,11 @@ describe('AP2 purchases', () => {
       available: false,
       reason: 'Reach quality 10 for faster service',
     });
+    // AP3C: the third seller place opens at quality 25 (stage 3), not with stage 2.
     engine.purchaseDepartmentUpgrade('egg', 'quality', 10);
-    expect(view(engine, 'egg')).toMatchObject({ maxStaff: 3, developmentStage: 2 });
+    expect(view(engine, 'egg')).toMatchObject({ maxStaff: 2, developmentStage: 2 });
+    state.ap2!.departments.egg.quality = 25;
+    expect(view(engine, 'egg')).toMatchObject({ maxStaff: 3, developmentStage: 3 });
     expect(engine.purchaseDepartmentUpgrade('egg', 'staff', 'max')).toMatchObject({ levels: 1 });
     expect(state.ap2!.departments.egg.staff).toBe(3);
   });
@@ -626,7 +632,7 @@ describe('AP2 saves (version 3)', () => {
       state.ap2!.departments.egg.services.egg,
     );
     expect(again.state.ap2!.departments.corn.services.corn![0].progress).toBeCloseTo(
-      1000 / (itemServiceMs(1) * 2),
+      1000 / (departmentItemMs('corn', 1) * 2),
       6,
     );
   });
@@ -647,7 +653,8 @@ describe('AP2 saves (version 3)', () => {
     const loaded = validateSave(raw, 'ap2')!;
     expect(loaded.ap2!.departments.egg).toMatchObject({
       quality: AP2_CURVES.maxQuality,
-      staff: maxStaff(AP2_CURVES.maxQuality),
+      // Sellers hired under the rule before AP3C stay: up to six, never more.
+      staff: AP2_CURVES.legacyMaxStaff,
       speed: maxSpeed(AP2_CURVES.maxQuality),
       services: {},
     });

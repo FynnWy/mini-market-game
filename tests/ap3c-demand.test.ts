@@ -26,6 +26,7 @@ import {
   PARKING_BAYS,
   openCheckoutLanes,
   parkingBay,
+  queueSlot,
   shopperSpot,
 } from '../src/game/data/layout';
 import { emptyItems } from '../src/game/data/products';
@@ -449,6 +450,44 @@ describe('AP3C demand view', () => {
     expect(['parking', 'stands', 'supply', 'checkout']).toContain(view.limitingStage);
   });
 
+  it('counts shoppers stepping up in a moving snake as in line, not those still walking to it', () => {
+    const { engine, state } = market();
+    state.cashier = true;
+    const snake = [0, 1, 2, 3].map((index) => ({
+      ...shopper(state, 100 + index, 'tomato', 0),
+      ...queueSlot(state, index + 1),
+      state: 'MOVING_TO_CHECKOUT' as const,
+      path: [queueSlot(state, index)],
+      queueOrder: index,
+      // Shoppers 0–2 stood in line before it moved on; shopper 3 comes from the shelves.
+      checkoutWaitElapsed: index < 3 ? 4000 : 0,
+    }));
+    state.customers.push(...snake);
+    const [lane] = engine.getCheckoutLaneViews();
+    expect(lane.waiting).toBe(4);
+    expect(lane.queued).toBe(0);
+    expect(lane.inLine).toBe(3);
+  });
+
+  it('counts arriving and leaving shoppers as holding their bays', () => {
+    const { engine, state } = market();
+    const bays = cartCapacity(state);
+    for (let index = 0; index < bays; index++)
+      state.customers.push({
+        ...shopper(state, 200 + index, 'tomato', 0),
+        ...parkingBay(index),
+        state: index % 2 ? 'ENTERING' : 'LEAVING',
+        bay: index,
+      });
+    const customers = engine.customers as unknown as { moveCustomers: () => void };
+    customers.moveCustomers = () => {};
+    play(engine, 5_000);
+    const view = engine.getDemandView()!;
+    expect(view.bays.used).toBe(bays);
+    expect(view.stages.demand.freeBays).toBe(0);
+    expect(view.stages.demand.saturated).toBe(false);
+  });
+
   it('reports demand as the limit while bays stay free', () => {
     const { engine, state } = market({ expansion: 4 });
     state.upgrades.carts = 34;
@@ -568,6 +607,43 @@ describe('AP3C saves (economy revision 2)', () => {
     const raw = JSON.parse(JSON.stringify(market().engine.snapshot())) as Record<string, unknown>;
     raw.economyRevision = ECONOMY_REVISION + 1;
     expect(validateSave(raw, 'ap2')).toBeNull();
+  });
+
+  it('keep sellers hired under the six-place rule, and sell none beyond four (§14)', () => {
+    const { engine } = market();
+    const raw = JSON.parse(JSON.stringify(engine.snapshot())) as GameState;
+    raw.economyRevision = 1;
+    // Revision 1: stage + 1 places, at most six.
+    Object.assign(raw.ap2!.departments.egg, { quality: 100, staff: 6 });
+    Object.assign(raw.ap2!.departments.corn, { quality: 10, staff: 3 });
+    Object.assign(raw.ap2!.departments.tomato, { quality: 30, staff: 9 });
+    const loaded = validateSave(raw, 'ap2')!;
+    expect(loaded.ap2!.departments.egg.staff).toBe(6);
+    expect(loaded.ap2!.departments.corn.staff).toBe(3);
+    // Never more than the old rule allowed at that quality (stage 3: four).
+    expect(loaded.ap2!.departments.tomato.staff).toBe(4);
+    const again = new GameEngine(loaded, { economy: 'ap2' });
+    again.state.money = 1e12;
+    expect(again.purchaseDepartmentUpgrade('egg', 'staff')).toEqual({
+      ok: false,
+      reason: 'Every seller place is filled',
+    });
+    // Three kept sellers at quality 10: the next place beyond them opens at quality 100.
+    expect(again.purchaseDepartmentUpgrade('corn', 'staff')).toEqual({
+      ok: false,
+      reason: 'Reach quality 100 to hire more sellers',
+    });
+    const egg = again.getDepartmentViews().find((view) => view.id === 'egg')!;
+    expect(egg).toMatchObject({ staffCount: 6, maxStaff: 6 });
+    // All six still serve: six shoppers at the stand are served at once.
+    again.state.customers = Array.from({ length: 6 }, (_, i) =>
+      shopper(again.state, 100 + i, 'egg', i, 2),
+    );
+    again.state.shelves.egg = 40;
+    play(again, 1000);
+    const stand = again.getDepartmentViews().find((view) => view.id === 'egg')!.stands[0];
+    expect(stand.sellers).toBe(6);
+    expect(stand.activeSellers).toBe(6);
   });
 });
 

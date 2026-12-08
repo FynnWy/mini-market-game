@@ -314,17 +314,22 @@ export function playAp2Market({
     till: number | boolean;
     short: boolean;
     stand: Record<string, number>;
+    work: Record<string, number>;
     carts: boolean;
+    /** A shopper is in some lane's line (standing or stepping up). */
+    line: boolean;
   }> = [];
   const limits: Array<DemandStage | null> = [];
   const bottlenecks = (): Set<Ap2PurchaseId> => {
     const front = orderedQueue(state)[0];
     seen.push({
-      // AP3C: share of open lanes scanning (the belt rule leaves little time in PAYING).
+      // AP3C: share of open lanes at work: scanning, or with a line stepping up to them (the
+      // belt rule leaves little time in PAYING).
       till: (() => {
         const lanes = engine.getCheckoutLaneViews();
         return lanes.length
-          ? lanes.filter((lane) => lane.servingCustomerId !== null).length / lanes.length
+          ? lanes.filter((lane) => lane.servingCustomerId !== null || lane.inLine > 0).length /
+              lanes.length
           : front?.state === 'PAYING';
       })(),
       short: state.customers.some(
@@ -336,14 +341,26 @@ export function playAp2Market({
         lines[stand.department] = Math.max(lines[stand.department] ?? 0, stand.waiting);
         return lines;
       }, {}),
+      // Shoppers being served now, weighted by the department's time per item: where faster
+      // service shortens the most visits.
+      work: engine.getDepartmentViews().reduce<Record<string, number>>((work, view) => {
+        work[view.id] =
+          view.stands.reduce(
+            (sum, stand) => sum + stand.activeServices + stand.waitingCustomers,
+            0,
+          ) * (view.itemServiceMs ?? 0);
+        return work;
+      }, {}),
       carts: state.customers.length >= cartCapacity(state),
+      line: engine.getCheckoutLaneViews().some((lane) => lane.inLine > 0),
     });
     if (seen.length > 60) seen.shift();
     const share = (pick: (entry: (typeof seen)[number]) => number | boolean) =>
       seen.reduce((sum, entry) => sum + Number(pick(entry)), 0) / seen.length;
     const wanted = new Set<Ap2PurchaseId>();
-    // Lanes busy most of the time: faster scanning, then more lanes.
-    if (share((entry) => entry.till) >= 0.7)
+    // Lanes busy nearly all the time while a line waits: faster scanning, then more lanes. A
+    // lane that stands idle half the time gains nothing from a faster cashier or a neighbour.
+    if (share((entry) => entry.till) >= 0.85 && share((entry) => entry.line) >= 0.5)
       for (const id of ['cashier', 'secondCashier', 'checkoutLane'] as const) wanted.add(id);
     if (share((entry) => entry.short) >= 0.4) {
       for (const id of ['helpers', 'helperCapacity', 'helperSpeed'] as const) wanted.add(id);
@@ -374,17 +391,21 @@ export function playAp2Market({
     // Full bays: more bays (AP3C: marketing only adds cars that drive past then).
     if (limited('parking') >= 0.3 || share((entry) => entry.carts) >= 0.9) wanted.add('carts');
     if (limited('demand') >= 0.3) wanted.add('customers');
-    // A full lot of 50 bays cannot grow: only shorter visits add orders (§4.1), so lanes,
-    // scanning speed and the slowest stand.
+    // A full lot of 50 bays cannot grow: only shorter visits add orders (§4.1). Service time
+    // is part of every visit, so faster service where shoppers spend the most seller time; a
+    // seller only where a line really waits. Lanes and scanning only for a real checkout
+    // bottleneck (above), never because the lot is full.
     const lotFull = state.upgrades.carts >= upgradeLimit(state, 'carts');
     if (lotFull && limited('parking') >= 0.3) {
-      for (const id of ['cashier', 'secondCashier', 'checkoutLane'] as const) wanted.add(id);
-      const longest = DEPARTMENTS.map((definition) => ({
+      const slowest = DEPARTMENTS.map((definition) => ({
         id: definition.id,
+        work: share((entry) => entry.work[definition.id] ?? 0),
         line: share((entry) => entry.stand[definition.id] ?? 0),
-      })).sort((a, b) => b.line - a.line)[0];
-      if (longest && longest.line > 0)
-        for (const kind of ['staff', 'speed'] as const) wanted.add(`${longest.id}:${kind}`);
+      })).sort((a, b) => b.work - a.work)[0];
+      if (slowest && slowest.work > 0) {
+        wanted.add(`${slowest.id}:speed`);
+        if (slowest.line >= 1) wanted.add(`${slowest.id}:staff`);
+      }
     }
     // Stands limit: sellers and speed where the line is longest.
     if (limited('stands') >= 0.3) {

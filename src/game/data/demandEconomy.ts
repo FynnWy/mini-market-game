@@ -106,7 +106,11 @@ export const AP3C_CURVES = {
   basket: {
     /** Total items in one basket. */
     maxItems: 12,
-    /** Items at the first stand: 2 + expansions + one per `stagesPerItem` stages, at most … */
+    /**
+     * Items at the first stand: `firstStandBase` + expansions + one per `stagesPerItem` stages,
+     * at most …
+     */
+    firstStandBase: 2,
     firstStandMax: 8,
     stagesPerItem: 4,
     /** Chance of a second stand: base + (mean stage − 1) × perStage, at most max. */
@@ -172,8 +176,8 @@ export interface DemandView {
   limitingStage: DemandStage | null;
   stages: {
     /**
-     * Share of visitors standing in a lane's line; lanes scanning (busy lane time / open lane
-     * time).
+     * Share of visitors in a lane's line (standing or stepping up); lanes busy scanning or with
+     * a line stepping up to them (busy lane time / open lane time).
      */
     checkout: { waiting: number; busy: number; saturated: boolean };
     /** Share of visitors waiting behind a served shopper; sellers working at stands with demand. */
@@ -182,7 +186,7 @@ export interface DemandView {
     supply: { waiting: number; saturated: boolean };
     /** Share of arriving cars that drove past. */
     parking: { missed: number; saturated: boolean };
-    /** Share of bays that stayed free. */
+    /** Share of bays that stayed free (arriving and leaving shoppers hold theirs). */
     demand: { freeBays: number; saturated: boolean };
   };
 }
@@ -252,7 +256,7 @@ export const firstStandItems = (
 ): number =>
   Math.min(
     AP3C_CURVES.basket.firstStandMax,
-    2 +
+    AP3C_CURVES.basket.firstStandBase +
       state.upgrades.expansion +
       Math.floor((standStage(state, product) - 1) / AP3C_CURVES.basket.stagesPerItem),
   );

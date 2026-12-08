@@ -533,6 +533,7 @@ function writeReport(): void {
           'Lanes open',
           'Lanes busy',
           'Lane idle, line waiting',
+          'Bays held: arriving · shopping · checkout · leaving',
           'Limiting stage (share of seconds)',
         ],
         run.checkpoints.map((c) => [
@@ -547,7 +548,24 @@ function writeReport(): void {
           c.window.lanes.toFixed(1),
           pct(c.window.lanesBusy),
           pct(c.window.lanesIdleWithQueue),
+          (['arriving', 'shopping', 'checkout', 'leaving'] as const)
+            .map((phase) => pct(c.window.bayPhases[phase]))
+            .join(' · '),
           limitCell(c.window),
+        ]),
+      ),
+      '',
+      'Sellers per department (all its stands, mean) and the share of them serving; "all" is every seller in the market.',
+      '',
+      table(
+        ['Minute', 'All', ...DEPARTMENTS.map((definition) => definition.id)],
+        run.checkpoints.map((c) => [
+          String(c.minute),
+          `${(c.window.sellersMean ?? 0).toFixed(0)} · ${pct(c.window.sellerBusy)}`,
+          ...DEPARTMENTS.map((definition) => {
+            const entry = c.window.departmentBusy[definition.id];
+            return entry ? `${entry.sellers.toFixed(0)} · ${pct(entry.busy)}` : '–';
+          }),
         ]),
       ),
       '',

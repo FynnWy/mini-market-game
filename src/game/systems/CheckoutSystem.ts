@@ -35,6 +35,9 @@ const LANE_STATES: readonly CustomerState[] = [
   'SECOND_QUEUEING',
   'SECOND_PAYING',
 ];
+/** A shopper standing in a line (snake or lane), not walking. */
+const standing = (customer: CustomerData): boolean =>
+  (customer.state === 'QUEUEING' || customer.state === 'SECOND_QUEUEING') && !customer.path.length;
 const SNAKE_STATES: readonly CustomerState[] = ['MOVING_TO_CHECKOUT', 'QUEUEING', 'PAYING'];
 
 /** AP2: the next checkout lane for sale (AP3C). */
@@ -65,6 +68,12 @@ export interface CheckoutLaneView {
   waiting: number;
   /** Of those, shoppers standing in line now (not walking up, not being scanned). */
   queued: number;
+  /**
+   * Of `waiting`, shoppers who have joined the line: standing, or stepping up after standing
+   * (a snake that moves on sets its shoppers walking again). Only the walk from the shelves to
+   * the line is left out. Use it to see whether the lanes hold shoppers up.
+   */
+  inLine: number;
 }
 
 export class CheckoutSystem {
@@ -433,11 +442,11 @@ export class CheckoutSystem {
         servingCustomerId: serving,
         progress: reference > 0 ? Math.min(1, progress / reference) : 0,
         waiting: shoppers.filter((customer) => customer.id !== serving).length,
-        queued: shoppers.filter(
+        queued: shoppers.filter((customer) => customer.id !== serving && standing(customer)).length,
+        inLine: shoppers.filter(
           (customer) =>
             customer.id !== serving &&
-            (customer.state === 'QUEUEING' || customer.state === 'SECOND_QUEUEING') &&
-            !customer.path.length,
+            (standing(customer) || (customer.checkoutWaitElapsed ?? 0) > 0),
         ).length,
       };
     });

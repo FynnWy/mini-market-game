@@ -79,23 +79,47 @@ export const AP2_CURVES = {
   milestonePriceStep: 2,
   /** Quality level q → q+1 costs factor × primary base price × price factor(q) × growth^(q−1). */
   qualityCost: { factor: 6, growth: 1.012 },
-  /** Seller n+1 (with n sellers per stand) costs factor × primary base price × growth^n. */
-  hireCost: { factor: 12, growth: 5 },
+  /**
+   * Seller n+1 (with n sellers per stand) costs factor × primary base price × steps[n]. Each
+   * place costs far more than the last (AP3C, §14): the third and fourth seller are real
+   * decisions, not side purchases.
+   */
+  hireCost: { factor: 12, steps: [1, 5, 120, 2600] as readonly number[] },
   /** Speed level s → s+1 costs factor × primary base price × growth^(s−1). */
   speedCost: { factor: 9, growth: 1.26 },
-  /** Seller places per stand: stage + 1, at most this many. */
-  maxStaff: 6,
+  /**
+   * Seller places per stand (AP3C, §14): two from the start, one more at each of these
+   * quality milestones, at most `maxStaff`.
+   */
+  staffSlots: [25, 100] as readonly number[],
+  maxStaff: 4,
+  /**
+   * Seller places before AP3C (stage + 1, at most 6). Sellers hired under that rule stay: a
+   * save keeps up to this many sellers per stand, but none can be hired beyond `maxStaff`.
+   */
+  legacyMaxStaff: 6,
   /** Speed levels open per stage: 8 at stage 1, then 4 more with every milestone. */
   speedLevelsFirstStage: 8,
   speedLevelsPerStage: 4,
   /**
-   * One seller's time per item at speed 1. Service is per item: a shopper who wants two items
-   * takes 7 s, as one AP1 tomato service; a shopper who wants five takes 17.5 s.
+   * One seller's time per item at speed 1, and the fastest any speed level gets, per department
+   * (AP3C, §14). Service is per item: a shopper who wants two eggs takes 6.4 s at speed 1.
+   * Cheap early products are quick to hand over, later and dearer ones take longer: tomatoes
+   * stay the fastest department at equal speed. The floor keeps a fully developed late stand
+   * from combining its high price with an extreme item rate.
    */
-  itemServiceMs: 3500,
-  /** Each speed level is this much faster, down to the minimum. */
+  service: {
+    tomato: { itemMs: 2800, minItemMs: 350 },
+    egg: { itemMs: 3200, minItemMs: 400 },
+    corn: { itemMs: 3500, minItemMs: 450 },
+    coffee: { itemMs: 4000, minItemMs: 550 },
+    berry: { itemMs: 4000, minItemMs: 550 },
+    garden: { itemMs: 4400, minItemMs: 600 },
+    bakery: { itemMs: 4800, minItemMs: 650 },
+    dairy: { itemMs: 5200, minItemMs: 700 },
+  } as Readonly<Record<DepartmentId, { readonly itemMs: number; readonly minItemMs: number }>>,
+  /** Each speed level is this much faster, down to the department's floor. */
   speedStep: 1.045,
-  minItemServiceMs: 250,
   /** The player's own time per item, alone or helping a seller (AP1: 1.5 s per two items). */
   personalItemMs: 750,
   /** Items of the reference shopper behind `DepartmentView.serviceDurationMs`. */
@@ -200,9 +224,19 @@ export const qualityFactor = (quality: number): number =>
 export const ap2Price = (product: ProductId, quality: number): number =>
   Math.round(basePrice(product) * qualityFactor(quality));
 
-/** Seller places per stand. */
+/** Seller places per stand: two, plus one at each staff milestone reached (AP3C, §14). */
 export const maxStaff = (quality: number): number =>
-  Math.min(AP2_CURVES.maxStaff, stageOf(quality) + 1);
+  Math.min(
+    AP2_CURVES.maxStaff,
+    2 + AP2_CURVES.staffSlots.filter((milestone) => quality >= milestone).length,
+  );
+
+/**
+ * Sellers a save may keep per stand: the places of today's rule, or of the rule before AP3C
+ * (stage + 1, at most 6) for sellers hired under it. Loading never removes a hired seller.
+ */
+export const keptStaff = (quality: number): number =>
+  Math.max(maxStaff(quality), Math.min(AP2_CURVES.legacyMaxStaff, stageOf(quality) + 1));
 
 /** Speed levels open at this quality. */
 export const maxSpeed = (quality: number): number =>
@@ -212,18 +246,24 @@ export const maxSpeed = (quality: number): number =>
 export const extraStock = (quality: number): number =>
   Math.min(AP2_CURVES.maxExtraStock, AP2_CURVES.extraStockPerStage * (stageOf(quality) - 1));
 
-/** One seller's time per item at this speed level. */
-export const itemServiceMs = (speed: number): number =>
-  Math.max(
-    AP2_CURVES.minItemServiceMs,
-    Math.round(AP2_CURVES.itemServiceMs / AP2_CURVES.speedStep ** Math.max(0, speed - 1)),
-  );
+/** One seller's time per item at a department's stands at this speed level (AP3C, §14). */
+export const departmentItemMs = (department: DepartmentId, speed: number): number => {
+  const { itemMs, minItemMs } = AP2_CURVES.service[department];
+  return Math.max(minItemMs, Math.round(itemMs / AP2_CURVES.speedStep ** Math.max(0, speed - 1)));
+};
 
 /** The level that cannot be passed now: quality cap, seller places or open speed levels. */
 export function upgradeGate(levels: DepartmentLevels, kind: DepartmentUpgrade): number {
   if (kind === 'quality') return AP2_CURVES.maxQuality;
   return kind === 'staff' ? maxStaff(levels.quality) : maxSpeed(levels.quality);
 }
+
+/** Price step of seller `sellers + 1`; past the table (never sold) it keeps growing. */
+const hireStep = (sellers: number): number => {
+  const { steps } = AP2_CURVES.hireCost;
+  const last = steps.length - 1;
+  return sellers <= last ? steps[sellers] : steps[last] * 25 ** (sellers - last);
+};
 
 /** Cost of the level after `level`. Whole dollars. */
 export function levelCost(
@@ -239,7 +279,7 @@ export function levelCost(
         qualityFactor(level) *
         AP2_CURVES.qualityCost.growth ** (level - 1)
       : kind === 'staff'
-        ? AP2_CURVES.hireCost.factor * base * AP2_CURVES.hireCost.growth ** level
+        ? AP2_CURVES.hireCost.factor * base * hireStep(level)
         : AP2_CURVES.speedCost.factor * base * AP2_CURVES.speedCost.growth ** (level - 1);
   return Math.ceil(raw);
 }

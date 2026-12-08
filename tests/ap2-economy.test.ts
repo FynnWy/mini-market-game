@@ -16,9 +16,10 @@ import {
   bulkAvailable,
   departmentOfProduct,
   extraStock,
-  itemServiceMs,
   levelCost,
   maxSpeed,
+  departmentItemMs,
+  keptStaff,
   maxStaff,
   milestonesCrossed,
   nextMilestone,
@@ -79,13 +80,27 @@ describe('AP2 curves', () => {
       expect(after / before).toBeGreaterThan(2);
       expect(after / before).toBeLessThan(2.2);
     }
-    expect([1, 10, 25, 50, 75, 100, 500].map(maxStaff)).toEqual([2, 3, 4, 5, 6, 6, 6]);
+    // AP3C: two seller places, a third at quality 25 and a fourth at 100; sellers hired under
+    // the rule before (stage + 1, at most 6) are kept.
+    expect([1, 10, 25, 50, 75, 100, 500].map(maxStaff)).toEqual([2, 2, 3, 3, 3, 4, 4]);
+    expect([1, 10, 25, 50, 75, 100, 500].map(keptStaff)).toEqual([2, 3, 4, 5, 6, 6, 6]);
     expect([1, 10, 25, 100, 500].map(maxSpeed)).toEqual([8, 12, 16, 28, 60]);
     expect([1, 10, 50, 150, 500].map(extraStock)).toEqual([0, 4, 12, 24, 24]);
-    // Sellers get faster per item, never below the floor.
-    expect(itemServiceMs(1)).toBe(3500);
-    expect(itemServiceMs(60)).toBeGreaterThanOrEqual(AP2_CURVES.minItemServiceMs);
-    expect(itemServiceMs(28)).toBeLessThan(itemServiceMs(27));
+    // Sellers get faster per item, never below their department's floor.
+    for (const { id } of DEPARTMENTS) {
+      expect(departmentItemMs(id, 1)).toBe(AP2_CURVES.service[id].itemMs);
+      expect(departmentItemMs(id, 60)).toBe(AP2_CURVES.service[id].minItemMs);
+      expect(departmentItemMs(id, 28)).toBeLessThan(departmentItemMs(id, 27));
+    }
+    // AP3C: tomatoes are the fastest department at every speed level, later departments slower.
+    for (const speed of [1, 10, 28, 40, 60]) {
+      const times = DEPARTMENTS.map(({ id }) => departmentItemMs(id, speed));
+      expect(Math.min(...times)).toBe(departmentItemMs('tomato', speed));
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+    }
+    // No early stand got slower than the single curve before AP3C (3.5 s per item at speed 1).
+    for (const id of ['tomato', 'egg', 'corn'] as const)
+      expect(departmentItemMs(id, 1)).toBeLessThanOrEqual(3500);
   });
 
   it('price every level in safe whole dollars, growing with the level', () => {
