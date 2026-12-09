@@ -8,13 +8,31 @@
  * - Layout 7 is the AP1 compact growth map from docs/AP1D_LAYOUT_CONTRACT.md: a compact
  *   starter shop plus six fixed zones that open with existing purchases.
  *
- * Every function takes the state, so one call site serves both layouts. `geometryKey` lists
+ * - Layout 8 is the AP4 compact supermarket with central receiving (ap4Layout.ts), for AP4
+ *   markets only.
+ *
+ * Every function takes the state, so one call site serves every layout. `geometryKey` lists
  * every input that changes what blocks walking; navigation caches by it.
  */
 import { GAME_CONFIG } from './gameConfig';
 import { MACHINES } from './machines';
-import { OFFICE_FURNITURE, OFFICE_WALLS } from './office';
+import { officeFurnitureAt, officePoint, officeWallsAt } from './office';
 import { PRODUCTS, productById, shelfBuilt } from './products';
+import {
+  AP4_BAKE_STATION,
+  AP4_DOORS,
+  AP4_HELPER_HUB,
+  AP4_LAYOUT,
+  AP4_RETURN_POINT,
+  AP4_SHELF_HALF,
+  AP4_SHELVES,
+  AP4_ZONES,
+  ap4BakeStationBuilt,
+  ap4ReceivingSolids,
+  ap4StandZone,
+  ap4ZoneOpen,
+  type Ap4ZoneId,
+} from './ap4Layout';
 import { STORE_WALLS, rectangle, type Rect } from './worldLayout';
 import type {
   GameState,
@@ -26,19 +44,30 @@ import type {
   Vec2,
 } from '../types';
 
-export type LayoutVersion = 6 | 7;
+export type LayoutVersion = 6 | 7 | 8;
 /** Flight Edition and AP1C map. */
 export const FLIGHT_LAYOUT = 6 as const;
 /** AP1 compact growth map (AP1D). */
 export const COMPACT_LAYOUT = 7 as const;
+/** AP4 compact supermarket with central receiving (ap4Layout.ts). */
+export const SUPERMARKET_LAYOUT = AP4_LAYOUT;
 
 type LayoutState = Pick<GameState, 'layoutVersion' | 'upgrades' | 'unlockedProducts'> &
   Partial<Pick<GameState, 'ap2'>>;
 
 export const layoutVersionOf = (state: Pick<GameState, 'layoutVersion'>): LayoutVersion =>
-  state.layoutVersion === COMPACT_LAYOUT ? COMPACT_LAYOUT : FLIGHT_LAYOUT;
+  state.layoutVersion === COMPACT_LAYOUT || state.layoutVersion === SUPERMARKET_LAYOUT
+    ? state.layoutVersion
+    : FLIGHT_LAYOUT;
+/**
+ * A zoned compact map: layout 7, and layout 8 (which keeps layout 7's checkout, snake and stand
+ * rules). Use `supermarketLayout` for what only layout 8 has.
+ */
 export const compactLayout = (state: Pick<GameState, 'layoutVersion'>): boolean =>
-  layoutVersionOf(state) === COMPACT_LAYOUT;
+  layoutVersionOf(state) !== FLIGHT_LAYOUT;
+/** Layout 8: the AP4 supermarket. */
+export const supermarketLayout = (state: Pick<GameState, 'layoutVersion'>): boolean =>
+  layoutVersionOf(state) === SUPERMARKET_LAYOUT;
 
 // ---------------------------------------------------------------------------------------------
 // Layout 7 data (approved contract, docs/AP1D_LAYOUT_CONTRACT.md sections 2–3).
@@ -184,9 +213,17 @@ export const zoneAt = (p: Vec2): LayoutZone | undefined =>
   COMPACT_ZONES.find((zone) => zone.rects.some((r) => insideRect(p, r)));
 export const zoneOpen = (state: Pick<GameState, 'upgrades'>, id: ZoneId): boolean =>
   COMPACT_ZONES.find((zone) => zone.id === id)!.open(state);
-/** Zones that are floor in this state (layout 7); layout 6 has no zones. */
+/** Layout-7 zones that are floor in this state; layouts 6 and 8 have none (see ap4OpenZones). */
 export const openZones = (state: LayoutState): ZoneId[] =>
-  compactLayout(state) ? COMPACT_ZONES.filter((z) => z.open(state)).map((z) => z.id) : [];
+  layoutVersionOf(state) === COMPACT_LAYOUT
+    ? COMPACT_ZONES.filter((z) => z.open(state)).map((z) => z.id)
+    : [];
+/** Layout-8 zones that are floor in this state. */
+export const ap4OpenZones = (state: LayoutState): Ap4ZoneId[] =>
+  supermarketLayout(state) ? AP4_ZONES.filter((z) => z.open(state)).map((z) => z.id) : [];
+/** The east wing beside the checkout: layout 7's production wing, layout 8's east wing. */
+const eastWingOpen = (state: LayoutState): boolean =>
+  supermarketLayout(state) ? ap4ZoneOpen(state, 'east') : zoneOpen(state, 'production');
 /** The zone whose opening builds a layout-7 stand. */
 export const shelfZone = (id: ProductId): ZoneId => zoneAt(COMPACT_SHELVES[id])!.id;
 
@@ -203,15 +240,20 @@ export const shelfPosition = (
   entry: ProductDefinition | ProductId,
 ): Vec2 => {
   const definition = product(entry);
-  return { ...(compactLayout(state) ? COMPACT_SHELVES[definition.id] : definition.shelf) };
+  return {
+    ...(supermarketLayout(state)
+      ? AP4_SHELVES[definition.id]
+      : compactLayout(state)
+        ? COMPACT_SHELVES[definition.id]
+        : definition.shelf),
+  };
 };
-/** A stand exists: the existing build rule, and in layout 7 its zone is open too. */
+/** A stand exists: the existing build rule, and in layouts 7 and 8 its zone is open too. */
 export const standBuilt = (state: LayoutState, entry: ProductDefinition | ProductId): boolean => {
   const definition = product(entry);
-  return (
-    shelfBuilt(state as GameState, definition) &&
-    (!compactLayout(state) || zoneOpen(state, shelfZone(definition.id)))
-  );
+  if (!shelfBuilt(state as GameState, definition)) return false;
+  if (supermarketLayout(state)) return ap4ZoneOpen(state, ap4StandZone(definition.id));
+  return !compactLayout(state) || zoneOpen(state, shelfZone(definition.id));
 };
 export const farmPosition = (state: Pick<GameState, 'layoutVersion'>, id: ProductId): Vec2 => {
   const definition = product(id);
@@ -244,12 +286,32 @@ export const machineLoadingSpot = (
   const at = machinePosition(state, entry);
   return { x: at.x, y: at.y + 65 };
 };
+/** The trash; in layout 8 the return point that replaces it (floor only, not a solid). */
 export const trashPosition = (state: Pick<GameState, 'layoutVersion'>): Vec2 => ({
-  ...(compactLayout(state) ? COMPACT_STATIONS.trash : GAME_CONFIG.trash),
+  ...(supermarketLayout(state)
+    ? AP4_RETURN_POINT
+    : compactLayout(state)
+      ? COMPACT_STATIONS.trash
+      : GAME_CONFIG.trash),
 });
 export const helperHubPosition = (state: Pick<GameState, 'layoutVersion'>): Vec2 => ({
-  ...(compactLayout(state) ? COMPACT_STATIONS.helperHub : GAME_CONFIG.helperHub),
+  ...(supermarketLayout(state)
+    ? AP4_HELPER_HUB
+    : compactLayout(state)
+      ? COMPACT_STATIONS.helperHub
+      : GAME_CONFIG.helperHub),
 });
+/**
+ * Where a newly hired (or reloaded) helper stands. Layout 8: two rows of ten along the start
+ * bay of the receiving room; elsewhere the existing grid around the helper hub.
+ */
+export function helperHome(state: Pick<GameState, 'layoutVersion'>, id: number): Vec2 {
+  const n = Math.max(0, id - 1);
+  if (supermarketLayout(state))
+    return { x: 1045 + (n % 10) * 25, y: AP4_HELPER_HUB.y - Math.floor(n / 10) * 25 };
+  const hub = helperHubPosition(state);
+  return { x: hub.x + ((n % 4) - 1.5) * 25, y: hub.y + Math.floor(n / 4) * 25 };
+}
 
 /** Same rules as standSpots.ts, on this layout's stand. */
 export const farmSpot = (
@@ -364,8 +426,8 @@ export function queueApproach(state: GameState, from: Vec2, index: number): Vec2
     return [approach, { x: approach.x, y: target.y }, target];
   }
   const q = COMPACT_QUEUE;
-  // Production wing (east of the shop), and the coffee hall north of the snake.
-  const east = from.x >= 1760 && zoneOpen(state, 'production');
+  // Production (layout 8: east) wing east of the shop, and the hall north of the snake.
+  const east = from.x >= 1760 && eastWingOpen(state);
   const north = !east && from.y < q.rows[3] && from.x > q.westLaneX;
   // Both blocks may be full between east and west, so the way round runs below the first.
   const toWestLane: Vec2[] = east
@@ -406,13 +468,27 @@ export function queueApproach(state: GameState, from: Vec2, index: number): Vec2
 const wallCache = new Map<string, Rect[]>();
 /** Outer walls of the open floor: every zone edge without open floor on its other side. */
 function compactWalls(open: readonly ZoneId[]): Rect[] {
-  const key = open.join(',');
+  return zoneWalls(
+    `7:${open.join(',')}`,
+    COMPACT_ZONES.filter((zone) => open.includes(zone.id)).flatMap((zone) => zone.rects),
+    COMPACT_DOORS.filter((door) => open.includes(door.zone)),
+  );
+}
+function supermarketWalls(open: readonly Ap4ZoneId[]): Rect[] {
+  return zoneWalls(
+    `8:${open.join(',')}`,
+    AP4_ZONES.filter((zone) => open.includes(zone.id)).flatMap((zone) => zone.rects),
+    AP4_DOORS.filter((door) => open.includes(door.zone)),
+  );
+}
+function zoneWalls(
+  key: string,
+  rects: readonly Rect[],
+  doors: ReadonlyArray<Pick<LayoutDoor, 'axis' | 'line' | 'from' | 'to'>>,
+): Rect[] {
   const cached = wallCache.get(key);
   if (cached) return cached;
-  const zones = COMPACT_ZONES.filter((zone) => open.includes(zone.id));
-  const rects = zones.flatMap((zone) => zone.rects);
   const inside = (x: number, y: number) => rects.some((r) => insideRect({ x, y }, r));
-  const doors = COMPACT_DOORS.filter((door) => open.includes(door.zone));
   const result: Rect[] = [];
   const step = 10;
   for (const r of rects) {
@@ -453,14 +529,29 @@ function compactWalls(open: readonly ZoneId[]): Rect[] {
   return result;
 }
 
-/** Store walls in this state: fixed in layout 6, growing with the open zones in layout 7. */
+/**
+ * Outer store walls in this state: fixed in layout 6, growing with the open zones in layouts 7
+ * and 8. Layout 8's receiving-room walls are not outer walls: see layoutSolids.
+ */
 export const storeWalls = (state: LayoutState): Rect[] =>
-  compactLayout(state) ? compactWalls(openZones(state)) : STORE_WALLS;
+  supermarketLayout(state)
+    ? supermarketWalls(ap4OpenZones(state))
+    : compactLayout(state)
+      ? compactWalls(openZones(state))
+      : STORE_WALLS;
+
+/**
+ * Who a set of solids is for. Shoppers (`customers`) never enter layout 8's receiving room: its
+ * open part is one solid for them. Staff (the player, workers, the accountant) walk through its
+ * doors and around its racks. Layouts 6 and 7 have the same solids for both.
+ */
+export type WalkAudience = 'customers' | 'staff';
 
 /** Everything that blocks walking. Navigation caches its graph by geometryKey(state). */
-export function layoutSolids(state: LayoutState): Rect[] {
-  const solids = [...storeWalls(state), ...OFFICE_WALLS, ...OFFICE_FURNITURE];
+export function layoutSolids(state: LayoutState, audience: WalkAudience = 'staff'): Rect[] {
+  const solids = [...storeWalls(state), ...officeWallsAt(state), ...officeFurnitureAt(state)];
   const compact = compactLayout(state);
+  const supermarket = supermarketLayout(state);
   for (const definition of PRODUCTS)
     if (standBuilt(state, definition)) {
       const at = shelfPosition(state, definition);
@@ -469,9 +560,17 @@ export function layoutSolids(state: LayoutState): Rect[] {
         rectangle(at, side ? SHELF_HALF.y : SHELF_HALF.x, side ? SHELF_HALF.x : SHELF_HALF.y),
       );
     }
-  for (const entry of MACHINES)
-    if (state.upgrades[entry.upgrade])
-      solids.push(rectangle(machinePosition(state, entry), MACHINE_HALF.x, MACHINE_HALF.y));
+  if (supermarket) {
+    // No fields or processors in layout 8: the bake station and the receiving room instead.
+    if (ap4BakeStationBuilt(state))
+      solids.push(rectangle(AP4_BAKE_STATION, AP4_SHELF_HALF.x, AP4_SHELF_HALF.y));
+    const receiving = ap4ReceivingSolids(state);
+    if (audience === 'customers') solids.push(receiving.closed);
+    else solids.push(...receiving.walls, ...receiving.racks);
+  } else
+    for (const entry of MACHINES)
+      if (state.upgrades[entry.upgrade])
+        solids.push(rectangle(machinePosition(state, entry), MACHINE_HALF.x, MACHINE_HALF.y));
   for (const counter of [
     GAME_CONFIG.checkout,
     ...(state.upgrades.secondCashier ? [GAME_CONFIG.secondCheckout] : []),
@@ -486,7 +585,8 @@ export function layoutSolids(state: LayoutState): Rect[] {
       bottom: counter.y + 35,
     });
   if (state.upgrades.driveThrough) solids.push(rectangle(GAME_CONFIG.driveThroughWindow, 36, 45));
-  solids.push(rectangle(trashPosition(state), 32, 32));
+  // Layout 8's return point is floor, not a bin.
+  if (!supermarket) solids.push(rectangle(trashPosition(state), 32, 32));
   return solids;
 }
 
@@ -498,6 +598,8 @@ export function geometryKey(state: LayoutState): string {
   return [
     layoutVersionOf(state),
     openZones(state).join(','),
+    ap4OpenZones(state).join(','),
+    supermarketLayout(state) && ap4BakeStationBuilt(state) ? 1 : 0,
     PRODUCTS.map((definition) => (standBuilt(state, definition) ? 1 : 0)).join(''),
     MACHINES.map(({ upgrade }) => (state.upgrades[upgrade] > 0 ? 1 : 0)).join(''),
     state.upgrades.secondCashier > 0 ? 1 : 0,
@@ -671,6 +773,14 @@ export function parkingBay(index: number): ParkingBaySpot {
 
 /** Where purchase feedback from Manage appears: the place the upgrade changes. */
 export function upgradeFeedbackPosition(state: GameState, id: UpgradeId, fallback: Vec2): Vec2 {
+  if (supermarketLayout(state)) {
+    // Layout 8: a listing shows at the product's stand; office upgrades in the moved office.
+    const listed = PRODUCTS.find((p) => p.unlockUpgrade === id);
+    if (listed) return shelfPosition(state, listed);
+    return fallback.x === GAME_CONFIG.office.x && fallback.y === GAME_CONFIG.office.y
+      ? officePoint(state, fallback)
+      : fallback;
+  }
   if (!compactLayout(state)) return fallback;
   const farm = PRODUCTS.find(
     (p) => p.kind === 'farm' && (p.plotUpgrade === id || p.unlockUpgrade === id),

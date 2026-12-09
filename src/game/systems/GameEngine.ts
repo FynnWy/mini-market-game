@@ -5,6 +5,7 @@ import { PRODUCTS, plotCount, productById } from '../data/products';
 import {
   COMPACT_LAYOUT,
   FLIGHT_LAYOUT,
+  PARKING_BAYS,
   compactLayout,
   layoutVersionOf,
   machineLoadingSpot,
@@ -15,6 +16,8 @@ import {
   type LayoutVersion,
 } from '../data/layout';
 import { MACHINES } from '../data/machines';
+import { cartCapacity } from '../data/upgrades';
+import { AP4_LAYOUT, ap4LayoutView, type Ap4LayoutView } from '../data/ap4Layout';
 import { crossedCrop, walkThroughCrop } from '../data/walkThroughCrops';
 import type {
   GameEvent,
@@ -60,6 +63,8 @@ import {
   secureVaultVisitors,
 } from './Navigation';
 import { relayout } from './migrateLayout';
+import { SupplySystem, type DeliveryView, type PalletView } from './SupplySystem';
+import { LogisticsSystem } from './LogisticsSystem';
 
 type PlayerTravel = { from: Vec2; to: Vec2 };
 export interface GameEngineOptions {
@@ -77,17 +82,24 @@ export interface GameEngineOptions {
    * and always runs on layout 7, whatever `ap1` and `layout` say. It needs an AP2 market state
    * (`createInitialState('ap2')` or an AP2 save); other states are refused, and an engine
    * without it refuses an AP2 state, so no market changes economy silently.
+   *
+   * `'ap4'` (docs/AP4A_LAYOUT_SUPPLY_CONTRACT.md): the AP2 economy without fields and machines,
+   * on layout 8 with central supply and logistics workers. It needs an AP4 market
+   * (`createInitialState('ap4')`, an AP4 save or an explicit AP2 import); every other engine
+   * refuses an AP4 market. Nothing activates it automatically.
    */
-  economy?: 'ap2';
+  economy?: 'ap2' | 'ap4';
 }
 /**
- * The layout an engine with these options runs on: 7 for the AP2 economy and for
- * `{ ap1: true, layout: 7 }`, otherwise 6.
+ * The layout an engine with these options runs on: 8 for the AP4 economy, 7 for the AP2
+ * economy and for `{ ap1: true, layout: 7 }`, otherwise 6.
  */
 export const engineLayout = (options: GameEngineOptions = {}): LayoutVersion =>
-  options.economy === 'ap2' || (options.ap1 && options.layout === COMPACT_LAYOUT)
-    ? COMPACT_LAYOUT
-    : FLIGHT_LAYOUT;
+  options.economy === 'ap4'
+    ? AP4_LAYOUT
+    : options.economy === 'ap2' || (options.ap1 && options.layout === COMPACT_LAYOUT)
+      ? COMPACT_LAYOUT
+      : FLIGHT_LAYOUT;
 type BlockedInteraction = GameEvent & { zone: string };
 
 /** The renderer owns no game rules. This headless simulation runs in browser and tests. */
@@ -114,6 +126,10 @@ export class GameEngine {
   readonly pads: PurchasePadSystem;
   /** AP1 staffed tomato stand; idle while the feature gate is off. */
   readonly departments: DepartmentSystem;
+  /** AP4: pallets, delivery, the player's pick and return. Idle (no supply) in other markets. */
+  readonly supply: SupplySystem;
+  /** AP4: logistics workers (pick, stock, return). Other markets run `workers`. */
+  readonly logistics: LogisticsSystem;
   /** Menus keep commerce running, but cannot cost the player a thief encounter. */
   securityProtected = false;
   private events: GameEvent[] = [];
@@ -130,8 +146,15 @@ export class GameEngine {
     readonly state: GameState = createInitialState(),
     options: GameEngineOptions = {},
   ) {
-    const ap2 = options.economy === 'ap2';
-    // A market keeps its economy: no engine converts a Flight/AP1 market or an AP2 market.
+    const ap4 = options.economy === 'ap4';
+    const ap2 = options.economy === 'ap2' || ap4;
+    // A market keeps its economy: no engine converts a Flight/AP1, AP2 or AP4 market.
+    if (ap4 !== Boolean(state.supply))
+      throw new Error(
+        ap4
+          ? 'The AP4 economy needs an AP4 market (save version 4).'
+          : 'An AP4 market needs the AP4 economy engine option.',
+      );
     if (ap2 !== Boolean(state.ap2))
       throw new Error(
         ap2
@@ -165,6 +188,8 @@ export class GameEngine {
     this.cashCollection = new CashCollectionSystem(state, this.economy, emit);
     this.pads = new PurchasePadSystem(state, (id, at) => this.purchaseUpgrade(id, at));
     this.departments = new DepartmentSystem(state, this.inventory, this.economy, emit);
+    this.supply = new SupplySystem(state, this.inventory, emit);
+    this.logistics = new LogisticsSystem(state, this.inventory, this.supply, emit);
     this.demand = new DemandMonitor(state, this.customers, this.departments, this.checkout);
     this.security = new SecuritySystem(state, this.economy, emit, (from, to) => {
       for (let part = 0; part <= 8; part++)
@@ -184,7 +209,8 @@ export class GameEngine {
     // Management can construct a processor where the player is standing.
     // Place them at its loading side instead of trapping them inside new collision geometry.
     if (purchased && !this.canWalk(this.state.player)) {
-      const machine = MACHINES.find((entry) => entry.upgrade === id);
+      // AP4 builds no processors: its unlock ids list a product at the stand.
+      const machine = !this.state.supply && MACHINES.find((entry) => entry.upgrade === id);
       const loadingSide = machine && machineLoadingSpot(this.state, machine);
       // Layout 7: a zone's new wall or stand moves the player one step aside, not to the start.
       const aside = compactLayout(this.state)
@@ -199,12 +225,13 @@ export class GameEngine {
       const { customers, workers, security } = this.state;
       for (const actor of [
         ...customers,
-        ...workers,
         ...[security.thief, security.police].filter(
           (entry): entry is NonNullable<typeof entry> => entry !== null,
         ),
       ])
         repairWalk(this.state, actor);
+      // Workers walk as staff: in layout 8 they may stand in the receiving room.
+      for (const worker of workers) repairWalk(this.state, worker, 'staff');
       repairWalk(this.state, this.state.office.accountant, 'accountant');
     }
     return purchased;
@@ -242,8 +269,8 @@ export class GameEngine {
         this.state.player = nearestStandable(this.state, this.state.player, 'manager') ?? {
           ...GAME_CONFIG.playerStart,
         };
-      for (const actor of [...this.state.customers, ...this.state.workers])
-        repairWalk(this.state, actor);
+      for (const actor of this.state.customers) repairWalk(this.state, actor);
+      for (const worker of this.state.workers) repairWalk(this.state, worker, 'staff');
     }
     return result;
   }
@@ -266,6 +293,23 @@ export class GameEngine {
   getParkingView(): ParkingView | null {
     return this.state.ap2 ? this.customers.parkingView() : null;
   }
+  /**
+   * AP4 (contract §8): layout 8 as the renderer draws it, with what is open now. Null outside
+   * AP4 markets. Read-only.
+   */
+  getAp4Layout(): Ap4LayoutView | null {
+    return this.state.supply
+      ? ap4LayoutView(this.state, Math.min(PARKING_BAYS, cartCapacity(this.state)))
+      : null;
+  }
+  /** AP4: one view per listed product's pallet; empty outside AP4 markets. */
+  getPalletViews(): readonly PalletView[] {
+    return this.supply.palletViews();
+  }
+  /** AP4: the delivery stream; null outside AP4 markets. */
+  getDeliveryView(): DeliveryView | null {
+    return this.state.supply ? this.supply.deliveryView() : null;
+  }
   /** Income per minute of booked sales (IncomeMeter.ts); read-only, every economy. */
   getIncomeRate(): IncomeRateView {
     return this.economy.income.view(this.state.elapsed);
@@ -278,7 +322,9 @@ export class GameEngine {
     this.events = [];
     return events;
   }
+  /** Hold progress at the trash, or at the return point in AP4. */
   get trashProgress(): number {
+    if (this.state.supply) return this.supply.returnProgress;
     return Math.min(1, this.trashElapsed / GAME_CONFIG.trashHoldTime);
   }
 
@@ -394,11 +440,14 @@ export class GameEngine {
     this.harvestElapsed = Math.min(GAME_CONFIG.harvestInterval, this.harvestElapsed + deltaMs);
     this.stockElapsed = Math.min(GAME_CONFIG.stockInterval, this.stockElapsed + deltaMs);
     this.machineElapsed = Math.min(GAME_CONFIG.harvestInterval, this.machineElapsed + deltaMs);
-    this.updateTrash(deltaMs);
+    // AP4: pallets and the return point replace fields, machines and the trash.
+    const ap4 = Boolean(this.state.supply);
+    if (ap4) blocked = this.supply.interactPlayer(deltaMs, this.harvestStillMs);
+    else this.updateTrash(deltaMs);
     for (const product of PRODUCTS) {
       if (!this.state.unlockedProducts.includes(product.id)) continue;
-      const walking = travel && walkThroughCrop(product.id) ? travel : null;
-      if (walking || this.harvestStillMs >= 200) {
+      const walking = !ap4 && travel && walkThroughCrop(product.id) ? travel : null;
+      if (!ap4 && (walking || this.harvestStillMs >= 200)) {
         const count = plotCount(this.state, product.id);
         for (let index = 0; index < count; index++) {
           const position = plotAt(this.state, product.id, index);
@@ -440,7 +489,7 @@ export class GameEngine {
         };
       }
     }
-    if (this.machineElapsed >= GAME_CONFIG.harvestInterval) {
+    if (!ap4 && this.machineElapsed >= GAME_CONFIG.harvestInterval) {
       for (const machine of MACHINES) {
         const position = machinePosition(this.state, machine);
         if (
@@ -493,14 +542,18 @@ export class GameEngine {
       const travel = from.x !== to.x || from.y !== to.y ? { from, to: { ...to } } : null;
       this.cashCollection.update(step);
       this.pads.update(step);
-      this.farming.update(step);
+      if (this.state.supply) this.supply.update(step);
+      else this.farming.update(step);
       this.interact(step, travel);
       this.customers.update(step);
       this.departments.update(step);
       this.checkout.update(step);
       this.patience.update(step);
-      this.machines.update(step);
-      this.workers.update(step);
+      if (this.state.supply) this.logistics.update(step);
+      else {
+        this.machines.update(step);
+        this.workers.update(step);
+      }
       this.progression.update(step);
       this.office.update(step);
       this.driveThrough.update(step);

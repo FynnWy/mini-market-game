@@ -1,5 +1,5 @@
 import { ap1Enabled, departmentServicePosition } from '../data/departments';
-import { OFFICE } from '../data/office';
+import { officeAt } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { PRODUCTS } from '../data/products';
 import { plotAt, standSpot } from '../data/layout';
@@ -119,10 +119,10 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
       ? { position: plotAt(state, crop.id, readyPlot), label: 'Harvest' }
       : null;
   }
-  if (state.office.vault > 0) return { position: OFFICE.vaultCollect, label: 'Collect vault cash' };
+  if (state.office.vault > 0) return { position: officeAt(state).vaultCollect, label: 'Collect vault cash' };
   if (state.tutorialStep === 5) {
     if (state.office.accountant.carrying)
-      return { position: OFFICE.vaultCollect, label: 'Cash on its way' };
+      return { position: officeAt(state).vaultCollect, label: 'Cash on its way' };
     return { position: GAME_CONFIG.storeCash, label: 'Collect cash' };
   }
   if (state.career.pinnedGoal) return null;

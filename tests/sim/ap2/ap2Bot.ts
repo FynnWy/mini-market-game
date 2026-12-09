@@ -1,5 +1,6 @@
 /**
- * Headless bot for the AP2 department economy on the production engine. It follows
+ * Headless bot for the AP2 department economy on the production engine (AP4 markets too: there
+ * it picks at the pallets instead of harvesting and loading processors, see `supplySpot`). It follows
  * tests/sim/marketBot.ts (harvest → stock → serve → collect → invest, same steering and supply
  * rules) with three differences:
  *
@@ -26,7 +27,9 @@ import { GAME_CONFIG } from '../../../src/game/data/gameConfig';
 import { farmSpot, machineSpot, standSpot, trashPosition } from '../../../src/game/data/layout';
 import { AP2_MILESTONES } from '../../../src/game/data/laterGoals';
 import { MACHINES } from '../../../src/game/data/machines';
-import { OFFICE } from '../../../src/game/data/office';
+import { officeAt } from '../../../src/game/data/office';
+import { AP4_PICKS } from '../../../src/game/data/ap4Layout';
+import { palletReserved } from '../../../src/game/systems/SupplySystem';
 import { PRODUCTS, plotCount } from '../../../src/game/data/products';
 import {
   UPGRADES,
@@ -40,7 +43,7 @@ import { orderedQueue } from '../../../src/game/systems/CustomerSystem';
 import type { GameEngine } from '../../../src/game/systems/GameEngine';
 import { itemCount } from '../../../src/game/systems/InventorySystem';
 import { walkRoute } from '../../../src/game/systems/Navigation';
-import type { PlayerInput, ProductId, UpgradeId, Vec2 } from '../../../src/game/types';
+import type { GameEvent, PlayerInput, ProductId, UpgradeId, Vec2 } from '../../../src/game/types';
 
 const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -102,8 +105,8 @@ export interface Ap2BotOptions {
   qualityBulk?: BulkMode;
   /** false: claim only the shared chapter goals, never the AP2 department goals. */
   claimGoals?: boolean;
-  /** Called after every engine step. */
-  onStep?: (engine: GameEngine) => void;
+  /** Called after every engine step with the step's events. */
+  onStep?: (engine: GameEngine, events: readonly GameEvent[]) => void;
 }
 
 export interface Ap2BotReport {
@@ -180,9 +183,14 @@ export function playAp2Market({
   const tillLoad = () =>
     orderedQueue(state).filter((customer) => ['QUEUEING', 'PAYING'].includes(customer.state))
       .length;
+  // AP4: goods come from the pallets only.
+  const onPallet = (id: ProductId) =>
+    state.supply ? state.supply.stock[id] - palletReserved(state, id) : 0;
   const fetchable = (id: ProductId) =>
-    state.farms[id].plots.some((plot) => plot.ready > 0) ||
-    MACHINES.some((machine) => machine.output === id && state.machines[machine.id].output > 0);
+    state.supply
+      ? onPallet(id) > 0
+      : state.farms[id].plots.some((plot) => plot.ready > 0) ||
+        MACHINES.some((machine) => machine.output === id && state.machines[machine.id].output > 0);
   let helping: ProductId | 'till' = 'till';
   // The accountant carries register cash to the vault; fetch it once it adds up to a real step
   // towards the next purchase. The vault pays once per visit, like the piles.
@@ -190,7 +198,7 @@ export function playAp2Market({
     if (!invest) return null;
     if (state.office.vault >= Math.max(200, goalCost * 0.5)) vaultTrip = true;
     if (vaultTrip && (state.office.vault === 0 || !state.office.collectionArmed)) vaultTrip = false;
-    return vaultTrip ? OFFICE.vaultCollect : null;
+    return vaultTrip ? officeAt(state).vaultCollect : null;
   };
 
   // Help where the line is longest; stay unless the other line is clearly longer.
@@ -282,9 +290,20 @@ export function playAp2Market({
         state.machines[m.id].output > 0 &&
         needs(m.output) > 0,
     );
+    // AP4: the fullest-needed pallet with goods to take, dearest first.
+    const pallet = state.supply
+      ? state.unlockedProducts
+          .filter((id) => onPallet(id) > 0 && needs(id) > 0)
+          .sort(
+            (a, b) =>
+              PRODUCTS.find((p) => p.id === b)!.sellingPrice -
+              PRODUCTS.find((p) => p.id === a)!.sellingPrice,
+          )[0]
+      : undefined;
     if (!carried && !roomLeft) return trashPosition(state);
     if (!carried) harvesting = true;
-    if ((!crop && !output) || !roomLeft) harvesting = false;
+    if ((!crop && !output && !pallet) || !roomLeft) harvesting = false;
+    if (harvesting && pallet) return AP4_PICKS[pallet];
     if (harvesting && output) return machineSpot(state, output);
     if (harvesting && crop) {
       const plot = state.farms[crop.id].plots.findIndex((entry) => entry.ready > 0);
@@ -411,6 +430,14 @@ export function playAp2Market({
           !state.farms[product.id].plots.some((plot) => plot.ready > 0)
         )
           wanted.add(product.plotUpgrade);
+        // AP4: an empty pallet behind an empty stand asks for delivery rate.
+        if (
+          state.supply &&
+          customer.state === 'WAITING_FOR_PRODUCT' &&
+          state.shelves[product.id] === 0 &&
+          state.supply.stock[product.id] === 0
+        )
+          wanted.add('machineSpeed');
       }
     }
     // A seller (and speed) where the line is long, or where a line waits while the sellers
@@ -618,8 +645,8 @@ export function playAp2Market({
       invest_();
     }
     engine.update(stepMs, steer(target));
-    engine.drainEvents();
-    onStep?.(engine);
+    const events = engine.drainEvents();
+    onStep?.(engine, events);
     mark(`level:${playerLevel(state.xp)}`);
   }
   return { purchases, timeline, rewards };

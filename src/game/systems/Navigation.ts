@@ -1,14 +1,22 @@
-import { VAULT_DOOR, VAULT_RESTRICTED, type VaultAccess } from '../data/office';
+import { vaultAuthorized, vaultDoorAt, vaultRestrictedAt, type VaultAccess } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { geometryKey, layoutSolids } from '../data/layout';
+import { geometryKey, layoutSolids, supermarketLayout, type WalkAudience } from '../data/layout';
+import { ap4DeparturePath, ap4LeaveApron } from '../data/ap4Layout';
 import { crossesRect } from '../data/worldLayout';
 import type { Rect } from '../data/worldLayout';
-import type { GameState, Vec2 } from '../types';
+import type { CustomerData, GameState, Vec2 } from '../types';
 
 const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 type Graph = { solids: Rect[]; nodes: Vec2[]; edges: number[][] };
 let topologyKey = '';
-const cached = new Map<boolean, Graph>();
+/**
+ * One graph per kind of walker: shoppers and staff differ in layout 8 (the receiving room), the
+ * vault's authorized visitors everywhere. Keys: `<audience>|<vault>`.
+ */
+const cached = new Map<string, Graph>();
+/** Shoppers, thieves and police walk as customers; everyone else as staff. */
+export const audienceOf = (access: VaultAccess): WalkAudience =>
+  access === 'public' ? 'customers' : 'staff';
 function graph(state: GameState, access: VaultAccess) {
   // Every geometry input, the layout version included: Flight and AP1 engines can share
   // this module, and a stand or wall that appears must never be missing from the graph.
@@ -17,10 +25,16 @@ function graph(state: GameState, access: VaultAccess) {
     cached.clear();
     topologyKey = key;
   }
-  const authorized = access !== 'public';
-  const previous = cached.get(authorized);
+  const authorized = vaultAuthorized(access);
+  // Layouts 6 and 7: shoppers and staff share solids, so they share a graph.
+  const audience = supermarketLayout(state) ? audienceOf(access) : 'staff';
+  const cacheKey = `${audience}|${authorized}`;
+  const previous = cached.get(cacheKey);
   if (previous) return previous;
-  const solids = [...layoutSolids(state), ...(authorized ? [] : [VAULT_RESTRICTED])];
+  const solids = [
+    ...layoutSolids(state, audience),
+    ...(authorized ? [] : [vaultRestrictedAt(state)]),
+  ];
   const nodes = solids
     .flatMap((r) => [
       { x: r.left - 10, y: r.top - 10 },
@@ -44,7 +58,7 @@ function graph(state: GameState, access: VaultAccess) {
         edges[b].push(a);
       }
   const result = { solids, nodes, edges };
-  cached.set(authorized, result);
+  cached.set(cacheKey, result);
   return result;
 }
 export function canStand(state: GameState, p: Vec2, access: VaultAccess = 'public'): boolean {
@@ -164,9 +178,25 @@ export function exitRoute(state: GameState, from: Vec2): Vec2[] {
   ];
 }
 
+/**
+ * A shopper's LEAVING route. Layout 8: from where it stands to the apron of the exit behind
+ * `lane` (null: no purchase, the entrance), out through that door, along the sidewalk to its
+ * bay's aisle head and down to its curb. Elsewhere, and for a shopper without a bay, exitRoute.
+ */
+export function leaveRoute(state: GameState, customer: CustomerData, lane: number | null): Vec2[] {
+  if (!supermarketLayout(state) || customer.bay === undefined) return exitRoute(state, customer);
+  const apron = ap4LeaveApron(lane);
+  const inside = walkRoute(state, customer, apron);
+  return [...(inside.length ? inside : [apron]), ...ap4DeparturePath(lane, customer.bay)];
+}
+
 /** Access remains enforced even while an authorized visitor holds the door open. */
-export const vaultAccessAllows = (from: Vec2, to: Vec2, access: VaultAccess = 'public'): boolean =>
-  access !== 'public' || !crossesRect(from, to, VAULT_RESTRICTED);
+export const vaultAccessAllows = (
+  from: Vec2,
+  to: Vec2,
+  access: VaultAccess = 'public',
+  state: Pick<GameState, 'layoutVersion'> = { layoutVersion: 6 },
+): boolean => vaultAuthorized(access) || !crossesRect(from, to, vaultRestrictedAt(state));
 export const clearMovement = (
   state: GameState,
   from: Vec2,
@@ -174,7 +204,7 @@ export const clearMovement = (
   access: VaultAccess,
 ): boolean =>
   clearWalk(state, from, to, access) &&
-  (state.office.doorOpen >= 0.95 || !crossesRect(from, to, VAULT_DOOR.barrier));
+  (state.office.doorOpen >= 0.95 || !crossesRect(from, to, vaultDoorAt(state).barrier));
 
 /** Old saved routes must not bypass the new secure room or strand an existing visitor. */
 export function secureVaultVisitors(state: GameState): void {
@@ -183,12 +213,18 @@ export function secureVaultVisitors(state: GameState): void {
     ...state.workers,
     ...[state.security.thief, state.security.police].filter((a): a is NonNullable<typeof a> => !!a),
   ]) {
-    const inside = !vaultAccessAllows(actor, actor);
+    const worker = state.workers.some((w) => w === actor);
+    const access: VaultAccess = worker ? 'staff' : 'public';
+    const inside = !vaultAccessAllows(actor, actor, access, state);
     const destination = actor.path.at(-1) ?? state.workers.find((w) => w === actor)?.target;
     const unsafe =
-      inside || actor.path.some((p, i) => !vaultAccessAllows(i ? actor.path[i - 1] : actor, p));
+      inside ||
+      actor.path.some(
+        (p, i) => !vaultAccessAllows(i ? actor.path[i - 1] : actor, p, access, state),
+      );
     if (!unsafe) continue;
-    if (inside) Object.assign(actor, { x: VAULT_DOOR.x, y: VAULT_DOOR.y - 60 });
-    actor.path = destination ? walkRoute(state, actor, destination) : [];
+    const door = vaultDoorAt(state);
+    if (inside) Object.assign(actor, { x: door.x, y: door.y - 60 });
+    actor.path = destination ? walkRoute(state, actor, destination, access) : [];
   }
 }

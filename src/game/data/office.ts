@@ -2,6 +2,7 @@ import type { GameState, OfficeState, Vec2 } from '../types';
 import type { Rect } from './worldLayout';
 import { priceMultiplier } from './upgrades';
 import { ap2AccountantFactor } from './departmentEconomy';
+import { AP4_LAYOUT, AP4_OFFICE_SHIFT } from './ap4Layout';
 
 export const OFFICE = {
   bounds: { left: -780, right: 20, top: 220, bottom: 1080 },
@@ -107,13 +108,15 @@ export const accountantCapacity = (state: GameState): number => {
 };
 export const accountantSpeed = (state: GameState): number =>
   140 * (1 + Math.max(0, state.upgrades.accountant - 1) * 0.025);
-export function createOfficeState(): OfficeState {
+export function createOfficeState(
+  state: Pick<GameState, 'layoutVersion'> = { layoutVersion: 6 },
+): OfficeState {
   return {
     vault: 0,
     doorOpen: 0,
     collectionArmed: true,
     accountant: {
-      ...OFFICE.accountantSeat,
+      ...officeAt(state).accountantSeat,
       phase: 'DESK',
       carrying: 0,
       target: null,
@@ -124,7 +127,15 @@ export function createOfficeState(): OfficeState {
   };
 }
 
-export type VaultAccess = 'public' | 'manager' | 'accountant';
+/**
+ * Who walks: `public` (shoppers, thieves, police) and `staff` (workers) stay out of the vault;
+ * the manager and the accountant may enter it. In layout 8 everyone but `public` may also enter
+ * the receiving room (Navigation keeps a separate graph for each).
+ */
+export type VaultAccess = 'public' | 'staff' | 'manager' | 'accountant';
+/** May this walker enter the vault? */
+export const vaultAuthorized = (access: VaultAccess): boolean =>
+  access === 'manager' || access === 'accountant';
 export const VAULT_DOOR = {
   x: -150,
   y: 700,
@@ -133,8 +144,76 @@ export const VAULT_DOOR = {
   barrier: { left: -210, right: -90, top: 690, bottom: 710 },
 } as const;
 export const VAULT_RESTRICTED: Rect = { left: -320, right: 30, top: 690, bottom: 1090 };
-export const nearVaultDoor = (p: Vec2): boolean =>
-  Math.abs(p.x - VAULT_DOOR.x) <= 100 && Math.abs(p.y - VAULT_DOOR.y) <= 125;
+
+/**
+ * The office in a layout. Layout 8 (AP4) moves the whole office east with the hall's west wall
+ * (`AP4_OFFICE_SHIFT`), so every walk inside it and from its door stays as long as before;
+ * layouts 6 and 7 keep the constants above.
+ */
+type OfficeLayout = {
+  shift: number;
+  spots: typeof OFFICE;
+  walls: Rect[];
+  furniture: Rect[];
+  vaultDoor: typeof VAULT_DOOR;
+  vaultRestricted: Rect;
+};
+const shiftRect = (rect: Rect, dx: number): Rect => ({
+  ...rect,
+  left: rect.left + dx,
+  right: rect.right + dx,
+});
+function officeLayout(shift: number): OfficeLayout {
+  const point = <T extends Vec2>(p: T): T => ({ ...p, x: p.x + shift });
+  const spots = Object.fromEntries(
+    Object.entries(OFFICE).map(([key, value]) => [
+      key,
+      typeof value !== 'object' ? value : 'left' in value ? shiftRect(value, shift) : point(value),
+    ]),
+  ) as unknown as typeof OFFICE;
+  return {
+    shift,
+    spots,
+    walls: OFFICE_WALLS.map((rect) => shiftRect(rect, shift)),
+    furniture: OFFICE_FURNITURE.map((rect) => shiftRect(rect, shift)),
+    vaultDoor: {
+      ...VAULT_DOOR,
+      x: VAULT_DOOR.x + shift,
+      barrier: shiftRect(VAULT_DOOR.barrier, shift),
+    } as typeof VAULT_DOOR,
+    vaultRestricted: shiftRect(VAULT_RESTRICTED, shift),
+  };
+}
+const OFFICE_LAYOUTS = { flight: officeLayout(0), ap4: officeLayout(AP4_OFFICE_SHIFT) };
+const officeLayoutOf = (state: Pick<GameState, 'layoutVersion'>): OfficeLayout =>
+  state.layoutVersion === AP4_LAYOUT ? OFFICE_LAYOUTS.ap4 : OFFICE_LAYOUTS.flight;
+/** How far the office stands east of its layout-6/7 place: 0, or 240 in layout 8. */
+export const officeShift = (state: Pick<GameState, 'layoutVersion'>): number =>
+  officeLayoutOf(state).shift;
+/** Office stations (`OFFICE`) in this state's layout. */
+export const officeAt = (state: Pick<GameState, 'layoutVersion'>): typeof OFFICE =>
+  officeLayoutOf(state).spots;
+export const officeWallsAt = (state: Pick<GameState, 'layoutVersion'>): readonly Rect[] =>
+  officeLayoutOf(state).walls;
+export const officeFurnitureAt = (state: Pick<GameState, 'layoutVersion'>): readonly Rect[] =>
+  officeLayoutOf(state).furniture;
+export const vaultDoorAt = (state: Pick<GameState, 'layoutVersion'>): typeof VAULT_DOOR =>
+  officeLayoutOf(state).vaultDoor;
+export const vaultRestrictedAt = (state: Pick<GameState, 'layoutVersion'>): Rect =>
+  officeLayoutOf(state).vaultRestricted;
+/** An office point given in layout-6/7 coordinates, in this state's layout. */
+export const officePoint = (state: Pick<GameState, 'layoutVersion'>, p: Vec2): Vec2 => ({
+  x: p.x + officeShift(state),
+  y: p.y,
+});
+
+export const nearVaultDoor = (
+  p: Vec2,
+  state: Pick<GameState, 'layoutVersion'> = { layoutVersion: 6 },
+): boolean => {
+  const door = vaultDoorAt(state);
+  return Math.abs(p.x - door.x) <= 100 && Math.abs(p.y - door.y) <= 125;
+};
 export const vaultDoorRequested = (state: GameState): boolean =>
-  nearVaultDoor(state.player) ||
-  (state.upgrades.accountant > 0 && nearVaultDoor(state.office.accountant));
+  nearVaultDoor(state.player, state) ||
+  (state.upgrades.accountant > 0 && nearVaultDoor(state.office.accountant, state));

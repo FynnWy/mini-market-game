@@ -1,4 +1,4 @@
-import { OFFICE } from '../data/office';
+import { officeAt } from '../data/office';
 import { CASH_POINTS, cashPointOpen } from '../data/cashPoints';
 import { GAME_CONFIG } from '../data/gameConfig';
 import type { GameEvent, GameState } from '../types';
@@ -14,8 +14,8 @@ export class CashCollectionSystem {
     if (!Number.isFinite(deltaMs) || deltaMs < 0) return;
     const vault = this.state.office;
     const distanceToVault = Math.hypot(
-      this.state.player.x - OFFICE.vaultCollect.x,
-      this.state.player.y - OFFICE.vaultCollect.y,
+      this.state.player.x - officeAt(this.state).vaultCollect.x,
+      this.state.player.y - officeAt(this.state).vaultCollect.y,
     );
     if (distanceToVault > GAME_CONFIG.cashCollectRadius + 25) vault.collectionArmed = true;
     if (distanceToVault <= GAME_CONFIG.cashCollectRadius && vault.collectionArmed) {
@@ -28,7 +28,7 @@ export class CashCollectionSystem {
           type: 'money',
           cashPickup: { amount, source: 'vault' },
           text: `Collected $${amount} from vault`,
-          ...OFFICE.vaultCollect,
+          ...officeAt(this.state).vaultCollect,
         });
       }
     }

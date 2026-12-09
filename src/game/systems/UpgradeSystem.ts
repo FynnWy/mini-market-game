@@ -2,7 +2,12 @@ import { GAME_CONFIG } from '../data/gameConfig';
 import { departmentExtraStock } from '../data/departments';
 import { ap2ExtraStock, syncAp2Departments } from '../data/departmentEconomy';
 import { PRODUCTS, emptyItems } from '../data/products';
-import { helperHubPosition, upgradeFeedbackPosition } from '../data/layout';
+import {
+  helperHome,
+  helperHubPosition,
+  supermarketLayout,
+  upgradeFeedbackPosition,
+} from '../data/layout';
 import {
   UPGRADES,
   upgradeById,
@@ -42,7 +47,13 @@ export function syncWorkers(state: GameState): void {
   const desired = Math.min(upgradeById('helpers').maxLevel, state.upgrades.helpers);
   while (state.workers.length < desired) {
     const id = Math.max(0, ...state.workers.map((worker) => worker.id)) + 1;
-    state.workers.push(createWorker(id, helperHubPosition(state)));
+    const worker = createWorker(id, helperHubPosition(state));
+    // Layout 8: two rows of ten along the start bay, clear of the pallet places.
+    if (supermarketLayout(state)) {
+      Object.assign(worker, helperHome(state, id));
+      worker.target = helperHome(state, id);
+    }
+    state.workers.push(worker);
   }
 }
 

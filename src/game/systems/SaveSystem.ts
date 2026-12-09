@@ -17,6 +17,11 @@ import { MACHINES } from '../data/machines';
 import { CASH_POINTS, cashPointOpen } from '../data/cashPoints';
 import { UPGRADES, checkoutDuration, upgradeById, upgradePrerequisitesMet } from '../data/upgrades';
 import type {
+  Ap4Conversion,
+  Ap4GoodsMove,
+  Ap4LevelCredit,
+  MachineId,
+  ProductId,
   CustomerData,
   CustomerState,
   DriveThroughOrder,
@@ -38,19 +43,35 @@ import {
   COMPACT_LAYOUT,
   FLIGHT_LAYOUT,
   PARKING_BAYS,
+  helperHome,
   helperHubPosition,
   openCheckoutLanes,
+  supermarketLayout,
 } from '../data/layout';
+import { AP4_LAYOUT, ap4UpgradeLimit } from '../data/ap4Layout';
+import { createSupplyState, palletCapacity } from '../data/supplyEconomy';
 import { migrateLayout } from './migrateLayout';
 import { createCareer, REGULARS } from '../data/career';
+import { importAp2Market } from './Ap4Import';
 import { validateCareer, workerPriority } from './validateCareer';
 
-/** Which saves a SaveSystem and validateSave accept: Flight/AP1 (versions 1–2) or AP2 (3). */
-export type SaveEconomy = 'flight' | 'ap2';
+/**
+ * Which saves a SaveSystem and validateSave accept: Flight/AP1 (versions 1–2), AP2 (3) or
+ * AP4 (4).
+ */
+export type SaveEconomy = 'flight' | 'ap2' | 'ap4';
+/**
+ * The AP4 test build's storage key (docs/AP4A_LAYOUT_SUPPLY_CONTRACT.md §7.1), with `.backup`,
+ * `.recovery` and `.import-source` beside it. Nothing reads or writes it until the AP4 build
+ * is wired (AP4D); Flight, AP1 and AP2 keys do not change.
+ */
+export const AP4_SAVE_KEY = 'mini-market-manager.save.v1.ap4';
 
 /**
  * A new market. `'ap2'` makes an AP2 market: save version 3 with the department economy, its
- * departments at quality 1 and no Premium brand. It must run on an AP2 engine.
+ * departments at quality 1 and no Premium brand. It must run on an AP2 engine. `'ap4'` makes
+ * an AP4 market: save version 4, the AP2 economy on layout 8 with central supply, no fields
+ * and no machines, and a full tomato pallet. It must run on an AP4 engine.
  */
 export function createInitialState(economy: SaveEconomy = 'flight'): GameState {
   const state: GameState = {
@@ -136,13 +157,25 @@ export function createInitialState(economy: SaveEconomy = 'flight'): GameState {
     driveThroughServed: 0,
     departments: createDepartments(),
   };
-  if (economy === 'ap2') {
-    state.version = 3;
-    state.economy = 'ap2';
+  if (economy === 'ap2' || economy === 'ap4') {
+    state.version = economy === 'ap4' ? 4 : 3;
+    state.economy = economy;
     state.economyRevision = ECONOMY_REVISION;
     state.ap2 = createAp2State();
   }
+  if (economy === 'ap4') {
+    state.layoutVersion = AP4_LAYOUT;
+    // No fields: every product is delivered (contract §4.3).
+    for (const { id } of PRODUCTS) {
+      state.farms[id].ready = 0;
+      for (const plot of state.farms[id].plots) plot.ready = 0;
+    }
+    state.supply = createSupplyState();
+    state.office = createOfficeState(state);
+  }
   applyUpgradeEffects(state);
+  // The start pallet is full, so the first sales never wait for delivery (contract §4.2).
+  if (state.supply) state.supply.stock.tomato = palletCapacity(state, 'tomato');
   return state;
 }
 
@@ -179,6 +212,71 @@ const point = (value: unknown, fallback: Vec2, outside = false): Vec2 => {
   };
 };
 
+const UPGRADE_IDS = new Set<string>(UPGRADES.map(({ id }) => id));
+const PRODUCT_IDS = new Set<string>(PRODUCTS.map(({ id }) => id));
+const GOODS_SOURCES = new Set(['farm', 'machineInput', 'machineBatch', 'machineOutput']);
+
+/** The one-time import summary, as written by importAp2Market; anything else is dropped. */
+function restoreConversion(value: unknown): Ap4Conversion | undefined {
+  const raw = object(value);
+  if (raw.source !== 'ap2' || raw.creditBasis !== 'reconstructed-from-cost-function')
+    return undefined;
+  const levels: Ap4LevelCredit[] = (Array.isArray(raw.levels) ? raw.levels : [])
+    .slice(0, UPGRADES.length)
+    .map(object)
+    .filter((entry) => UPGRADE_IDS.has(entry.id as string))
+    .map((entry) => ({
+      id: entry.id as UpgradeId,
+      from: integer(entry.from),
+      to: integer(entry.to),
+      amount: integer(entry.amount),
+    }));
+  const goods: Ap4GoodsMove[] = (Array.isArray(raw.goods) ? raw.goods : [])
+    .slice(0, 256)
+    .map(object)
+    .filter(
+      (entry) =>
+        GOODS_SOURCES.has(entry.from as string) && PRODUCT_IDS.has(entry.product as string),
+    )
+    .map((entry) => ({
+      from: entry.from as Ap4GoodsMove['from'],
+      ...(MACHINES.some(({ id }) => id === entry.machine)
+        ? { machine: entry.machine as MachineId }
+        : {}),
+      product: entry.product as ProductId,
+      amount: integer(entry.amount),
+    }));
+  return {
+    source: 'ap2',
+    sourceElapsed: number(raw.sourceElapsed),
+    credit: integer(raw.credit),
+    creditBasis: 'reconstructed-from-cost-function',
+    levels,
+    goods,
+  };
+}
+
+/**
+ * AP4 pallets. Stock may exceed capacity after a return or an import, so it is kept as saved
+ * (refill pauses until it is below capacity again); only listed products hold stock.
+ */
+function restoreSupply(value: unknown, state: GameState): void {
+  const raw = object(value);
+  const supply = createSupplyState();
+  const stock = object(raw.stock);
+  const refill = object(raw.refill);
+  for (const { id } of PRODUCTS) {
+    if (!state.unlockedProducts.includes(id)) continue;
+    supply.stock[id] = integer(stock[id]);
+    supply.refill[id] =
+      supply.stock[id] < palletCapacity(state, id) ? number(refill[id], 0, 1 - 1e-9) : 0;
+  }
+  supply.delivered = integer(raw.delivered);
+  const conversion = restoreConversion(raw.conversion);
+  if (conversion) supply.conversion = conversion;
+  state.supply = supply;
+}
+
 /**
  * Is `raw` a market this economy may load or save? Flight Edition/AP1 builds take versions 1
  * and 2 without AP2 data only; the AP2 build takes only version 3 AP2 markets with their AP2
@@ -191,9 +289,12 @@ export function saveMatchesEconomy(value: unknown, economy: SaveEconomy): boolea
     return (
       (raw.version === 1 || raw.version === 2) && raw.economy === undefined && raw.ap2 === undefined
     );
+  // AP4 (version 4) also needs layout 8 and its supply block; the AP2 build refuses it.
+  const ap4 = economy === 'ap4';
   return (
-    raw.version === 3 &&
-    raw.economy === 'ap2' &&
+    raw.version === (ap4 ? 4 : 3) &&
+    raw.economy === economy &&
+    (!ap4 || (raw.layoutVersion === AP4_LAYOUT && Object.keys(object(raw.supply)).length > 0)) &&
     Object.keys(object(raw.ap2)).length > 0 &&
     typeof raw.economyRevision === 'number' &&
     Number.isSafeInteger(raw.economyRevision) &&
@@ -210,17 +311,26 @@ export function saveMatchesEconomy(value: unknown, economy: SaveEconomy): boolea
 export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): GameState | null {
   const raw = object(value);
   if (!saveMatchesEconomy(raw, economy)) return null;
-  const ap2 = economy === 'ap2';
+  const ap4 = economy === 'ap4';
+  const ap2 = economy === 'ap2' || ap4;
   const state = createInitialState(economy);
   // Layout 6 and 7 saves keep their layout here; the engine moves a save to its own layout
-  // once (GameEngine constructor). Older saves are moved onto layout 6 below.
+  // once (GameEngine constructor). Older saves are moved onto layout 6 below. AP4 saves are
+  // always on layout 8 (saveMatchesEconomy).
   const legacyLayout = !(
-    raw.layoutVersion === FLIGHT_LAYOUT || raw.layoutVersion === COMPACT_LAYOUT
+    raw.layoutVersion === FLIGHT_LAYOUT ||
+    raw.layoutVersion === COMPACT_LAYOUT ||
+    (ap4 && raw.layoutVersion === AP4_LAYOUT)
   );
   if (raw.layoutVersion === COMPACT_LAYOUT) state.layoutVersion = COMPACT_LAYOUT;
   const upgrades = object(raw.upgrades);
   for (const upgrade of UPGRADES)
-    state.upgrades[upgrade.id] = integer(upgrades[upgrade.id], 0, upgrade.maxLevel);
+    state.upgrades[upgrade.id] = integer(
+      upgrades[upgrade.id],
+      0,
+      // AP4: listing ids keep level 1, retired plot ids none (contract §6.1).
+      Math.min(upgrade.maxLevel, (ap4 ? ap4UpgradeLimit(upgrade.id) : null) ?? upgrade.maxLevel),
+    );
   // Before the flight edition every market owned one free chicken nest. Its first
   // purchase now opens the egg stand, so older saves keep exactly their nest count.
   if (!(Number(raw.layoutVersion) >= 6))
@@ -307,7 +417,8 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
       ? integer(shelves[product.id], 0, state.shelfCapacities[product.id])
       : 0;
     const farm = object(farms[product.id]);
-    const owned = plotCount(state, product.id);
+    // AP4 markets have no fields; their goods are on the pallets.
+    const owned = ap4 ? 0 : plotCount(state, product.id);
     const plots = Array.from({ length: product.maxPlots }, (_, index) => {
       const original = Array.isArray(farm.plots)
         ? object(farm.plots[index])
@@ -327,7 +438,8 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
   }
   const rawMachines = object(raw.machines);
   for (const machine of MACHINES) {
-    if (state.upgrades[machine.upgrade] < 1) continue;
+    // AP4 markets build no processors: their unlock ids only list the output.
+    if (ap4 || state.upgrades[machine.upgrade] < 1) continue;
     const stored = object(rawMachines[machine.id]);
     const output = integer(stored.output, 0, machine.bufferCapacity);
     const processing = integer(
@@ -353,7 +465,10 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
     const id = index + 1;
     const original = object(rawWorkers.find((entry) => object(entry).id === id));
     const hub = helperHubPosition(state);
-    const position = point(original, { x: hub.x + index * 25, y: hub.y });
+    const position = point(
+      original,
+      supermarketLayout(state) ? helperHome(state, id) : { x: hub.x + index * 25, y: hub.y },
+    );
     const basket = emptyItems();
     const storedBasket = object(original.basket);
     let room = workerCapacity;
@@ -376,6 +491,7 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
       priority: workerPriority(original.priority, state),
     };
   });
+  if (ap4) restoreSupply(raw.supply, state);
   const states: CustomerState[] = [
     'ENTERING',
     'MOVING_TO_SHELF',
@@ -687,9 +803,11 @@ export class SaveSystem {
     if (!saveMatchesEconomy(state, this.economy)) {
       this.status = 'invalid';
       this.lastError =
-        this.economy === 'ap2'
-          ? 'This market has no departments; it was not saved over the department market.'
-          : 'This market uses departments; it was not saved over this market.';
+        this.economy === 'ap4'
+          ? 'This market has no central supply; it was not saved over the supply market.'
+          : this.economy === 'ap2'
+            ? 'This market has no departments; it was not saved over the department market.'
+            : 'This market uses departments; it was not saved over this market.';
       return false;
     }
     try {
@@ -765,10 +883,15 @@ export class SaveSystem {
       !Number.isFinite(candidate.money)
     )
       throw new Error('This is not a complete KurdMart backup. Your market has not changed.');
-    const result = validateSave(candidate, this.economy);
+    // AP4: an AP2 backup is copied into a new AP4 market (explicit import, contract §7.2); its
+    // conversion summary is in `supply.conversion` for the confirmation.
+    const result =
+      this.economy === 'ap4' && saveMatchesEconomy(candidate, 'ap2')
+        ? importAp2Market(candidate)
+        : validateSave(candidate, this.economy);
     if (!result)
       throw new Error(
-        this.economy === 'ap2' && saveMatchesEconomy(candidate, 'flight')
+        this.economy !== 'flight' && saveMatchesEconomy(candidate, 'flight')
           ? 'This backup is from a market without departments. Your market has not changed.'
           : 'This backup version is not supported. Your market has not changed.',
       );
@@ -778,21 +901,70 @@ export class SaveSystem {
   restore(text: string): boolean {
     try {
       const state = this.previewImport(text);
-      const previous = this.repository.read();
-      if (previous && !this.protectOriginal) {
-        // Keep pre-import recovery separate from rolling autosave backups.
-        if (this.repository.backupRecovery) this.repository.backupRecovery(previous);
-        else this.repository.backup?.(previous);
-      }
-      this.repository.write(JSON.stringify(state));
-      this.protectOriginal = false;
-      this.status = 'saved';
-      this.lastError = null;
+      this.replaceWith(state, this.importsAp2(text) ? text : null);
       return true;
     } catch (error) {
       this.lastError = error instanceof Error ? error.message : 'The backup could not be restored.';
       return false;
     }
+  }
+
+  /**
+   * AP4 only: copy the AP2 market stored in `source` into this AP4 save (the first-run choice
+   * "copy my AP2 test market", contract §7.2). `source` is only read, so the AP2 save, its
+   * backup and its recovery copy stay byte-identical; the copied text is kept as this save's
+   * import source. Running it again replaces the AP4 market with a fresh copy: the credit is
+   * never added twice. Returns the new market, or null (lastError says why).
+   */
+  importFrom(source: Pick<SaveRepository, 'read'>): GameState | null {
+    if (this.economy !== 'ap4') {
+      this.lastError = 'Only the supply market copies another market.';
+      return null;
+    }
+    try {
+      const text = source.read();
+      const state = text ? importAp2Market(JSON.parse(text) as unknown) : null;
+      if (!text || !state) throw new Error('There is no department market to copy.');
+      this.replaceWith(state, text);
+      return state;
+    } catch (error) {
+      this.lastError =
+        error instanceof SyntaxError
+          ? 'The department market could not be read. Nothing has changed.'
+          : error instanceof Error
+            ? error.message
+            : 'The department market could not be copied.';
+      return null;
+    }
+  }
+
+  /** AP4: is this backup an AP2 market that restore copies into a new AP4 market? */
+  private importsAp2(text: string): boolean {
+    if (this.economy !== 'ap4') return false;
+    try {
+      const envelope = object(JSON.parse(text));
+      return saveMatchesEconomy(
+        envelope.format === 'KurdMart-backup' ? object(envelope.game) : envelope,
+        'ap2',
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** Writes a whole new market, keeping the one it replaces as the recovery copy. */
+  private replaceWith(state: GameState, importSource: string | null): void {
+    const previous = this.repository.read();
+    if (previous && !this.protectOriginal) {
+      // Keep pre-import recovery separate from rolling autosave backups.
+      if (this.repository.backupRecovery) this.repository.backupRecovery(previous);
+      else this.repository.backup?.(previous);
+    }
+    if (importSource !== null) this.repository.writeImportSource?.(importSource);
+    this.repository.write(JSON.stringify(state));
+    this.protectOriginal = false;
+    this.status = 'saved';
+    this.lastError = null;
   }
 
   previousBackup(): string | null {

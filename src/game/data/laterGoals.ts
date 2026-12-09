@@ -4,6 +4,7 @@
  * policy; Arabic and Sorani fall back to English through t(). Earlier goals in career.ts keep
  * their translations.
  */
+import { AP4_LATER_COPY } from './ap4Goals';
 import type { BusinessMilestone } from './career';
 import { formatMoney } from './currency';
 import {
@@ -365,7 +366,13 @@ function nextUnlock(state: GameState): GoalView | null {
       state.upgrades[entry.upgrade] === (entry.level ?? 1) - 1 &&
       upgradePrerequisitesMet(state, entry.upgrade),
   );
-  const ready = open.find((entry) => upgradeAvailable(state, entry.upgrade));
+  // AP4: the same ids list a product, from the Products tab (ap4Goals.ts).
+  const copy = (entry: (typeof LATER_UNLOCKS)[number]) => {
+    const ap4 = state.supply ? AP4_LATER_COPY[entry.upgrade] : undefined;
+    return ap4 ? { ...entry, ...ap4, manage: 'Products' } : entry;
+  };
+  const found = open.find((entry) => upgradeAvailable(state, entry.upgrade));
+  const ready = found && copy(found);
   if (ready)
     return {
       title: ready.title,
@@ -373,7 +380,7 @@ function nextUnlock(state: GameState): GoalView | null {
       upgrade: ready.upgrade,
       target: purchasePadPosition(state, ready.pad),
     };
-  const gated = open[0];
+  const gated = open[0] && copy(open[0]);
   if (!gated) return null;
   const level = requiredPlayerLevel(state, gated.upgrade);
   const orders = requiredOrders(state, gated.upgrade);
