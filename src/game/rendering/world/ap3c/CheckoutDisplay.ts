@@ -1,0 +1,250 @@
+import { Group, Mesh, Object3D, Vector3 } from 'three';
+import { formatMoney } from '../../../data/currency';
+import type { CashPointId, GameEvent, ProductId } from '../../../types';
+import { addMarketProp } from '../../MarketArt';
+import { createProduce } from '../../Models';
+import { CashPile, CHECKOUT_TRAY_HEIGHT } from '../CashVisuals';
+import { departmentArtMaterial, departmentSellerGeometry } from '../DepartmentStandArt';
+import { RewardEffects } from '../RewardEffects';
+import { block, label, material, PALETTE as C } from '../WorldKit';
+import {
+  type CheckoutItemCue,
+  type CheckoutView,
+  type LaneId,
+  type LaneOffer,
+  type LaneView,
+  type VisualOptions,
+  worldPosition,
+} from './Presentation';
+
+const laneColors = [0x318e73, 0x507fa3, 0xb2824a, 0x876b9e];
+const quietMark = material(0xdcdccb);
+const queueMarks = [0x9ecbb9, 0x92b9d0, 0xd5b47f, 0xbea6c8].map(material);
+const scanOn = material(0xa2e87a);
+const scanOff = material(0x456257);
+const HANDOFF_MS = 370;
+
+export const laneScanning = ({ servingCustomerId, staffed, playerServing, progress }: LaneView) =>
+  servingCustomerId !== null && (staffed || playerServing) && progress > 0;
+
+export function activateLaneOffer(offer: LaneOffer | null, purchase: (lane: LaneId) => void): void {
+  if (offer?.available) purchase(offer.lane);
+}
+
+class LaneDisplay {
+  readonly root = new Group();
+  readonly handoff = new Group();
+  private readonly cashier: Mesh;
+  private readonly progress: Mesh;
+  private readonly scanner: Mesh;
+  private readonly queue = new Group();
+  private readonly offerLight: Mesh;
+  private readonly items = new Map<ProductId, Group>();
+  private cue?: CheckoutItemCue;
+
+  constructor(parent: Object3D, lane: LaneView) {
+    this.root.name = `ap3c-checkout:${lane.id}`;
+    const counter = new Group();
+    counter.position.copy(worldPosition(lane.counter));
+    this.root.add(counter, this.queue, this.handoff);
+    const color = laneColors[lane.id - 1];
+    if (!addMarketProp(counter, 'till')) {
+      block(counter, 0, 0.33, 0, 0.68, 0.64, 0.81, color);
+      block(counter, 0, 0.68, 0, 0.74, 0.09, 0.91, C.cream);
+      block(counter, 0.17, 0.77, -0.22, 0.19, 0.19, 0.24, 0x314b50);
+    }
+    // A small number and a color stripe connect a counter to its queue marks.
+    block(counter, 0, 0.32, 0.426, 0.57, 0.15, 0.045, color, false);
+    const number = label(counter, String(lane.id), 0.27, 0.19, {
+      id: `ap3c-till-${lane.id}`,
+      kind: 'object',
+      mount: 'billboard',
+      background: '#255142',
+      foreground: '#fff9e6',
+    });
+    number.object.position.set(0, 1.07, 0.09);
+    this.scanner = block(counter, -0.21, 0.824, 0.08, 0.16, 0.015, 0.22, 0x456257, false);
+    this.progress = block(counter, 0, 0.755, 0.455, 0.52, 0.038, 0.025, color, false);
+    this.offerLight = block(counter, 0.3, 0.79, 0.33, 0.052, 0.057, 0.052, color, false);
+
+    this.cashier = new Mesh(departmentSellerGeometry('dairy', false), departmentArtMaterial);
+    this.cashier.name = `cashier:${lane.id}`;
+    this.root.add(this.cashier);
+    this.cashier.position.copy(worldPosition(lane.cashier));
+    this.cashier.rotation.y = Math.atan2(lane.pay.x - lane.cashier.x, lane.pay.y - lane.cashier.y);
+    this.cashier.scale.set(0.94, 1.04, 0.92);
+
+    // Empty marks are subtle. Existing shopper models provide the occupancy.
+    for (const [index, pos] of [lane.pay, ...lane.next.slice(0, 12)].entries()) {
+      const { x, z } = worldPosition(pos);
+      const mark = block(this.queue, x, 0.017, z, 0.25, 0.018, 0.075, color, false);
+      mark.userData.head = index === 0;
+      if (index && lane.id !== 1)
+        block(this.queue, x, 0.016, z + 0.13, 0.029, 0.015, 0.15, color, false);
+    }
+    parent.add(this.root);
+  }
+
+  update(lane: LaneView, time: number, options: VisualOptions): void {
+    const scanning = laneScanning(lane);
+    this.cashier.visible = lane.staffed;
+    const geometry = departmentSellerGeometry('dairy', scanning && lane.staffed);
+    if (this.cashier.geometry !== geometry) this.cashier.geometry = geometry;
+    this.scanner.material = scanning ? scanOn : scanOff;
+    this.progress.visible = scanning;
+    this.progress.scale.x = 0.52 * Math.min(1, Math.max(0, lane.progress));
+    this.offerLight.visible = lane.playerServing;
+    for (const object of this.queue.children) {
+      if (object instanceof Mesh && 'head' in object.userData)
+        object.material =
+          object.userData.head && lane.servingCustomerId !== null
+            ? scanOn
+            : lane.queued > 0
+              ? queueMarks[lane.id - 1]
+              : quietMark;
+    }
+    this.handoff.visible = false;
+    const cue = this.cue;
+    if (!cue) return;
+    if (options.reducedMotion || lane.servingCustomerId !== cue.customerId) {
+      this.cue = undefined;
+      return;
+    }
+    const progress = (time - cue.startedAt) / HANDOFF_MS;
+    if (progress >= 1) this.cue = undefined;
+    if (progress < 0 || progress >= 1 || !scanning) return;
+    const scanner = worldPosition({ x: lane.counter.x - 21, y: lane.counter.y + 8 }, 0.86);
+    const shopper = worldPosition(lane.pay, 0.43);
+    this.handoff.position.copy(scanner).lerp(shopper, progress);
+    this.handoff.position.y += (options.lowPower ? 0.09 : 0.23) * Math.sin(progress * Math.PI);
+    this.handoff.rotation.y = options.lowPower ? 0 : progress * 0.65;
+    this.handoff.visible = true;
+  }
+
+  scan(cue: CheckoutItemCue): void {
+    for (const model of this.items.values()) model.visible = false;
+    let item = this.items.get(cue.product);
+    if (!item) {
+      item = createProduce(cue.product);
+      item.scale.setScalar(1.05);
+      this.handoff.add(item);
+      this.items.set(cue.product, item);
+    }
+    item.visible = true;
+    this.cue = cue;
+  }
+}
+
+/** Only sold lane views produce counters. Offers and events are forwarded, never booked here. */
+export class CheckoutDisplay {
+  readonly root = new Group();
+  private readonly lanes = new Map<LaneId, LaneDisplay>();
+  private readonly points = new Map<CashPointId, { root: Group; pile: CashPile }>();
+  private readonly rewards: RewardEffects;
+  private readonly saleOrigin = new Vector3();
+  private readonly offerPad = new Group();
+  private readonly padFace: Mesh;
+  private readonly price;
+  private offer: LaneOffer | null = null;
+  private lastReducedMotion = false;
+
+  constructor(parent: Object3D, locale: 'de' | 'en' = 'en') {
+    this.root.name = 'ap3c-checkouts';
+    this.root.add(this.offerPad);
+    this.offerPad.name = 'ap3c-checkout-offer';
+    block(this.offerPad, 0, 0.04, 0, 0.82, 0.08, 0.62, 0x2d594d);
+    this.padFace = block(this.offerPad, 0, 0.08, 0, 0.73, 0.052, 0.53, C.green);
+    block(this.offerPad, 0, 0.118, -0.138, 0.19, 0.022, 0.145, C.cream);
+    block(this.offerPad, 0.03, 0.153, -0.148, 0.135, 0.074, 0.083, 0x36554f);
+    this.price = label(this.offerPad, locale === 'de' ? 'Kasse' : 'Till', 0.62, 0.177, {
+      id: 'ap3c-checkout-price',
+      kind: 'action',
+      mount: 'surface',
+    });
+    this.price.object.position.set(0, 0.115, 0.102);
+    this.price.object.rotation.x = -Math.PI / 2;
+    this.offerPad.visible = false;
+    this.rewards = new RewardEffects(this.root);
+    parent.add(this.root);
+  }
+
+  update(view: CheckoutView, time: number, options: VisualOptions): void {
+    if (options.reducedMotion && !this.lastReducedMotion) this.rewards.clearDeposits();
+    this.lastReducedMotion = options.reducedMotion;
+    const open = new Set(view.lanes.map(({ id }) => id));
+    for (const [id, lane] of this.lanes) {
+      if (open.has(id)) continue;
+      lane.root.visible = false;
+    }
+    for (const lane of view.lanes) {
+      let display = this.lanes.get(lane.id);
+      if (!display) {
+        display = new LaneDisplay(this.root, lane);
+        this.lanes.set(lane.id, display);
+      }
+      display.root.visible = true;
+      display.update(lane, time, options);
+    }
+    const activePoints = new Set(view.cashPoints.map(({ id }) => id));
+    for (const [id, point] of this.points) {
+      if (activePoints.has(id)) continue;
+      if (point.root.visible) this.rewards.clearDeposits(id);
+      point.root.visible = false;
+    }
+    for (const { id, position } of view.cashPoints) {
+      let point = this.points.get(id);
+      if (!point) {
+        const root = new Group();
+        root.name = `checkout-cash:${id}`;
+        block(root, 0, 0.06, 0, 0.74, 0.11, 0.57, 0x69847a);
+        const pile = new CashPile(root, `checkout-cash-stack:${id}`, {
+          base: CHECKOUT_TRAY_HEIGHT - 0.015,
+          capacity: 18,
+          columns: 2,
+          rows: 1,
+          growthUnit: 8,
+          minimumNotes: 3,
+          scale: 1.04,
+        });
+        point = { root, pile };
+        this.points.set(id, point);
+        this.root.add(root);
+      }
+      point.root.position.copy(worldPosition(position));
+      point.root.visible = true;
+    }
+
+    this.rewards.update(time, this.saleOrigin, view.cashStacks, options.reducedMotion);
+    for (const [id, point] of this.points) {
+      if (!point.root.visible) continue;
+      const { amount, lift } = this.rewards.pile(id, view.cashStacks[id].amount, time);
+      point.pile.update(amount, options.reducedMotion ? 0 : lift, options.lowPower ? 10 : 18);
+    }
+
+    this.offer = view.offer;
+    this.offerPad.visible = !!this.offer;
+    if (this.offer) {
+      this.offerPad.position.copy(worldPosition(this.offer.position));
+      this.padFace.material = material(this.offer.available ? 0x42ae74 : 0x987e5a);
+      this.price.setText(formatMoney(this.offer.cost), '#fff9e6', '#244239');
+    }
+  }
+
+  buy(purchase: (lane: LaneId) => void): void {
+    activateLaneOffer(this.offer, purchase);
+  }
+
+  scan(item: CheckoutItemCue): void {
+    const lane = this.lanes.get(item.lane);
+    if (lane?.root.visible) lane.scan(item);
+  }
+
+  sale(event: GameEvent, time: number, options: VisualOptions): void {
+    if (event.type !== 'checkout' || !event.sale || event.sale.amount <= 0) return;
+    const point = this.points.get(event.sale.cashPoint);
+    if (!point?.root.visible) return;
+    const from = worldPosition(event, 0.91);
+    const to = point.root.position.clone().add(new Vector3(0, CHECKOUT_TRAY_HEIGHT, 0));
+    this.rewards.deposit(event.sale, from, to, time, options.lowPower, options.reducedMotion);
+  }
+}

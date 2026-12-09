@@ -19,6 +19,8 @@ const EFFECT_MS = 560;
 interface StaffDisplay {
   sellers: number;
   activeServices: number;
+  activeSellers?: number;
+  slots?: readonly { seller: number | null; advancing: boolean }[];
 }
 
 interface DisplayOptions {
@@ -98,13 +100,17 @@ export class DepartmentStageDisplay {
 
   private updateSellers(staff: StaffDisplay): void {
     const sellers = Math.min(SELLER_LIMIT, staff.sellers);
-    // The first service uses the player when alone, or the first seller when accompanied.
-    const active = Math.min(sellers, staff.activeServices);
+    // AP2 revision 1 supplies only a count. AP3C supplies the actual seller for each slot.
+    let active = staff.slots === undefined ? (1 << Math.min(sellers, staff.activeServices)) - 1 : 0;
+    if (staff.slots && staff.activeSellers !== 0) {
+      for (const { seller, advancing } of staff.slots) {
+        if (advancing && seller !== null && seller >= 0 && seller < sellers) active |= 1 << seller;
+      }
+    }
     if (this.sellers === sellers && this.active === active) return;
     this.sellers = sellers;
     this.active = active;
-    this.serving.count = active;
-    this.idle.count = sellers - active;
+    this.serving.count = this.idle.count = 0;
     const stamp = this.stamp;
     const front = Math.min(4, sellers);
     for (let index = 0; index < sellers; index++) {
@@ -117,8 +123,8 @@ export class DepartmentStageDisplay {
       stamp.rotation.y = -x * 0.44;
       stamp.scale.set(0.78, rear ? 1.15 : 1.02, 0.76);
       stamp.updateMatrix();
-      if (index < active) this.serving.setMatrixAt(index, stamp.matrix);
-      else this.idle.setMatrixAt(index - active, stamp.matrix);
+      const group = active & (1 << index) ? this.serving : this.idle;
+      group.setMatrixAt(group.count++, stamp.matrix);
     }
     for (const group of [this.idle, this.serving]) {
       group.visible = group.count > 0;
