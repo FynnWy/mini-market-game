@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#e6efdc" />
+    <title>Mini Market · AP4C</title>
+    <link rel="stylesheet" href="./preview.css" />
+  </head>
+  <body>
+    <main id="scene" aria-label="Dreidimensionale Marktansicht"></main>
+    <header>
+      <span>AP4C · VISUELLER PROTOTYP</span>
+      <h1 id="title">Mini Market</h1>
+      <p id="subtitle"></p>
+    </header>
+    <section class="controls" aria-label="Ansichten">
+      <div id="actions" hidden>
+        <span id="step" aria-live="polite"></span>
+        <button id="play" type="button">Ablauf zeigen</button>
+      </div>
+      <nav aria-label="Prototyp-Szenen">
+        <button type="button" data-view="start">Start</button>
+        <button type="button" data-view="grown">Ausbau</button>
+        <button type="button" data-view="parking">Parkplatz</button>
+        <button type="button" data-view="loop">Warenweg</button>
+      </nav>
+      <p>Illustrative Testdaten · 402 × 874 Referenzansicht</p>
+    </section>
+    <script type="module" src="./preview.ts"></script>
+  </body>
+</html>
