@@ -225,6 +225,21 @@ exactly what `walkRoute` would, so it changes no walk.
 The known failure is `tests/i18n.test.ts` › "covers standalone player-facing sentences". It also
 fails on main, with an identical list.
 
+**Chromium e2e of the Flight and AP2 builds.** The run covered 10 specs:
+
+- Flight: game, purchase pads, career, progression, guide, expansion and office.
+- AP2: AP2 integration, AP2b departments and AP3C/D live.
+
+Results: 44 passed, 7 failed, 1 skipped. The 7 failures are the same, with the same messages, on
+a main `87439c1` build in this container. They are environment failures:
+
+- a tap without a touch context;
+- 419–420 draw calls against a limit of 400;
+- a missing income element in the AP2b fixtures;
+- timeouts in the level-30 Manage run.
+
+So AP4B changes nothing in these builds' behaviour.
+
 **1-h comparison, as required.** The AP4A replay gave 40.3 orders/min on layout 7 against 50.8 on
 variant B. The measured AP3C trace gave 43.8. The target is ≥ 48.2 and is provisional. The engine
 runs here gave AP2 44.5 and AP4 53.0.
