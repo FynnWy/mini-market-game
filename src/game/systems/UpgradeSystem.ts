@@ -13,6 +13,7 @@ import {
   requiredOrders,
   playerLevel,
   SHELF_COLUMNS,
+  upgradeLimit,
 } from '../data/upgrades';
 import type { GameEvent, GameState, UpgradeId, Vec2, WorkerData } from '../types';
 import { EconomySystem } from './EconomySystem';
@@ -78,7 +79,7 @@ export class UpgradeSystem {
   /** Purchase pads supply their position; menu purchases use the upgrade position. */
   purchase(id: UpgradeId, at?: Vec2): boolean {
     const upgrade = UPGRADES.find((entry) => entry.id === id);
-    if (!upgrade || this.state.upgrades[id] >= upgrade.maxLevel) return false;
+    if (!upgrade || this.state.upgrades[id] >= upgradeLimit(this.state, id)) return false;
     const { x, y } = at ?? upgradeFeedbackPosition(this.state, id, upgrade.position);
     if (!upgradeAvailable(this.state, id)) {
       this.emit({

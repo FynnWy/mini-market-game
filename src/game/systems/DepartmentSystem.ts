@@ -16,10 +16,12 @@ import {
   type DepartmentId,
   type DepartmentService,
   type DepartmentStandView,
+  type StandSlotView,
   type DepartmentUpgrade,
   type DepartmentUpgradeView,
   type DepartmentView,
 } from '../data/departments';
+import { AP3C_CURVES } from '../data/demandEconomy';
 import {
   AP2_CURVES,
   BULK_MODES,
@@ -27,8 +29,9 @@ import {
   bulkAvailable,
   departmentDefinition,
   departmentOpen,
+  departmentItemMs,
   isDepartmentId,
-  itemServiceMs,
+  keptStaff,
   levelCost,
   maxSpeed,
   maxStaff,
@@ -124,7 +127,8 @@ export function restoreDepartmentServices(raw: unknown, state: GameState): void 
 
 /**
  * Saved AP2 department levels, clamped to the current curves (quality cap, seller places and
- * speed levels of the restored stage). Services start empty; see restoreAp2Services.
+ * speed levels of the restored stage). Sellers hired under the rule before AP3C (up to six per
+ * stand) stay: `keptStaff`. Services start empty; see restoreAp2Services.
  */
 export function restoreAp2Levels(raw: unknown, state: GameState): void {
   const market = state.ap2;
@@ -135,7 +139,7 @@ export function restoreAp2Levels(raw: unknown, state: GameState): void {
     const department = market.departments[id];
     department.quality = level(entry.quality, 1, AP2_CURVES.maxQuality);
     department.speed = level(entry.speed, 1, maxSpeed(department.quality));
-    department.staff = level(entry.staff, 0, maxStaff(department.quality));
+    department.staff = level(entry.staff, 0, keptStaff(department.quality));
     department.services = {};
   }
 }
@@ -169,7 +173,8 @@ export function restoreAp2Services(raw: unknown, state: GameState): void {
         services.push({
           customerId: id,
           progress: fraction(entry.progress),
-          items: level(entry.items, need, 6),
+          // Baskets hold up to 12 items since AP3C (economy revision 2).
+          items: level(entry.items, need, AP3C_CURVES.basket.maxItems),
         });
       }
       if (services.length) department.services[product] = services;
@@ -201,6 +206,33 @@ const slotRates = <S extends DepartmentService>(rules: StandRules<S>, slots: rea
       (index < rules.staff ? rules.sellerRate(service) : 0) +
       (rules.player && index === 0 ? rules.playerRate(service) : 0),
   );
+
+/** Slots of one stand as view data, in seller order (AP3C §4.8 view, data only). */
+function slotViews<S extends DepartmentService>(
+  state: GameState,
+  rules: StandRules<S>,
+  slots: readonly S[],
+): StandSlotView[] {
+  const rates = slotRates(rules, slots);
+  const stocked = state.shelves[rules.product] > 0;
+  return slots.map((service, index) => {
+    const customer = state.customers.find((entry) => entry.id === service.customerId);
+    const items =
+      'items' in service && typeof service.items === 'number'
+        ? service.items
+        : customer
+          ? remainingCustomerNeed(customer)
+          : 0;
+    return {
+      customerId: service.customerId,
+      items,
+      progress: Math.max(0, Math.min(1, service.progress)),
+      seller: index < rules.staff ? index : null,
+      player: rules.player && index === 0,
+      advancing: stocked && rates[index] > 0,
+    };
+  });
+}
 
 /** Shoppers whose service advances now: a seller or the player works on it and there is stock. */
 function progressingAt<S extends DepartmentService>(
@@ -305,6 +337,68 @@ export class DepartmentSystem {
     );
   }
 
+  /**
+   * AP2 (AP3C §4.4): shoppers whose stand service advances right now. They are being served,
+   * like a paying shopper, and do not lose patience. Empty outside AP2.
+   */
+  servedShoppers(): Set<number> {
+    const served = new Set<number>();
+    const market = this.state.ap2;
+    if (!market) return served;
+    const player = this.playerStand();
+    for (const definition of DEPARTMENTS) {
+      const department = market.departments[definition.id];
+      for (const product of this.openStands(definition)) {
+        const slots = department.services[product];
+        if (!slots?.length) continue;
+        const rules = this.ap2Rules(definition.id, product, department, player);
+        for (const id of progressingAt(this.state, rules, slots)) served.add(id);
+      }
+    }
+    return served;
+  }
+
+  /**
+   * AP2 (AP3C §4.8): stand load now, for the bottleneck monitor. `waiting`: shoppers waiting
+   * behind served ones at stocked stands; `sellers`/`working`: sellers at stands with demand and
+   * how many of them serve; `short`: shoppers waiting at an empty stand.
+   */
+  standLoad(): { waiting: number; sellers: number; working: number; short: number } {
+    const load = { waiting: 0, sellers: 0, working: 0, short: 0 };
+    const market = this.state.ap2;
+    if (!market) return load;
+    const player = this.playerStand();
+    for (const definition of DEPARTMENTS) {
+      const department = market.departments[definition.id];
+      for (const product of this.openStands(definition)) {
+        const needy = waitingAt(this.state, product).filter(
+          (customer) => remainingCustomerNeed(customer) > 0,
+        ).length;
+        if (!needy) continue;
+        if (this.state.shelves[product] <= 0) {
+          load.short += needy;
+          continue;
+        }
+        const rules = this.ap2Rules(definition.id, product, department, player);
+        const slots = department.services[product] ?? [];
+        const views = slotViews(this.state, rules, slots);
+        load.sellers += department.staff;
+        load.working += views.filter((slot) => slot.seller !== null && slot.advancing).length;
+        load.waiting += Math.max(0, needy - views.filter((slot) => slot.advancing).length);
+      }
+    }
+    return load;
+  }
+
+  /** Stand fields of the AP3C seller view: working sellers and their slots. */
+  private sellerView<S extends DepartmentService>(rules: StandRules<S>, slots: readonly S[]) {
+    const views = slotViews(this.state, rules, slots);
+    return {
+      activeSellers: views.filter((slot) => slot.seller !== null && slot.advancing).length,
+      slots: views,
+    };
+  }
+
   private ap1Rules(): StandRules<DepartmentService> {
     const department = this.state.departments.tomato;
     const seller = 1 / departmentServiceMs(department);
@@ -348,11 +442,12 @@ export class DepartmentSystem {
   }
 
   private ap2Rules(
+    id: DepartmentId,
     product: ProductId,
     department: Ap2DepartmentState,
     player: ProductId | null,
   ): StandRules<StandService> {
-    const sellerMs = itemServiceMs(department.speed);
+    const sellerMs = departmentItemMs(id, department.speed);
     return {
       product,
       staff: department.staff,
@@ -378,7 +473,7 @@ export class DepartmentSystem {
           const slots = serveStand(
             this.state,
             this.inventory,
-            this.ap2Rules(product, department, player),
+            this.ap2Rules(definition.id, product, department, player),
             department.services[product] ?? [],
             deltaMs,
           );
@@ -441,6 +536,7 @@ export class DepartmentSystem {
       sellers: department.staff,
       playerServing: rules.player,
       ...demand,
+      ...this.sellerView(rules, department.services),
     };
     return {
       id,
@@ -473,7 +569,7 @@ export class DepartmentSystem {
     const department = market.departments[definition.id];
     const player = this.playerStand();
     const stands = this.openStands(definition).map((product): DepartmentStandView => {
-      const rules = this.ap2Rules(product, department, player);
+      const rules = this.ap2Rules(definition.id, product, department, player);
       return {
         productId: product,
         position: shelfPosition(this.state, product),
@@ -484,10 +580,11 @@ export class DepartmentSystem {
         sellers: department.staff,
         playerServing: rules.player,
         ...this.standDemand(rules, department.services[product] ?? []),
+        ...this.sellerView(rules, department.services[product] ?? []),
       };
     });
     const primary = definition.products[0];
-    const itemMs = itemServiceMs(department.speed);
+    const itemMs = departmentItemMs(definition.id, department.speed);
     return {
       id: definition.id,
       economy: 'ap2',
@@ -505,7 +602,8 @@ export class DepartmentSystem {
       serviceModel: 'perItem',
       itemServiceMs: itemMs,
       personalItemMs: AP2_CURVES.personalItemMs,
-      maxStaff: maxStaff(department.quality),
+      // A save that kept more sellers than today's places shows them as a full team.
+      maxStaff: Math.max(maxStaff(department.quality), department.staff),
       stock: this.state.shelves[primary],
       stockCapacity: this.state.shelfCapacities[primary],
       waitingCustomers: stands.reduce((sum, stand) => sum + stand.waitingCustomers, 0),
@@ -525,10 +623,16 @@ export class DepartmentSystem {
     if (department[kind] < upgradeGate(department, kind)) return undefined;
     const milestone = nextMilestone(department.quality);
     if (kind === 'quality') return 'Maximum quality';
-    if (kind === 'staff')
-      return milestone === null
+    if (kind === 'staff') {
+      // AP3C: seller places open at their own milestones (AP2_CURVES.staffSlots); a save that
+      // kept more sellers waits for the milestone that adds a place beyond them.
+      const place = AP2_CURVES.staffSlots.find(
+        (quality) => quality > department.quality && maxStaff(quality) > department.staff,
+      );
+      return place === undefined
         ? 'Every seller place is filled'
-        : `Reach quality ${milestone} to hire more sellers`;
+        : `Reach quality ${place} to hire more sellers`;
+    }
     return milestone === null
       ? 'Maximum service speed'
       : `Reach quality ${milestone} for faster service`;

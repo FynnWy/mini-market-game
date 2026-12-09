@@ -1,6 +1,9 @@
 import { compactLayout } from './data/layout';
 import { heldAction, CONTROL_ACTIONS } from './data/movement';
 import { t } from '../i18n';
+import { AP3C_CURVES } from './data/demandEconomy';
+import { formatMoney } from './data/currency';
+import type { LaneOffer } from './rendering/world/ap3c/Presentation';
 import { Vector2 } from 'three';
 import { DepartmentPanel } from './ui/DepartmentPanel';
 import { DepartmentTrigger } from './ui/DepartmentTrigger';
@@ -47,6 +50,7 @@ export class GameRuntime {
   private readonly ap2Panel?: DepartmentUpgradePanel;
   private readonly ap2Trigger?: DepartmentTrigger<LocalDepartment>;
   private readonly income?: IncomeRate;
+  private readonly laneButton?: HTMLButtonElement;
   private activeDepartment?: LocalDepartment;
   private readonly localPurchases: {
     id: DepartmentId;
@@ -153,6 +157,29 @@ export class GameRuntime {
       panel.element.addEventListener('close', departmentDialog.closed, options);
       this.departmentPanel = panel;
       this.departmentTrigger = new DepartmentTrigger(overlay, panel, 'en', departmentDialog.opened);
+    }
+    if (engine.state.ap2) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'department-trigger';
+      button.id = 'checkout-lane-buy';
+      button.hidden = true;
+      button.addEventListener(
+        'click',
+        () => {
+          const offer = this.localLaneOffer();
+          if (!offer?.available || String(offer.lane) !== button.dataset.lane) return;
+          const result = engine.purchaseCheckoutLane();
+          if (result.ok) {
+            this.persist();
+            hud.update(engine.state);
+            this.render();
+          }
+        },
+        options,
+      );
+      host.parentElement!.append(button);
+      this.laneButton = button;
     }
     const { sprintButton } = this;
     sprintButton.addEventListener(
@@ -452,13 +479,22 @@ export class GameRuntime {
     return destination.x !== stand.x || destination.y !== stand.y;
   }
 
-  private render(): void {
+  render(): void {
     const { engine } = this.services;
     const views = this.ap2Panel
       ? this.ap2Views
       : this.departmentPanel
         ? engine.getDepartmentViews()
         : [];
+    const parking = engine.getParkingView();
+    if (parking) {
+      const lanes = engine.getCheckoutLaneViews();
+      const offer =
+        engine.state.upgrades.expansion >= AP3C_CURVES.checkout.extraLanesAfterExpansion
+          ? engine.getCheckoutLaneOffer()
+          : null;
+      this.world.setLiveMarket(parking, lanes, offer);
+    }
     this.world.setDepartmentViews(views, this.reducedMotion.matches);
     this.world.update(
       engine.state,
@@ -471,6 +507,37 @@ export class GameRuntime {
     this.updateGuide(views.flatMap(({ stands }) => stands));
     if (this.ap2Trigger) this.updateAp2Trigger(views);
     else this.updateDepartmentTrigger(tomato);
+    this.updateLaneButton();
+  }
+
+  private localLaneOffer(): LaneOffer | null {
+    if (this.inputBlocked || !this.laneButton) return null;
+    const { engine } = this.services;
+    if (engine.state.upgrades.expansion < AP3C_CURVES.checkout.extraLanesAfterExpansion)
+      return null;
+    const offer = engine.getCheckoutLaneOffer();
+    const { player } = engine.state;
+    return offer &&
+      Math.hypot(player.x - offer.position.x, player.y - offer.position.y) <=
+        GAME_CONFIG.interactionRadius
+      ? offer
+      : null;
+  }
+
+  private updateLaneButton(): void {
+    const button = this.laneButton;
+    if (!button) return;
+    const offer = this.localLaneOffer();
+    const anchor = offer
+      ? this.world.screenPosition(offer.position.x, offer.position.y + 23, 0.13)
+      : undefined;
+    button.hidden = !anchor?.visible;
+    if (!offer || !anchor?.visible) return;
+    button.disabled = !offer.available;
+    button.dataset.lane = String(offer.lane);
+    const title = offer.reason ?? `${t('Checkout')} ${offer.lane} · ${formatMoney(offer.cost)}`;
+    if (button.textContent !== title) button.textContent = title;
+    button.style.transform = `translate(${Math.round(anchor.x)}px, ${Math.round(anchor.y)}px) translate(-50%, 0)`;
   }
 
   private updateDepartmentTrigger(view?: DepartmentView): void {
@@ -589,6 +656,7 @@ export class GameRuntime {
     this.departmentTrigger?.dispose();
     this.departmentPanel?.dispose();
     this.ap2Trigger?.dispose();
+    this.laneButton?.remove();
     this.ap2Panel?.element.remove();
     this.income?.element.remove();
     this.world.dispose();

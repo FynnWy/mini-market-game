@@ -224,6 +224,10 @@ export interface CustomerData {
   unhappy?: boolean;
   basketCapacity?: number;
   regularId?: string;
+  /** AP3C (AP2 markets): the parking bay this visitor holds, 0-based (layout parkingBay). */
+  bay?: number;
+  /** AP3C (AP2 markets): the checkout lane (2–4) a shopper in a SECOND_* state walks to or pays at. */
+  lane?: number;
   path: Vec2[];
 }
 export type DriveThroughState =

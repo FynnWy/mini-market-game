@@ -187,16 +187,20 @@ export const AP2_MILESTONES: BusinessMilestone[] = [
     englishOnly: true,
   },
   {
-    // Below the cost of the hires it asks for, so hiring for the reward never pays.
+    // Below the cost of the hires it asks for, so hiring for the reward never pays (AP3C: four
+    // sellers per stand cost $163.5K at the cheapest department, tomatoes).
     id: 'ap2-full-team',
     title: 'A full team',
     description: `Hire ${AP2_CURVES.maxStaff} sellers for one department.`,
-    rewardMoney: 200_000,
+    rewardMoney: 150_000,
     rewardXp: 800,
     progress: (s) =>
       s.ap2
-        ? Math.max(...DEPARTMENTS.map(({ id }) => s.ap2!.departments[id].staff)) /
-          AP2_CURVES.maxStaff
+        ? Math.min(
+            1,
+            Math.max(...DEPARTMENTS.map(({ id }) => s.ap2!.departments[id].staff)) /
+              AP2_CURVES.maxStaff,
+          )
         : 0,
     englishOnly: true,
   },

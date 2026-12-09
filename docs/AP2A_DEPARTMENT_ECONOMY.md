@@ -135,10 +135,10 @@ AP2 stand. The AP1 fixes stay in it:
 
 **Time per item (AP2) versus per shopper (AP1).**
 
-| Economy | Service model  | One seller's service of a shopper                                                               | `DepartmentView.serviceDurationMs`                    |
-| ------- | -------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| AP1     | `'perShopper'` | `departmentServiceMs(speed)`, whatever the basket                                               | that time                                             |
-| AP2     | `'perItem'`    | `items × itemServiceMs(speed)`: 3.5 s per item at speed 1, 4.5 % faster per level, floor 250 ms | reference shopper with two items: `2 × itemServiceMs` |
+| Economy | Service model  | One seller's service of a shopper                                                                                                                                                 | `DepartmentView.serviceDurationMs`                    |
+| ------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| AP1     | `'perShopper'` | `departmentServiceMs(speed)`, whatever the basket                                                                                                                                 | that time                                             |
+| AP2     | `'perItem'`    | `items × departmentItemMs(department, speed)`: per department 2.6–5.2 s per item at speed 1, 4.5 % faster per level, floor 0.35–0.70 s (AP3C §14.1; was 3.5 s and 250 ms for all) | reference shopper with two items: `2 × itemServiceMs` |
 
 `items` is what the shopper still needs at the stand when the slot is assigned, at most 6.
 The reference shopper keeps the AP1 meaning of `serviceDurationMs` ("one shopper, one
@@ -891,7 +891,7 @@ interface DepartmentView {
   serviceModel: 'perShopper' | 'perItem'; // v2
   itemServiceMs: number | null; // v2: AP2 seller time per item; null in AP1
   personalItemMs: number | null; // v2: AP2 player time per item (750); null in AP1
-  maxStaff: number; // seller places per stand at the current stage
+  maxStaff: number; // seller places per stand now (AP3C §14.2: 2–4, or the sellers a save kept)
   stock: number; // primary stand
   stockCapacity: number; // primary stand
   waitingCustomers: number; // sum over stands
@@ -932,12 +932,12 @@ interface BulkPlanView {
 
 Seller counts, summarised:
 
-| Field               | Meaning                                                              |
-| ------------------- | -------------------------------------------------------------------- |
-| `staffCount`        | Paid sellers at each stand; the player is never counted.             |
-| `stands[i].sellers` | The same number, per stand.                                          |
-| `totalSellers`      | Paid sellers of the department in the market.                        |
-| `maxStaff`          | Seller places per stand now; `upgrades[staff].maxLevel` is the same. |
+| Field               | Meaning                                                                           |
+| ------------------- | --------------------------------------------------------------------------------- |
+| `staffCount`        | Paid sellers at each stand; the player is never counted.                          |
+| `stands[i].sellers` | The same number, per stand.                                                       |
+| `totalSellers`      | Paid sellers of the department in the market.                                     |
+| `maxStaff`          | Seller places per stand now (AP3C §14.2); `upgrades[staff].maxLevel` is the same. |
 
 ### 12.3 Events
 

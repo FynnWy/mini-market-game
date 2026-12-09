@@ -8,6 +8,7 @@ import {
   requiredPlayerLevel,
   upgradeById,
   upgradeCost,
+  upgradeLimit,
   upgradePrerequisitesMet,
 } from './upgrades';
 import type { Rect } from './worldLayout';
@@ -254,7 +255,7 @@ export const LOCKED_AREAS: readonly LockedArea[] = [
 ];
 
 export const purchasePadActive = (state: GameState, pad: PurchasePadDefinition): boolean =>
-  state.upgrades[pad.upgrade] < Math.min(pad.untilLevel, upgradeById(pad.upgrade).maxLevel) &&
+  state.upgrades[pad.upgrade] < Math.min(pad.untilLevel, upgradeLimit(state, pad.upgrade)) &&
   upgradePrerequisitesMet(state, pad.upgrade) &&
   (pad.when?.(state) ?? true);
 

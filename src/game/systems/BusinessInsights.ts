@@ -4,7 +4,7 @@ import { GAME_CONFIG } from '../data/gameConfig';
 import { PRODUCTS } from '../data/products';
 import { plotAt, standSpot } from '../data/layout';
 import { businessMilestones, nextBusinessGoal } from '../data/career';
-import { cartCapacity, UPGRADES, upgradeAvailable } from '../data/upgrades';
+import { cartCapacity, upgradeAvailable, upgradeLimit } from '../data/upgrades';
 import { itemCount } from './InventorySystem';
 import type { GameState, UpgradeId, Vec2 } from '../types';
 
@@ -67,8 +67,7 @@ export function businessInsight(state: GameState): {
 export function recommendedUpgrades(state: GameState): UpgradeId[] {
   return businessInsight(state)
     .upgrades.filter((id) => {
-      const upgrade = UPGRADES.find((u) => u.id === id)!;
-      return state.upgrades[id] < upgrade.maxLevel && upgradeAvailable(state, id);
+      return state.upgrades[id] < upgradeLimit(state, id) && upgradeAvailable(state, id);
     })
     .slice(0, 3);
 }

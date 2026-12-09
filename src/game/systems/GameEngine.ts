@@ -24,7 +24,7 @@ import type {
   PlayerInput,
   ProductDefinition,
 } from '../types';
-import { CheckoutSystem } from './CheckoutSystem';
+import { CheckoutSystem, type CheckoutLaneOffer, type CheckoutLaneView } from './CheckoutSystem';
 import { CustomerSystem, distance } from './CustomerSystem';
 import { EconomySystem } from './EconomySystem';
 import { FarmingSystem } from './FarmingSystem';
@@ -39,6 +39,8 @@ import { CashCollectionSystem } from './CashCollectionSystem';
 import { SecuritySystem } from './SecuritySystem';
 import { RushHourSystem } from './RushHourSystem';
 import { PatienceSystem } from './PatienceSystem';
+import { DemandMonitor } from './DemandMonitor';
+import type { DemandView, ParkingView } from '../data/demandEconomy';
 import { CareerSystem } from './CareerSystem';
 import { PurchasePadSystem } from './PurchasePadSystem';
 import { DepartmentSystem } from './DepartmentSystem';
@@ -105,6 +107,8 @@ export class GameEngine {
   readonly security: SecuritySystem;
   readonly rush: RushHourSystem;
   readonly patience: PatienceSystem;
+  /** AP2 (AP3C §4.8): bottleneck measurement, data only. */
+  private readonly demand: DemandMonitor;
   readonly career: CareerSystem;
   /** Walk-on price pads for early upgrades; Manage stays a full alternative. */
   readonly pads: PurchasePadSystem;
@@ -146,7 +150,9 @@ export class GameEngine {
     this.career = new CareerSystem(state, this.economy, emit);
     this.inventory = new InventorySystem(state);
     this.rush = new RushHourSystem(state, emit);
-    this.patience = new PatienceSystem(state, this.inventory, emit);
+    this.patience = new PatienceSystem(state, this.inventory, emit, () =>
+      this.departments.servedShoppers(),
+    );
     this.farming = new FarmingSystem(state);
     this.customers = new CustomerSystem(state, this.inventory);
     this.checkout = new CheckoutSystem(state, this.economy, emit);
@@ -159,6 +165,7 @@ export class GameEngine {
     this.cashCollection = new CashCollectionSystem(state, this.economy, emit);
     this.pads = new PurchasePadSystem(state, (id, at) => this.purchaseUpgrade(id, at));
     this.departments = new DepartmentSystem(state, this.inventory, this.economy, emit);
+    this.demand = new DemandMonitor(state, this.customers, this.departments, this.checkout);
     this.security = new SecuritySystem(state, this.economy, emit, (from, to) => {
       for (let part = 0; part <= 8; part++)
         if (
@@ -219,6 +226,45 @@ export class GameEngine {
     mode: BulkMode = 1,
   ): DepartmentCommandResult {
     return this.departments.purchase(id, kind, mode);
+  }
+  /**
+   * AP2 (AP3C): the next checkout lane for sale, or null. The game offers lanes 3 and 4 once
+   * the renderer draws them (AP3C-C); the engine and the simulation bot can buy them now.
+   */
+  getCheckoutLaneOffer(): CheckoutLaneOffer | null {
+    return this.checkout.laneOffer();
+  }
+  /** AP2 (AP3C): buys checkout lane 3 or 4. Its counter blocks walking from now on. */
+  purchaseCheckoutLane(): ReturnType<CheckoutSystem['buyLane']> {
+    const result = this.checkout.buyLane();
+    if (result.ok) {
+      if (!this.canWalk(this.state.player))
+        this.state.player = nearestStandable(this.state, this.state.player, 'manager') ?? {
+          ...GAME_CONFIG.playerStart,
+        };
+      for (const actor of [...this.state.customers, ...this.state.workers])
+        repairWalk(this.state, actor);
+    }
+    return result;
+  }
+  /** AP2 (AP3C): every open checkout lane, lane 1 first; empty outside AP2 markets. */
+  getCheckoutLaneViews(): readonly CheckoutLaneView[] {
+    return this.state.ap2 ? this.checkout.laneViews() : [];
+  }
+  /**
+   * AP2 (AP3C §4.8): demand, missed cars, bays, lanes and the limiting stage over the last
+   * minute; null outside AP2 markets. Read-only: the UI and the bot may show or act on it.
+   */
+  getDemandView(): DemandView | null {
+    return this.demand.view();
+  }
+  /**
+   * AP2 (AP3C-C): the parking lot for the renderer: visits by bay (visit id = shopper id), the
+   * last seconds' arrivals and departures with time and handover point, and drive-pasts with
+   * their reason. Null outside AP2 markets. Read-only; the engine never waits for a car.
+   */
+  getParkingView(): ParkingView | null {
+    return this.state.ap2 ? this.customers.parkingView() : null;
   }
   /** Income per minute of booked sales (IncomeMeter.ts); read-only, every economy. */
   getIncomeRate(): IncomeRateView {
@@ -460,6 +506,7 @@ export class GameEngine {
       this.driveThrough.update(step);
       this.rush.update(step);
       if (!this.securityProtected) this.security.update(step);
+      this.demand.update(step);
       remaining -= step;
     }
   }

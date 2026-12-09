@@ -20,6 +20,7 @@ import {
   stageOf,
   type BulkMode,
 } from '../../../src/game/data/departmentEconomy';
+import type { DemandStage } from '../../../src/game/data/demandEconomy';
 import type { DepartmentId, DepartmentUpgrade } from '../../../src/game/data/departments';
 import { GAME_CONFIG } from '../../../src/game/data/gameConfig';
 import { farmSpot, machineSpot, standSpot, trashPosition } from '../../../src/game/data/layout';
@@ -33,6 +34,7 @@ import {
   playerLevel,
   upgradeAvailable,
   upgradeCost,
+  upgradeLimit,
 } from '../../../src/game/data/upgrades';
 import { orderedQueue } from '../../../src/game/systems/CustomerSystem';
 import type { GameEngine } from '../../../src/game/systems/GameEngine';
@@ -59,8 +61,17 @@ const OPENERS: ReadonlySet<UpgradeId> = new Set([
   ...MACHINES.map((machine) => machine.upgrade),
 ]);
 const DEPARTMENT_GOALS = new Set(AP2_MILESTONES.map((milestone) => milestone.id));
+/** AP3C store capacity: bought at its stage's limit, as an opener or for the goal card. */
+const CAPACITY: ReadonlySet<string> = new Set([
+  'carts',
+  'customers',
+  'cashier',
+  'secondCashier',
+  'checkoutLane',
+]);
 
-export type Ap2PurchaseId = UpgradeId | `${DepartmentId}:${DepartmentUpgrade}`;
+/** `checkoutLane`: AP3C lanes 3 and 4 (GameEngine.purchaseCheckoutLane). */
+export type Ap2PurchaseId = UpgradeId | `${DepartmentId}:${DepartmentUpgrade}` | 'checkoutLane';
 
 export interface Ap2Purchase {
   at: number;
@@ -300,15 +311,54 @@ export function playAp2Market({
     return (last[product] - first[product]) / minutes;
   };
   const seen: Array<{
-    till: boolean;
+    till: number | boolean;
+    scan: number | boolean;
+    perLane: number;
     short: boolean;
     stand: Record<string, number>;
+    work: Record<string, number>;
+    /** Share of the department's sellers serving now. */
+    busy: Record<string, number>;
     carts: boolean;
+    /** A shopper is in some lane's line (standing or stepping up). */
+    line: boolean;
   }> = [];
+  const limits: Array<DemandStage | null> = [];
+  // A player who adds checkout capacity or a seller looks at the effect before paying for the
+  // next: the window above still holds the minute before the purchase.
+  const SETTLE_MS = 60_000;
+  const CHECKOUT: ReadonlySet<string> = new Set(['cashier', 'secondCashier', 'checkoutLane']);
+  const settleKey = (id: string): string | null =>
+    CHECKOUT.has(id) ? 'checkout' : id.endsWith(':staff') ? id : null;
+  const boughtAt = new Map<string, number>();
+  const settling = (id: string): boolean => {
+    const key = settleKey(id);
+    return key !== null && state.elapsed - (boughtAt.get(key) ?? -Infinity) < SETTLE_MS;
+  };
   const bottlenecks = (): Set<Ap2PurchaseId> => {
     const front = orderedQueue(state)[0];
     seen.push({
-      till: front?.state === 'PAYING',
+      // AP3C: share of open lanes at work: scanning, or with a line stepping up to them (the
+      // belt rule leaves little time in PAYING).
+      till: (() => {
+        const lanes = engine.getCheckoutLaneViews();
+        return lanes.length
+          ? lanes.filter((lane) => lane.servingCustomerId !== null || lane.inLine > 0).length /
+              lanes.length
+          : front?.state === 'PAYING';
+      })(),
+      // Share of open lanes scanning now: what a faster cashier shortens.
+      scan: (() => {
+        const lanes = engine.getCheckoutLaneViews();
+        return lanes.length
+          ? lanes.filter((lane) => lane.servingCustomerId !== null).length / lanes.length
+          : front?.state === 'PAYING';
+      })(),
+      // Shoppers in line per open lane: what another lane shares out.
+      perLane: (() => {
+        const lanes = engine.getCheckoutLaneViews();
+        return lanes.length ? lanes.reduce((sum, lane) => sum + lane.inLine, 0) / lanes.length : 0;
+      })(),
       short: state.customers.some(
         (customer) =>
           customer.state === 'WAITING_FOR_PRODUCT' && state.shelves[customer.targetProduct] === 0,
@@ -318,14 +368,38 @@ export function playAp2Market({
         lines[stand.department] = Math.max(lines[stand.department] ?? 0, stand.waiting);
         return lines;
       }, {}),
+      // Shoppers being served now, weighted by the department's time per item: where faster
+      // service shortens the most visits.
+      work: engine.getDepartmentViews().reduce<Record<string, number>>((work, view) => {
+        work[view.id] =
+          view.stands.reduce(
+            (sum, stand) => sum + stand.activeServices + stand.waitingCustomers,
+            0,
+          ) * (view.itemServiceMs ?? 0);
+        return work;
+      }, {}),
+      busy: engine.getDepartmentViews().reduce<Record<string, number>>((busy, view) => {
+        const sellers = view.stands.reduce((sum, stand) => sum + stand.sellers, 0);
+        busy[view.id] = sellers
+          ? view.stands.reduce((sum, stand) => sum + stand.activeSellers, 0) / sellers
+          : 0;
+        return busy;
+      }, {}),
       carts: state.customers.length >= cartCapacity(state),
+      line: engine.getCheckoutLaneViews().some((lane) => lane.inLine > 0),
     });
     if (seen.length > 60) seen.shift();
     const share = (pick: (entry: (typeof seen)[number]) => number | boolean) =>
       seen.reduce((sum, entry) => sum + Number(pick(entry)), 0) / seen.length;
     const wanted = new Set<Ap2PurchaseId>();
-    if (share((entry) => entry.till) >= 0.8)
-      for (const id of ['cashier', 'secondCashier'] as const) wanted.add(id);
+    // Faster scanning only while the lanes scan most of the time and a line waits: a lane that
+    // waits for its next shopper to walk up gains nothing from a faster cashier.
+    if (share((entry) => entry.scan) >= 0.7 && share((entry) => entry.line) >= 0.5)
+      wanted.add('cashier');
+    // Another lane only while the lanes are at work nearly all the time and the line holds at
+    // least one and a half shoppers per lane: then a neighbour takes real work off them.
+    if (share((entry) => entry.till) >= 0.85 && share((entry) => entry.perLane) >= 1.5)
+      for (const id of ['secondCashier', 'checkoutLane'] as const) wanted.add(id);
     if (share((entry) => entry.short) >= 0.4) {
       for (const id of ['helpers', 'helperCapacity', 'helperSpeed'] as const) wanted.add(id);
       for (const customer of state.customers) {
@@ -339,11 +413,53 @@ export function playAp2Market({
           wanted.add(product.plotUpgrade);
       }
     }
-    for (const definition of DEPARTMENTS)
-      if (share((entry) => entry.stand[definition.id] ?? 0) >= 2)
+    // A seller (and speed) where the line is long, or where a line waits while the sellers
+    // there are busy nearly all the time: the next seller has work, whatever limits the store.
+    for (const definition of DEPARTMENTS) {
+      const line = share((entry) => entry.stand[definition.id] ?? 0);
+      const busy = share((entry) => entry.busy[definition.id] ?? 0);
+      if (line >= 2 || (line >= 1 && busy >= 0.8))
         for (const kind of ['staff', 'speed'] as const) wanted.add(`${definition.id}:${kind}`);
-    if (share((entry) => entry.carts) >= 0.9 && share((entry) => entry.till) < 0.6)
-      for (const id of ['carts', 'customers'] as const) wanted.add(id);
+    }
+    // AP3C: the engine's bottleneck view names the limiting stage of the last minute.
+    const limit = engine.getDemandView()?.limitingStage;
+    limits.push(limit ?? null);
+    if (limits.length > 60) limits.shift();
+    const limited = (stage: DemandStage) =>
+      limits.filter((entry) => entry === stage).length / limits.length;
+    // A stage that limits a third of the last minute is worth a purchase: early markets switch
+    // between stages within seconds.
+    if (limited('checkout') >= 0.3)
+      for (const id of ['cashier', 'secondCashier', 'checkoutLane'] as const) wanted.add(id);
+    // Full bays: more bays (AP3C: marketing only adds cars that drive past then).
+    if (limited('parking') >= 0.3 || share((entry) => entry.carts) >= 0.9) wanted.add('carts');
+    if (limited('demand') >= 0.3) wanted.add('customers');
+    // A full lot of 50 bays cannot grow: only shorter visits add orders (§4.1). Service time
+    // is part of every visit, so faster service where shoppers spend the most seller time; a
+    // seller only where a line really waits. Lanes and scanning only for a real checkout
+    // bottleneck (above), never because the lot is full.
+    const lotFull = state.upgrades.carts >= upgradeLimit(state, 'carts');
+    if (lotFull && limited('parking') >= 0.3) {
+      const slowest = DEPARTMENTS.map((definition) => ({
+        id: definition.id,
+        work: share((entry) => entry.work[definition.id] ?? 0),
+        line: share((entry) => entry.stand[definition.id] ?? 0),
+      })).sort((a, b) => b.work - a.work)[0];
+      if (slowest && slowest.work > 0) {
+        wanted.add(`${slowest.id}:speed`);
+        if (slowest.line >= 1) wanted.add(`${slowest.id}:staff`);
+      }
+    }
+    // Stands limit: sellers and speed where the line is longest.
+    if (limited('stands') >= 0.3) {
+      const longest = DEPARTMENTS.map((definition) => ({
+        id: definition.id,
+        line: share((entry) => entry.stand[definition.id] ?? 0),
+      })).sort((a, b) => b.line - a.line)[0];
+      if (longest && longest.line >= 1)
+        for (const kind of ['staff', 'speed'] as const) wanted.add(`${longest.id}:${kind}`);
+    }
+    for (const id of wanted) if (settling(id)) wanted.delete(id);
     return wanted;
   };
 
@@ -357,9 +473,11 @@ export function playAp2Market({
     const open: Offer[] = UPGRADES.filter(
       (upgrade) =>
         !SKIP.has(upgrade.id) &&
-        state.upgrades[upgrade.id] < upgrade.maxLevel &&
+        state.upgrades[upgrade.id] < upgradeLimit(state, upgrade.id) &&
         upgradeAvailable(state, upgrade.id),
     ).map((upgrade) => ({ id: upgrade.id, cost: upgradeCost(state, upgrade.id) }));
+    const lane = engine.getCheckoutLaneOffer();
+    if (lane?.available) open.push({ id: 'checkoutLane', cost: lane.cost });
     for (const view of engine.getDepartmentViews())
       for (const upgrade of view.upgrades) {
         const plan = upgrade.bulk['1'];
@@ -382,6 +500,20 @@ export function playAp2Market({
   };
 
   const buy = (offer: Offer): boolean => {
+    if (offer.id === 'checkoutLane') {
+      const result = engine.purchaseCheckoutLane();
+      if (!result.ok) return false;
+      replanIn = 0;
+      purchases.push({
+        at: state.elapsed,
+        id: offer.id,
+        levels: 1,
+        level: result.lane,
+        cost: result.cost,
+      });
+      mark(`checkoutLane:${result.lane}`);
+      return true;
+    }
     if (offer.id.includes(':')) {
       const [id, kind] = offer.id.split(':') as [DepartmentId, DepartmentUpgrade];
       const bulk: BulkMode = kind === 'quality' ? qualityBulk : 1;
@@ -447,19 +579,22 @@ export function playAp2Market({
           .filter(
             (entry) =>
               (entry.id === goal && goal !== 'brand') ||
-              wanted.has(entry.id) ||
+              (wanted.has(entry.id) && !settling(entry.id)) ||
               (OPENERS.has(entry.id as UpgradeId) &&
                 (state.upgrades[entry.id as UpgradeId] === 0 || entry.id === 'expansion')),
           )
           .sort((a, b) => a.cost - b.cost)[0];
-      // Sellers and speed only where a line forms; a player does not pay for idle staff.
+      // Sellers and speed only where a line forms, store capacity only at its stage's limit
+      // (AP3C bottleneck view): a player does not pay for idle staff, bays or lanes.
       const side = open
         .filter(
           (entry) =>
             entry !== main &&
             entry.value === undefined &&
-            ((!entry.id.endsWith(':staff') && !entry.id.endsWith(':speed')) ||
-              wanted.has(entry.id)),
+            ((!entry.id.endsWith(':staff') &&
+              !entry.id.endsWith(':speed') &&
+              !CAPACITY.has(entry.id)) ||
+              (wanted.has(entry.id) && !settling(entry.id))),
         )
         .sort((a, b) => a.cost - b.cost)[0];
       const filler = [quality, side]
@@ -469,6 +604,8 @@ export function playAp2Market({
       const choice = filler ?? main ?? quality ?? side;
       goalCost = main?.cost ?? choice?.cost ?? 0;
       if (!choice || state.money < choice.cost || !buy(choice)) return;
+      const key = settleKey(choice.id);
+      if (key !== null) boughtAt.set(key, state.elapsed);
     }
   };
 
