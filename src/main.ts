@@ -16,6 +16,7 @@ import {
   playerLevel,
   startCarts,
   cartCapacity,
+  upgradeLimit,
   UPGRADES,
   upgradeAvailable,
   upgradeById,
@@ -317,12 +318,13 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
 } {
   const state = engine.state;
   const level = state.upgrades[upgrade.id];
-  const next = Math.min(upgrade.maxLevel, level + 1);
+  const limit = upgradeLimit(state, upgrade.id);
+  const next = Math.min(limit, level + 1);
   const result = {
     current: `Level ${level}`,
     next: `Level ${next}`,
     detail: upgrade.description,
-    level: `LEVEL ${level} / ${upgrade.maxLevel}`,
+    level: `LEVEL ${level} / ${limit}`,
   };
   const farm = PRODUCTS.find((product) => product.plotUpgrade === upgrade.id);
   if (farm) {
@@ -369,11 +371,13 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
         'Add four spaces to every shelf at player levels 3, 10, 20, 30 and 40. Maximum: 8 rows, 32 items. Keep your existing stock.';
       break;
     case 'carts':
-      result.current = `${cartCapacity(state)} carts`;
-      result.next = `${Math.min(GAME_CONFIG.customerMax, startCarts(state) + next)} carts`;
-      result.detail = ap1Enabled(state)
-        ? `${startCarts(state)} base carts with current expansion. Buy one extra cart to admit another shopper.`
-        : 'Start with 3 carts and buy one more at a time. After 10 carts, unlock another every two player levels from level 20. Reach 50 carts at player level 98.';
+      result.current = `${cartCapacity(state)} ${state.ap2 ? 'parking bays' : 'carts'}`;
+      result.next = `${Math.min(GAME_CONFIG.customerMax, startCarts(state) + next)} ${state.ap2 ? 'parking bays' : 'carts'}`;
+      result.detail = state.ap2
+        ? `${startCarts(state)} bays with current expansion. One parking bay and cart per shopper.`
+        : ap1Enabled(state)
+          ? `${startCarts(state)} base carts with current expansion. Buy one extra cart to admit another shopper.`
+          : 'Start with 3 carts and buy one more at a time. After 10 carts, unlock another every two player levels from level 20. Reach 50 carts at player level 98.';
       break;
     case 'expansion': {
       const areas = [
@@ -578,7 +582,7 @@ function renderManagement(): void {
       )
       .map((upgrade) => {
         const presentation = upgradePresentation(upgrade);
-        const maxed = state.upgrades[upgrade.id] >= upgrade.maxLevel;
+        const maxed = state.upgrades[upgrade.id] >= upgradeLimit(state, upgrade.id);
         const available = upgradeAvailable(state, upgrade.id);
         const cost = upgradeCost(state, upgrade.id);
         const affordable = state.money >= cost;
@@ -794,7 +798,7 @@ managementDialog.addEventListener('click', async (event) => {
   if (purchased) {
     runtime.persist();
     hud.update(engine.state);
-    runtime.world.update(engine.state, engine.state.elapsed, 0);
+    runtime.render();
     if (save.lastError)
       managementMessage = `${upgradeById(id).name} upgraded. Saving is unavailable; keep this tab open.`;
     else if (id === 'cashier' && engine.state.upgrades.cashier === 1)

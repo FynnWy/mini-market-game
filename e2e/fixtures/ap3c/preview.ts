@@ -39,7 +39,7 @@ const world = new WorldRenderer(document.querySelector<HTMLElement>('#scene')!, 
 const departments = engine.getDepartmentViews();
 const fixtureCash = structuredClone(engine.state.cashStacks);
 const parking = new ParkingDisplay(world.scene, lot);
-const checkouts = new CheckoutDisplay(world.scene, 'de');
+const checkouts = new CheckoutDisplay(world.scene, 'de', true);
 const area = new Group();
 world.scene.add(area);
 

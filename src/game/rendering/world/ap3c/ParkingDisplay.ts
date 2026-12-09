@@ -118,6 +118,27 @@ function lotGeometry(layout: ParkingLayout, bays: readonly ParkingBay[], lowPowe
     const { entrance: rampEntrance, deck } = layout.deckRamp;
     const start = worldPosition(rampEntrance);
     const end = worldPosition(deck);
+    const lastOpen = Math.max(...bays.filter((bay) => bay.level === 1).map((bay) => bay.y));
+    const section = worldPosition({ x: layout.aisle.x, y: lastOpen + layout.bay.width / 2 });
+    const deckConnector = end.z - section.z;
+    if (deckConnector > 0) {
+      const z = (end.z + section.z) / 2;
+      const width = layout.aisle.width / 100;
+      art.box(aisle, PARKING_DECK_ELEVATION - 0.051, z, width, 0.1, deckConnector, asphalt);
+      for (const side of [-1, 1]) {
+        const x = aisle + side * (width / 2 - 0.04);
+        art.box(x, PARKING_DECK_ELEVATION + 0.06, z, 0.06, 0.13, deckConnector, edge);
+        art.box(
+          x,
+          PARKING_DECK_ELEVATION / 2,
+          section.z + deckConnector * 0.58,
+          0.09,
+          PARKING_DECK_ELEVATION,
+          0.12,
+          edge,
+        );
+      }
+    }
     const dz = start.z - end.z;
     const elevation = PARKING_DECK_ELEVATION;
     const rampDepth = Math.hypot(dz, elevation);

@@ -30,6 +30,12 @@ import {
 import { guidanceTarget } from '../systems/BusinessInsights';
 import { DepartmentDisplays } from './world/DepartmentDisplays';
 import { CheckoutQueueCue } from './world/CheckoutQueueCue';
+import { CheckoutDisplay } from './world/ap3c/CheckoutDisplay';
+import { liveParkingLayout, liveParkingView } from './world/ap3c/LiveParking';
+import { ParkingDisplay } from './world/ap3c/ParkingDisplay';
+import type { LaneOffer, LaneId } from './world/ap3c/Presentation';
+import type { CheckoutLaneView } from '../systems/CheckoutSystem';
+import type { ParkingView } from '../data/demandEconomy';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { REGULARS, SHOP_STYLES } from '../data/career';
 import { CAMERA_ZOOM, clampCameraZoom } from '../data/cameraConfig';
@@ -165,7 +171,15 @@ export class WorldRenderer {
   private readonly player: CharacterModel;
   private playerCash?: PlayerCash;
   private readonly playerTray: ReturnType<Group['getObjectByName']>;
-  private readonly cashier: CharacterModel;
+  private readonly cashier?: CharacterModel;
+  private readonly parking?: ParkingDisplay;
+  private readonly liveCheckouts?: CheckoutDisplay;
+  private liveMarket?: {
+    parking: ParkingView;
+    lanes: readonly CheckoutLaneView[];
+    offer: LaneOffer | null;
+  };
+  private readonly scanCues = new Map<LaneId, string>();
   private readonly customers: CustomerVisual[] = [];
   private readonly previousDepartmentStops = new Map<
     number,
@@ -203,9 +217,7 @@ export class WorldRenderer {
   private readonly focusPoint = new Vector3();
   private readonly cameraRight = new Vector3(Math.cos(YAW), 0, -Math.sin(YAW));
   private readonly cameraOffset = new Vector3(Math.sin(YAW) * 18, 25.7, Math.cos(YAW) * 18);
-  private readonly checkoutRing: Mesh;
-  private readonly checkoutProgress: Mesh;
-  private readonly checkoutLabel: WorldLabel;
+  private readonly firstCheckout?: ReturnType<WorldRenderer['drawCheckout']>;
   private readonly trashProgress: Mesh;
   private readonly storeDoorLeft: Group;
   private readonly storeDoorRight: Group;
@@ -274,10 +286,13 @@ export class WorldRenderer {
     this.displays = new StoreDisplays(this.scene, state);
     this.officeDisplays = new OfficeDisplays(this.scene);
     this.purchasePads = new PurchasePadDisplays(this.scene, state);
-    const checkout = this.drawCheckout(state);
-    this.checkoutRing = checkout.ring;
-    this.checkoutProgress = checkout.progress;
-    this.checkoutLabel = checkout.label;
+    if (state.ap2) {
+      this.parking = new ParkingDisplay(this.scene, liveParkingLayout);
+      this.liveCheckouts = new CheckoutDisplay(this.scene);
+      this.drawParkingApproach();
+    } else {
+      this.firstCheckout = this.drawCheckout(state);
+    }
     const driveThrough = this.drawDriveThrough();
     this.driveArea = driveThrough.area;
     this.driveSpot = driveThrough.spot;
@@ -301,11 +316,13 @@ export class WorldRenderer {
     this.cashDisplays = new CashSecurityDisplays(this.scene, this.player.group);
     const playerMarker = ring(this.scene, 0.28, C.white, 0.03);
     playerMarker.name = 'player-marker';
-    this.cashier = createCharacter('cashier', C.peach);
-    this.cashier.group.position.copy(toWorld(GAME_CONFIG.cashierSpot));
-    this.cashier.setFacing(-1, 0);
-    this.cashier.group.visible = false;
-    this.scene.add(this.cashier.group);
+    if (this.firstCheckout) {
+      this.cashier = createCharacter('cashier', C.peach);
+      this.cashier.group.position.copy(toWorld(GAME_CONFIG.cashierSpot));
+      this.cashier.setFacing(-1, 0);
+      this.cashier.group.visible = false;
+      this.scene.add(this.cashier.group);
+    }
     for (let index = 0; index < GAME_CONFIG.driveThroughMax; index += 1)
       this.driveVehicles.push(this.createDriveVehicle(index));
     this.setZoom(CAMERA_ZOOM.default);
@@ -426,6 +443,79 @@ export class WorldRenderer {
     this.departmentReducedMotion = reducedMotion;
   }
 
+  setLiveMarket(
+    parking: ParkingView,
+    lanes: readonly CheckoutLaneView[],
+    offer: LaneOffer | null,
+  ): void {
+    this.liveMarket = { parking, lanes, offer };
+  }
+
+  private drawParkingApproach(): void {
+    const { footpath, access, area } = liveParkingLayout;
+    const entrance = GAME_CONFIG.entranceOutside;
+    const walk = toWorld({ x: (footpath.x + entrance.x) / 2, y: footpath.y });
+    block(
+      this.scene,
+      walk.x,
+      -0.02,
+      walk.z,
+      (entrance.x - footpath.x) / 100,
+      0.06,
+      0.54,
+      0xe8dfc7,
+      false,
+    );
+    const road = toWorld(access);
+    block(
+      this.scene,
+      road.x,
+      -0.032,
+      road.z,
+      ((area.right - area.left) * 3) / 100,
+      0.035,
+      0.8,
+      0x586e74,
+      false,
+    );
+  }
+
+  private updateLiveMarket(state: GameState, time: number): void {
+    const live = this.liveMarket;
+    if (!live || !this.parking || !this.liveCheckouts) return;
+    const options = { lowPower: state.lowPower, reducedMotion: this.departmentReducedMotion };
+    this.parking.update(liveParkingView(live.parking, state.elapsed), state.elapsed, options);
+    const lanes = live.lanes.map((lane) =>
+      lane.id === 1
+        ? {
+            ...lane,
+            next: Array.from({ length: GAME_CONFIG.customerMax - 1 }, (_, index) =>
+              queueSlot(state, index + 1),
+            ),
+          }
+        : lane,
+    );
+    this.liveCheckouts.update({ lanes, offer: live.offer }, time, options);
+    for (const lane of live.lanes) {
+      const shopper = lane.servingCustomerId;
+      const item = lane.item;
+      if (!item || shopper === null) {
+        this.scanCues.delete(lane.id);
+        continue;
+      }
+      const key = `${shopper}:${item.index}:${item.startedAt}`;
+      if (this.scanCues.get(lane.id) === key) continue;
+      this.scanCues.set(lane.id, key);
+      if (!options.reducedMotion)
+        this.liveCheckouts.scan({
+          lane: lane.id,
+          customerId: shopper,
+          product: item.product,
+          startedAt: time - Math.max(0, state.elapsed - item.startedAt),
+        });
+    }
+  }
+
   update(
     state: GameState,
     timeMs: number,
@@ -451,15 +541,17 @@ export class WorldRenderer {
       compact: compactLayout(state),
       atService,
     });
-    this.checkoutCue.update(
-      state.customers,
-      hasDepartments,
-      state.cashier &&
-        Math.hypot(
-          state.player.x - GAME_CONFIG.cashierSpot.x,
-          state.player.y - GAME_CONFIG.cashierSpot.y,
-        ) <= GAME_CONFIG.interactionRadius,
-    );
+    this.updateLiveMarket(state, timeMs);
+    if (this.firstCheckout)
+      this.checkoutCue.update(
+        state.customers,
+        hasDepartments,
+        state.cashier &&
+          Math.hypot(
+            state.player.x - GAME_CONFIG.cashierSpot.x,
+            state.player.y - GAME_CONFIG.cashierSpot.y,
+          ) <= GAME_CONFIG.interactionRadius,
+      );
     if (this.lowPower !== state.lowPower) {
       this.lowPower = state.lowPower;
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, state.lowPower ? 1 : 1.5));
@@ -482,8 +574,10 @@ export class WorldRenderer {
     this.previousPlayer = { ...state.player };
     const marker = this.scene.getObjectByName('player-marker')!;
     marker.position.set(this.player.group.position.x, 0.079, this.player.group.position.z);
-    this.cashier.group.visible = state.cashier;
-    this.cashier.animate(timeMs, false);
+    if (this.cashier) {
+      this.cashier.group.visible = state.cashier;
+      this.cashier.animate(timeMs, false);
+    }
     const cash = prototype
       ? (this.playerCash ??= new PlayerCash(this.player.group, state.ap2 ? 0.66 : 1))
       : undefined;
@@ -505,7 +599,7 @@ export class WorldRenderer {
       this.departmentReducedMotion,
     );
     this.cashDisplays.update(state, timeMs, this.rewards);
-    if (state.upgrades.secondCashier && !this.secondCheckout) {
+    if (this.firstCheckout && state.upgrades.secondCashier && !this.secondCheckout) {
       const checkout = this.drawCheckout(state, true);
       const cashier = createCharacter('cashier', C.peach);
       cashier.group.position.copy(toWorld(GAME_CONFIG.secondCashierSpot));
@@ -748,33 +842,35 @@ export class WorldRenderer {
       '#ffffff',
       drivePaying ? '#c77e26' : '#168a65',
     );
-    const queue = state.customers.filter(
-      (customer) => customer.state === 'QUEUEING' || customer.state === 'PAYING',
-    );
-    if (prototype && this.queueSlots) {
-      const appearances = orderedQueue(state).map(({ state }) =>
-        state === 'MOVING_TO_CHECKOUT' ? 1 : 2,
+    if (this.firstCheckout) {
+      const queue = state.customers.filter(
+        (customer) => customer.state === 'QUEUEING' || customer.state === 'PAYING',
       );
-      const key = appearances.join('');
-      if (key !== this.queueAppearance || !this.queueSlots.instanceColor) {
-        this.queueAppearance = key;
-        for (let index = 0; index < this.queueSlots.count; index++) {
-          const color =
-            appearances[index] === 2 ? 0x8abc9c : appearances[index] === 1 ? 0xc5c282 : 0xf3eddf;
-          this.queueSlots.setColorAt(index, this.queueColor.setHex(color));
+      if (prototype && this.queueSlots) {
+        const appearances = orderedQueue(state).map(({ state }) =>
+          state === 'MOVING_TO_CHECKOUT' ? 1 : 2,
+        );
+        const key = appearances.join('');
+        if (key !== this.queueAppearance || !this.queueSlots.instanceColor) {
+          this.queueAppearance = key;
+          for (let index = 0; index < this.queueSlots.count; index++) {
+            const color =
+              appearances[index] === 2 ? 0x8abc9c : appearances[index] === 1 ? 0xc5c282 : 0xf3eddf;
+            this.queueSlots.setColorAt(index, this.queueColor.setHex(color));
+          }
+          this.queueSlots.instanceColor!.needsUpdate = true;
         }
-        this.queueSlots.instanceColor!.needsUpdate = true;
       }
+      const paying = state.customers.some((customer) => customer.state === 'PAYING');
+      this.firstCheckout.ring.visible = queue.length > 0 && (!state.cashier || hasDepartments);
+      this.firstCheckout.ring.scale.setScalar(1 + Math.sin(timeMs / 250) * 0.04);
+      this.firstCheckout.progress.visible = paying;
+      this.firstCheckout.progress.geometry.setDrawRange(
+        0,
+        Math.floor(Math.min(1, state.checkoutProgress / checkoutDuration(state)) * 64) * 6,
+      );
+      this.firstCheckout.label.setText('CHECKOUT', '#ffffff', '#168a65');
     }
-    const paying = state.customers.some((customer) => customer.state === 'PAYING');
-    this.checkoutRing.visible = queue.length > 0 && (!state.cashier || hasDepartments);
-    this.checkoutRing.scale.setScalar(1 + Math.sin(timeMs / 250) * 0.04);
-    this.checkoutProgress.visible = paying;
-    this.checkoutProgress.geometry.setDrawRange(
-      0,
-      Math.floor(Math.min(1, state.checkoutProgress / checkoutDuration(state)) * 64) * 6,
-    );
-    this.checkoutLabel.setText('CHECKOUT', '#ffffff', '#168a65');
     this.trashProgress.visible = trashProgress > 0;
     this.trashProgress.geometry.setDrawRange(0, Math.floor(Math.min(1, trashProgress) * 64) * 6);
     if (this.transfers.some(({ harvest }) => harvest)) {
@@ -917,6 +1013,7 @@ export class WorldRenderer {
     this.growingMarket?.dispose();
     this.departmentDisplays.dispose();
     this.checkoutCue.dispose();
+    this.parking?.dispose();
     this.player.dispose?.();
     this.customers.forEach(({ walk }) => walk.dispose());
     const geometries = new Set<BufferGeometry>();
