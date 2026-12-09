@@ -635,6 +635,9 @@ slots: readonly {
 // Upgrades: upgradeLimit(state, id) is the last level for sale (carts stop at 50 bays in AP2).
 ```
 
+The visit, parking, drive-past and scan-item views and the shared layout for lane offers and
+the deck ramp were added for the PR #29 handoff: see §15.
+
 Per stand the renderer can derive:
 
 - sellers present: `sellers`;
@@ -1069,14 +1072,149 @@ Decisions outside this pass; none is started here.
   or the lot. A stronger checkout or stand boost from the player would be a new mechanic and is
   not built.
 - **`ap2-full-team`.** The goal asks for four sellers on one stand, which no measured market
-  needs; the bot no longer reaches it in 8 h. Keeping it as a player's choice or replacing it
-  with another seller goal is a product decision.
+  needs; the bot no longer reaches it in 8 h. Decided (§15.6): it stays as an optional goal, a
+  player's choice.
 - **Fourth lane.** The bot bought it at 6:34 h for 0.19 min of income; it adds about 2 % and
   ran 39 % busy afterwards. Cheap, but not a real bottleneck: a stricter lane rule would need
-  more measurements than this pass.
+  more measurements than this pass. Decided (§15.6): it stays available as built.
 - **Early ratio.** The automation ratio at 1 h moves between 70 % and 95 % across close variants
   because sales grow tenfold from 45 to 60 min; the lag in minutes (§14.4) is the measure to
   judge.
+
+## 15. Integration handoff (AP3C-C interfaces)
+
+The balancing of §14 is accepted as the basis for the next product playtest; it is not a full
+product acceptance. The unmet parts of A1, A3, A4′, A5, A6 and A12′ stay as documented in
+§14.7. No further long-run simulation was made for this section; nothing below changes a price,
+a service time, a curve or a measured number of §14.
+
+This section closes the interfaces the presentation layer (PR #29, `src/game/rendering/world/ap3c/`)
+asked of the engine. All of them are read-only views or shared layout data, empty or `null`
+outside AP2, and none makes the engine wait for an animation. Tests: `tests/ap3c-integration.test.ts`.
+
+### 15.1 Visits: one id for car and shopper
+
+`customer.id` is the authoritative visit id. Within one engine session ids only grow, so no two
+visits share one. A load starts a new session: the visits on the lot keep their ids, and new
+ids continue above them (and above the market's served and walked-out count); an id of a visit
+that left before the save can come again after the load, after its car is long gone from the
+view. The shopper keeps its bay (`customer.bay`, saved) from arrival to departure. The car and
+the shopper of one visit share that id: a car never exists without its shopper, and every AP2
+shopper has a bay (revision-1 saves are given one on load).
+
+```ts
+engine.getParkingView(): ParkingView | null;   // src/game/data/demandEconomy.ts; null outside AP2
+ParkingView {
+  openBays: number;                 // bays bought: 0 … openBays − 1 (deck from index 24)
+  visits: { visitId; bay; phase: 'arriving' | 'shopping' | 'leaving' }[];  // by bay, every
+                                    // shopper in the market; arriving = ENTERING, leaving = LEAVING
+  transitions: ParkingTransition[]; // last PARKING_LOG_MS (10 s) of game time, oldest first
+  missed: MissedVisit[];            // same window
+}
+ParkingTransition { kind: 'arrive' | 'depart'; visitId; bay; at; point }
+MissedVisit       { missId; at; reason: 'parking' | 'stands' }
+```
+
+- **Arrival.** `arrive` is logged in the step the car takes its bay. `at` is game time
+  (`state.elapsed`, ms), `point` is where the shopper appears: `GAME_CONFIG.customerSpawn`, on
+  the lot's footpath side of the promenade. The shopper is in the market from that step on.
+- **Departure.** `depart` is logged in the step the shopper reaches `GAME_CONFIG.customerExit`
+  (`point`) and is removed. The bay is free from that step on.
+- **Window.** Each transition and drive-past stays in the view for 10 s of game time (at most
+  256 entries), so a renderer reading every frame sees each one at least once and can key it by
+  `kind` + `visitId` or by `missId`. The log is not saved: after a load the view starts with
+  the visits on the lot and empty logs.
+
+Mapping to the presentation types of PR #29 (`Presentation.ts`), done by the adapter:
+
+| Presentation                                      | Engine                                                |
+| ------------------------------------------------- | ----------------------------------------------------- |
+| `ParkingView.openBays: number[]`                  | `0 … openBays − 1`                                    |
+| `{ visitId, phase: 'parked', bay }`               | each entry of `visits` without a running animation    |
+| `{ visitId, phase: 'arriving', bay, startedAt }`  | `transitions` with `kind: 'arrive'`, `startedAt = at` |
+| `{ visitId, phase: 'departing', bay, startedAt }` | `transitions` with `kind: 'depart'`, `startedAt = at` |
+| `{ missId, phase: 'passing', startedAt }`         | `missed`, `startedAt = at`                            |
+
+Routes and keyframes stay with the adapter (`PARKING_LOT`, `parkingBay(i)`, `deckRamp`).
+
+### 15.2 Drive-pasts and their reason
+
+A car that finds no place drives past and leaves no visitor. `reason` says why:
+
+- `parking`: every open bay was taken (more bays help);
+- `stands`: a bay was free, but every open stand already had as many shoppers as it takes
+  (`shoppersPerStand`; more sellers or stands help).
+
+`missId` is the market's drive-past total after it (`DemandView.totals.missed`), so the ids run
+on without gaps. `DemandView.missedPerMinuteBy { parking, stands }` splits the measured rate and
+adds up to `missedPerMinute`. The parking stage of the bottleneck view
+(`stages.parking.missed`) still counts both reasons, as in every run of §14.
+
+### 15.3 The item being scanned
+
+The engine scans an order as one timed task (§14.3); individual items are not simulated. The
+item identity is defined from that task, deterministically:
+
+- `scanOrder(basket)`: the basket's items in product order (`PRODUCTS`), one entry per item;
+- the items come first and take equal shares of the order's item time; the fixed order time
+  is the payment at the end (lane constants, or the player's own when they work an unstaffed
+  lane alone);
+- `CheckoutLaneView.item: { product; index; count; startedAt } | null`: the item being scanned
+  now, `null` while the lane is idle and while the order is paid. `startedAt` is the game time
+  the item began; the shopper is `servingCustomerId`.
+
+This fills the prepared `CheckoutItemCue { lane, customerId, product, startedAt }` as
+`{ lane: view.id, customerId: view.servingCustomerId, product: item.product, startedAt: item.startedAt }`,
+one cue per change of `item.index`. A belt that empties, or a cash pile that cannot take the
+sale, resets the order to its first item.
+
+### 15.4 Shared layout data
+
+- **Lane purchase.** `CHECKOUT_LANES[2 | 3].offer` is where lane 3 or 4 is offered while it is
+  closed: south of the lane's cash pile, past the end of its future line, on open floor and at
+  least 100 px from every spot of an open lane. `CheckoutLaneOffer.position` carries it, so the
+  renderer's pad (`CheckoutView.offer.position`) needs no own coordinates. Lane 3:
+  (1925, 1068), the value the preview was reviewed with; lane 4: (1605, 1068). The purchase
+  itself stays `engine.purchaseCheckoutLane()`, called by the pad (`activateLaneOffer`).
+- **Deck ramp.** `PARKING_LOT.deckRamp { entrance: (-640, 2015), deck: (-640, 1810) }`: a
+  straight ramp on the aisle axis from the access road to the deck's south edge, drawn once a
+  deck bay (index ≥ 24) is open. It matches the reviewed fixture (`e2e/fixtures/ap3c/scenario.ts`);
+  a test keeps both in step with the lot.
+
+### 15.5 Reduced scope (instead of larger mechanic changes)
+
+- **No engine wait for cars.** The shopper appears at `customerSpawn` in the step the car takes
+  its bay, and the bay is free in the step the shopper leaves. The car's drive in and out is
+  presentation only and must run beside the shopper, never before it: the renderer starts the
+  arrival animation at `at` and lets the shopper walk from the footpath at once; it never draws
+  a pedestrian at a car without a visit, and never holds a shopper back.
+- **Bay turnover.** A bay freed in the last `BAY_TURNOVER_MS` (8 s) is taken again only when no
+  other open bay is free, so a departing car usually has time to clear it. When the lot is full,
+  a just-freed bay is reused at once: the renderer may then shorten the departing animation or
+  let the arriving car wait visually. Which bay a visitor takes has no effect on the game.
+- **Item identity** is the engine's definition of §15.3, not individually scanned items. A real
+  per-item scan (items leaving the basket one by one) would change the checkout mechanic and is
+  not built.
+- **Walking paths.** Shoppers still walk the existing promenade routes between `customerSpawn`,
+  the stands, the lanes and `customerExit`; the lot's footpath and bays do not change routes.
+
+### 15.6 Product decisions
+
+- Four sellers stay an optional goal: no stand needs them, nothing forces the player to hire
+  them, and `ap2-full-team` stays as it is, a player's choice.
+- The fourth lane stays available as built (§14.3).
+- No raise to 64 bays or customers before the physical iPhone measurement (A14).
+- No new mechanic for active help; no further change to the price and service time curves.
+- The drive-through is unchanged.
+
+### 15.7 Follow-ups (open)
+
+- **Customer walking paths.** 80 % of a late visit is walking (§14.9); shorter routes would
+  raise late throughput and the value of sellers, lanes and help. A layout or mechanic change.
+- **Long-term throughput of active help (A3).** Help adds tips but at most 7 % of throughput,
+  late nothing (§14.9).
+- **Live acceptance.** The engine is accepted together with the live presentation, so AP2 does
+  not switch to economy revision 2 before the presentation is in.
 
 ## Appendix A. Probe
 
