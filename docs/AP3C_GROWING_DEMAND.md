@@ -981,9 +981,61 @@ limiting in ≥ 2 windows (A5's first sentence) are unchanged.
 | A7′  | Free bays count every shopper on the lot, arriving and leaving ones included.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | A12′ | Payback by type of capacity. Sellers and speed: ≤ 5 min where a line waits. Lanes: ≤ 15 min where the checkout limits. Bays: judged per expansion or for the lot as a whole; a single cart level may take longer than 5 min (one bay of up to 50 is ≤ 2 % of throughput). The price rule (D4) stays.                                                                                                                                                                                       |
 
-### 14.7 Progression (final run)
+### 14.7 Progression (final run) and acceptance
 
-PROGRESSION
+Report: [ap3c-simulation-report.md](ap3c-simulation-report.md), three 8-h runs with the final
+curves and bot. Active run, goal rewards claimed; "as reviewed" is §13.6 (424c8a3).
+
+| Minute                      |           10 |            20 |            30 |           60 |          120 |       240 |       480 |
+| --------------------------- | -----------: | ------------: | ------------: | -----------: | -----------: | --------: | --------: |
+| Orders/min, today           |         16.0 |          26.4 |          29.4 |         35.0 |         48.0 |      63.4 |      65.2 |
+| Orders/min, as reviewed     |         16.6 |          32.2 |          34.8 |         44.2 |         55.6 |      78.6 |      78.0 |
+| Orders/min, final           |         17.6 |          29.8 |          33.0 |         43.2 |         56.4 |      76.0 |      77.4 |
+| Items/min, final            |           38 |            88 |           126 |          205 |          287 |       438 |       482 |
+| Lanes open / busy, reviewed |     1 / 72 % |      1 / 77 % |      1 / 94 % |     2 / 56 % |     2 / 60 % |  4 / 19 % |  4 / 16 % |
+| Lanes open / busy, final    |     1 / 79 % |      1 / 80 % |      1 / 88 % |     2 / 59 % |     2 / 60 % |  3 / 48 % |  4 / 39 % |
+| Scanning (cashier level)    |            2 |             5 |             5 |            6 |            7 |         8 |         9 |
+| Sellers · busy, all         |     4 · 50 % |     11 · 35 % |     18 · 31 % |    27 · 24 % |    28 · 31 % | 30 · 16 % | 30 · 15 % |
+| Seller busy, per department |      42–58 % |        0–50 % |       16–52 % |      13–46 % |      19–57 % |   11–26 % |    8–24 % |
+| Missed cars                 |         18 % |          11 % |          27 % |         10 % |         11 % |       4 % |       4 % |
+| Limiting stage (top)        | parking 39 % | checkout 43 % | checkout 81 % | parking 97 % | parking 97 % | none 78 % | none 78 % |
+
+- Throughput stays at the reviewed level (−1 to −3 % from 20 min on, within the spread between
+  runs); 482 items a minute at 8 h.
+- Lanes now work: three lanes at 4 h are busy 48 % of the time (reviewed: four lanes, 19 %).
+  The bot bought 9 scanning levels in 8 h (reviewed 4-h market: cashier 30; the first final run
+  before the one-minute re-measure: 20 by 3:40 h). Lanes: second at 46:41, third at 2:38 h,
+  fourth at 6:34 h.
+- Sellers: two per stand from 1 h on, 30 sellers at 4 h, 16 % busy (reviewed: every department
+  with ≥ 3 per stand, 8–10 % busy). No stand gets a fourth seller, so the bot no longer reaches
+  `ap2-full-team` (four sellers on a stand) within 8 h; a player can hire for it from quality 100.
+- Corridor: tomato q100 at 43:25, q300 at 3:30 h, quality 400 at 8 h (cap 500 not reached).
+  Investment gap median 0–8 s up to 4 h.
+- Automation reaches 80 % of the active run's sales at 1 h and 96 % at 8 h (reviewed: 62 %,
+  91 %); the side-by-side run of §14.4 gives 85 %, 2.1 min behind.
+- Active help on frozen automation markets (5 min, report section "Active work"): best
+  throughput gain 3 % at 20 min, 7 % at 1 h, 2 % at 4 h, 0 % at 8 h (reviewed: 17, 5, 1, 2 %).
+  With tips the player at the till adds 42 %, 18 %, 16 % and 7 % of revenue. The drop at
+  20 min: the stands no longer limit that market (tomato faster, sellers where lines wait), so
+  help at a stand shortens nothing that limits.
+
+| #    | Status      | Measured                                                                                                                                                                                                                                                                                                                          |
+| ---- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A1   | partly      | 43.2 / 56.4 / 76.0 / 77.4 orders a minute at 1 / 2 / 4 / 8 h and 17.6 / 29.8 / 33.0 at 10–30 min: met. Growth 4 h → 8 h +2 % (target ≥ +5 %): **not met** (the lot)                                                                                                                                                               |
+| A2   | met         | 482 items a minute at 8 h                                                                                                                                                                                                                                                                                                         |
+| A3   | **not met** | best help mode 3 / 7 / 2 / 0 % throughput at 20 min / 1 h / 4 h / 8 h; with tips +42 / +18 / +16 / +7 % revenue                                                                                                                                                                                                                   |
+| A4′  | partly      | marginal value of 1–4 sellers and utilisation per department and overall reported (§14.5, report). Second seller pays back at once at 1 h, after 15 min at 20 min (checkout limits there); third and fourth add nothing. Bot hires only for a line, re-measured after each hire. No department above 86 % busy in any window: met |
+| A5   | **not met** | checkout limits in one window per run (30 min: 81 % active, 93 % without rewards, 71 % automation); from 1 h on the lot limits                                                                                                                                                                                                    |
+| A5′  | partly      | moving line counted (`inLine`). Slow scanning: third lane +32–39 %, fourth +10–30 %: met. Bot: 9 scanning levels in 8 h; third lane at 2:38 h pays back in 3.4 min (4-h lab market): met. Fourth lane at 6:34 h, then 39 % busy (target ≥ 50 %): **not met**                                                                      |
+| A6   | partly      | every stage limits at least once (stands and supply at 5 min, demand at 10 min, checkout at 20–30 min, parking). From 1 h the lot limits; up to 2:50 h the next cart level is locked by player level, then the lot is full                                                                                                        |
+| A7′  | met         | missed cars 4–27 % in every window; free bays count every shopper; ≥ 10 % free bays only in the first windows (12 % at 5 min)                                                                                                                                                                                                     |
+| A8   | met         | unchanged (booking tests)                                                                                                                                                                                                                                                                                                         |
+| A9   | met         | unchanged (capacity tests, max-load fixture)                                                                                                                                                                                                                                                                                      |
+| A10  | met         | 0 walkouts in all bot runs; route and max-load suites pass                                                                                                                                                                                                                                                                        |
+| A11  | met         | automation 80 % of the active run's sales at 1 h, 96 % at 8 h, 0 walkouts                                                                                                                                                                                                                                                         |
+| A12′ | partly      | corridor and gap median: met. Sellers ≤ 5 min where a line waits: 1 h met, 20 min 15 min. Lanes where the checkout limits: third lane 3.4 min, met; fourth lane 35.5 min. Bays judged for the lot (D4 price rule kept)                                                                                                            |
+| A13  | met         | save tests including stands with five and six sellers; Flight Edition and AP1 suites unchanged                                                                                                                                                                                                                                    |
+| A14  | –           | rendering (AP3C-C)                                                                                                                                                                                                                                                                                                                |
 
 ### 14.8 How to measure
 
@@ -1008,15 +1060,20 @@ Decisions outside this pass; none is started here.
   third of the bays. Shorter routes (bays nearer the door, stands nearer the lanes) or faster
   shoppers would raise late throughput and, with it, the value of sellers, lanes and help. Each
   changes the layout or a mechanic.
-- **Late active help** is worth ±0 at 4 h for the same reason; A3 stays open for the late
-  markets.
 - **Drive-through** unchanged, not extended.
-- **Egg** stays the smallest department in every phase (one stand; $1.8M a minute at 4 h
-  against $7.6M–$45.5M for the others). Its curve is untouched here; a second egg stand or a
+- **Egg** stays the smallest department in every phase (one stand; $1.7M a minute at 4 h
+  against $7.9M–$46.5M for the others). Its curve is untouched here; a second egg stand or a
   price step is a candidate for a later pass.
-- **Sellers outgrown by speed.** Sellers hired while a line waited stay when speed levels later
-  serve that line alone (4 h: 46 sellers, 10 % busy). They cost little (a fourth seller is
-  0.01 min of 4-h income); selling them back would be a new mechanic.
+- **Throughput from active help (A3).** Help adds tips (7–42 % of revenue) but at most 7 % of
+  throughput; late, nothing. A larger gain needs help to shorten what limits: the walk (layout)
+  or the lot. A stronger checkout or stand boost from the player would be a new mechanic and is
+  not built.
+- **`ap2-full-team`.** The goal asks for four sellers on one stand, which no measured market
+  needs; the bot no longer reaches it in 8 h. Keeping it as a player's choice or replacing it
+  with another seller goal is a product decision.
+- **Fourth lane.** The bot bought it at 6:34 h for 0.19 min of income; it adds about 2 % and
+  ran 39 % busy afterwards. Cheap, but not a real bottleneck: a stricter lane rule would need
+  more measurements than this pass.
 - **Early ratio.** The automation ratio at 1 h moves between 70 % and 95 % across close variants
   because sales grow tenfold from 45 to 60 min; the lag in minutes (§14.4) is the measure to
   judge.
