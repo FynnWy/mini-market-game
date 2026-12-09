@@ -1,5 +1,5 @@
 import {
-  OFFICE,
+  officeAt,
   accountantCapacity,
   accountantSpeed,
   createOfficeState,
@@ -57,7 +57,7 @@ export class OfficeSystem {
     switch (a.phase) {
       case 'DESK': {
         if (a.carrying) {
-          this.go('TO_DESK', OFFICE.accountantSeat);
+          this.go('TO_DESK', officeAt(this.state).accountantSeat);
           break;
         }
         if (a.elapsed < 1800) break;
@@ -84,7 +84,7 @@ export class OfficeSystem {
       case 'TO_CASH':
         if (!a.target || !this.state.cashStacks[a.target].amount) {
           a.target = null;
-          this.go('RETURNING', OFFICE.accountantSeat);
+          this.go('RETURNING', officeAt(this.state).accountantSeat);
           break;
         }
         if (
@@ -96,7 +96,7 @@ export class OfficeSystem {
         }
         break;
       case 'PICKUP': {
-        if (a.elapsed < OFFICE.pickupMs) break;
+        if (a.elapsed < officeAt(this.state).pickupMs) break;
         const stack = a.target && this.state.cashStacks[a.target];
         if (stack) {
           a.carrying = Math.min(stack.amount, accountantCapacity(this.state));
@@ -105,43 +105,43 @@ export class OfficeSystem {
           a.lastTarget = a.target;
         }
         a.target = null;
-        this.go(a.carrying ? 'TO_DESK' : 'RETURNING', OFFICE.accountantSeat);
+        this.go(a.carrying ? 'TO_DESK' : 'RETURNING', officeAt(this.state).accountantSeat);
         break;
       }
       case 'TO_DESK':
       case 'RETURNING':
         if (
           this.walk(deltaMs) &&
-          Math.hypot(a.x - OFFICE.accountantSeat.x, a.y - OFFICE.accountantSeat.y) < 2
+          Math.hypot(a.x - officeAt(this.state).accountantSeat.x, a.y - officeAt(this.state).accountantSeat.y) < 2
         ) {
           a.phase = a.carrying ? 'PAPERWORK' : 'DESK';
           a.elapsed = 0;
         }
         break;
       case 'PAPERWORK':
-        if (a.elapsed >= OFFICE.paperworkMs) this.go('TO_VAULT', OFFICE.vaultDeposit);
+        if (a.elapsed >= officeAt(this.state).paperworkMs) this.go('TO_VAULT', officeAt(this.state).vaultDeposit);
         break;
       case 'TO_VAULT':
         if (
           this.walk(deltaMs) &&
-          Math.hypot(a.x - OFFICE.vaultDeposit.x, a.y - OFFICE.vaultDeposit.y) < 2
+          Math.hypot(a.x - officeAt(this.state).vaultDeposit.x, a.y - officeAt(this.state).vaultDeposit.y) < 2
         ) {
           a.phase = 'DEPOSIT';
           a.elapsed = 0;
         }
         break;
       case 'DEPOSIT':
-        if (a.elapsed < OFFICE.depositMs) break;
+        if (a.elapsed < officeAt(this.state).depositMs) break;
         if (Number.isSafeInteger(this.state.office.vault + a.carrying)) {
           this.state.office.vault += a.carrying;
           if (a.carrying)
             this.emit({
               type: 'notice',
               text: `Vault deposit: $${a.carrying}`,
-              ...OFFICE.vaultDeposit,
+              ...officeAt(this.state).vaultDeposit,
             });
           a.carrying = 0;
-          this.go('RETURNING', OFFICE.accountantSeat);
+          this.go('RETURNING', officeAt(this.state).accountantSeat);
         }
         break;
     }
@@ -157,7 +157,8 @@ export function restoreOffice(raw: unknown, state: GameState): void {
       : 0;
   const source = obj(raw),
     saved = obj(source.accountant);
-  state.office = createOfficeState();
+  state.office = createOfficeState(state);
+  const OFFICE = officeAt(state);
   state.office.vault = count(source.vault);
   state.office.doorOpen =
     typeof source.doorOpen === 'number' && Number.isFinite(source.doorOpen)

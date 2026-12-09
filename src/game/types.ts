@@ -186,8 +186,11 @@ export interface WorkerData {
   x: number;
   y: number;
   basket: ItemCounts;
-  task: 'idle' | 'harvest' | 'stock' | 'supply' | 'collect';
+  /** AP4 markets: 'pick' at a pallet, 'stock' at a stand, 'return' to a pallet (LogisticsSystem). */
+  task: 'idle' | 'harvest' | 'stock' | 'supply' | 'collect' | 'pick' | 'return';
   product: ProductId | null;
+  /** AP4 'pick': the planned amount, reserved on the pallet and at the stand until picked. */
+  amount?: number;
   target: Vec2;
   plotIndex?: number;
   machine?: MachineId;
@@ -257,15 +260,65 @@ export interface OfficeState {
     elapsed: number;
   };
 }
+/** One converted upgrade level range in an AP2 → AP4 import (SupplyState.conversion). */
+export interface Ap4LevelCredit {
+  id: UpgradeId;
+  /** Level in the AP2 market, and the level the AP4 market keeps. */
+  from: number;
+  to: number;
+  /** Money credited for the retired levels (to + 1 … from). */
+  amount: number;
+}
+/** Goods that changed place in an AP2 → AP4 import. */
+export interface Ap4GoodsMove {
+  /**
+   * Where they were: a farm's plots, or a processor's input, running batch (finished 1:1) or
+   * output. Baskets, stands and carts keep their goods and are not listed.
+   */
+  from: 'farm' | 'machineInput' | 'machineBatch' | 'machineOutput';
+  machine?: MachineId;
+  product: ProductId;
+  amount: number;
+}
+/**
+ * The one-time conversion summary of an AP4 market made from an AP2 market (docs/AP4A §7.3).
+ * Credits are reconstructed from the old cost function, level by level: a save has no purchase
+ * history, so they are not the amounts actually paid.
+ */
+export interface Ap4Conversion {
+  source: 'ap2';
+  /** Elapsed game time of the source market when it was copied. */
+  sourceElapsed: number;
+  credit: number;
+  creditBasis: 'reconstructed-from-cost-function';
+  levels: Ap4LevelCredit[];
+  goods: Ap4GoodsMove[];
+}
+/** AP4 markets only: the central receiving room's pallets (docs/AP4A_LAYOUT_SUPPLY_CONTRACT.md §4). */
+export interface SupplyState {
+  /** Real goods on each product's pallet. Above capacity only after a return or an import. */
+  stock: ItemCounts;
+  /** Delivery progress toward each product's next item, in [0, 1). */
+  refill: Record<ProductId, number>;
+  /** Items delivered since the market became an AP4 market. */
+  delivered: number;
+  conversion?: Ap4Conversion;
+}
 export interface GameState {
-  /** 2: Flight Edition and AP1 markets. 3: AP2 markets (department economy). */
-  version: 2 | 3;
-  /** Version 3 only: the market runs the AP2 department economy. */
-  economy?: 'ap2';
-  /** Version 3 only: curve revision the market was last saved with (ECONOMY_REVISION). */
+  /**
+   * 2: Flight Edition and AP1 markets. 3: AP2 markets (department economy). 4: AP4 markets
+   * (the AP2 economy on layout 8 with central supply).
+   */
+  version: 2 | 3 | 4;
+  /** Versions 3 and 4: the market runs the AP2 department economy; 'ap4' adds central supply. */
+  economy?: 'ap2' | 'ap4';
+  /** Versions 3 and 4: curve revision the market was last saved with (ECONOMY_REVISION). */
   economyRevision?: number;
-  /** 6: Flight Edition and AP1C map. 7: AP1 compact growth map (see data/layout.ts). */
-  layoutVersion: 6 | 7;
+  /**
+   * 6: Flight Edition and AP1C map. 7: AP1 compact growth map. 8: AP4 compact supermarket
+   * (see data/layout.ts and data/ap4Layout.ts).
+   */
+  layoutVersion: 6 | 7 | 8;
   money: number;
   inventory: ItemCounts;
   inventoryCapacity: number;
@@ -325,8 +378,10 @@ export interface GameState {
   driveThroughServed: number;
   /** AP1 department levels and in-flight services. Defaults keep Flight Edition behavior. */
   departments: DepartmentsState;
-  /** AP2 markets only: department levels and in-flight services per stand. */
+  /** AP2 and AP4 markets: department levels and in-flight services per stand. */
   ap2?: Ap2State;
+  /** AP4 markets only: pallets and delivery. Its presence makes the market an AP4 market. */
+  supply?: SupplyState;
   /** Engine feature gates, set by GameEngine options; never read from a save. */
   features?: Readonly<EngineFeatures>;
 }
@@ -376,6 +431,12 @@ export interface GameEvent {
     product: ProductId;
     action: 'take' | 'place';
     station?: Vec2;
+    /**
+     * AP4: 'pick' (take from a pallet) and 'return' (place on a pallet) at a pallet place, with
+     * the amount moved; 'stock' at a stand. Other markets leave it out.
+     */
+    kind?: 'pick' | 'return' | 'stock';
+    amount?: number;
   };
   type: 'harvest' | 'stock' | 'money' | 'upgrade' | 'notice' | 'checkout' | 'discard';
   text: string;
@@ -390,4 +451,7 @@ export interface SaveRepository {
   readBackup?(): string | null;
   backupRecovery?(value: string): void;
   readRecovery?(): string | null;
+  /** AP4: the AP2 market an AP4 market was copied from, kept as it was for rollback. */
+  writeImportSource?(value: string): void;
+  readImportSource?(): string | null;
 }

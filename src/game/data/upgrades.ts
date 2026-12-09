@@ -5,6 +5,7 @@ import { GAME_CONFIG } from './gameConfig';
 import { AP1_ENGAGEMENT, ap1Enabled, qualityPriceMultiplier } from './departments';
 import { ap2SalePrice } from './departmentEconomy';
 import { AP3C_CURVES, incomeScale } from './demandEconomy';
+import { ap4Limit } from './supplyEconomy';
 import type { GameState, ProductDefinition, UpgradeDefinition, UpgradeId } from '../types';
 export const UPGRADES: UpgradeDefinition[] = [
   {
@@ -615,6 +616,9 @@ export const cartCapacity = (state: GameState): number =>
  */
 export const upgradeLimit = (state: GameState, id: UpgradeId): number => {
   const max = upgradeById(id).maxLevel;
+  // AP4 (contract §6.1): a listing id sells its first level only, plot-only ids are retired.
+  const ap4 = ap4Limit(state, id);
+  if (ap4 !== null) return Math.min(max, ap4);
   if (id !== 'carts' || !state.ap2) return max;
   return Math.max(state.upgrades.carts, Math.min(max, GAME_CONFIG.customerMax - startCarts(state)));
 };

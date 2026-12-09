@@ -4,11 +4,16 @@ import type { GameEvent, GameState, Vec2 } from '../types';
 import { EconomySystem } from './EconomySystem';
 import { exitRoute, walkRoute, vaultAccessAllows } from './Navigation';
 
-function move(actor: Vec2 & { path: Vec2[] }, delta: number, speed: number): void {
+function move(
+  state: GameState,
+  actor: Vec2 & { path: Vec2[] },
+  delta: number,
+  speed: number,
+): void {
   let remaining = (speed * delta) / 1000;
   while (remaining > 0 && actor.path.length) {
     const target = actor.path[0];
-    if (!vaultAccessAllows(actor, target)) break;
+    if (!vaultAccessAllows(actor, target, 'public', state)) break;
     const distance = Math.hypot(target.x - actor.x, target.y - actor.y);
     if (distance <= remaining) {
       Object.assign(actor, target);
@@ -132,7 +137,7 @@ export class SecuritySystem {
       if (guard) {
         security.guardId = guard.id;
         guard.task = 'idle';
-        guard.path = walkRoute(this.state, guard, { x: thief.x + 28, y: thief.y + 12 });
+        guard.path = walkRoute(this.state, guard, { x: thief.x + 28, y: thief.y + 12 }, 'staff');
       }
       this.emit({
         type: 'money',
@@ -147,7 +152,7 @@ export class SecuritySystem {
         this.flee();
         return;
       }
-      move(thief, deltaMs, 140);
+      move(this.state, thief, deltaMs, 140);
       if (!thief.path.length) {
         thief.phase = 'STEALING';
         thief.elapsed = 0;
@@ -172,7 +177,7 @@ export class SecuritySystem {
         this.flee();
       }
     } else if (thief.phase === 'FLEEING') {
-      move(thief, deltaMs, GAME_CONFIG.thiefSpeed);
+      move(this.state, thief, deltaMs, GAME_CONFIG.thiefSpeed);
       if (!thief.path.length) {
         security.lost += thief.stolen;
         this.emit({
@@ -188,8 +193,8 @@ export class SecuritySystem {
       const guard = this.state.workers.find(({ id }) => id === security.guardId);
       if (guard) {
         if (!guard.path.length && Math.hypot(guard.x - thief.x, guard.y - thief.y) > 40)
-          guard.path = walkRoute(this.state, guard, { x: thief.x + 28, y: thief.y + 12 });
-        move(guard, deltaMs, GAME_CONFIG.helperBaseSpeed * 1.1 ** this.state.upgrades.helperSpeed);
+          guard.path = walkRoute(this.state, guard, { x: thief.x + 28, y: thief.y + 12 }, 'staff');
+        move(this.state, guard, deltaMs, GAME_CONFIG.helperBaseSpeed * 1.1 ** this.state.upgrades.helperSpeed);
       }
       if (!security.police && thief.elapsed >= GAME_CONFIG.policeDelay) {
         security.police = {
@@ -198,7 +203,7 @@ export class SecuritySystem {
         };
       }
       if (security.police) {
-        move(security.police, deltaMs, 240);
+        move(this.state, security.police, deltaMs, 240);
         if (!security.police.path.length) {
           thief.phase = 'ESCORTED';
           thief.elapsed = 0;
@@ -212,10 +217,10 @@ export class SecuritySystem {
         }
       }
     } else if (thief.phase === 'ESCORTED' && security.police) {
-      move(security.police, deltaMs, 190);
+      move(this.state, security.police, deltaMs, 190);
       const besidePolice = { x: security.police.x - 22, y: security.police.y };
       // The escort offset must not place the thief across the vault's side wall.
-      thief.x = vaultAccessAllows(thief, besidePolice) ? besidePolice.x : security.police.x;
+      thief.x = vaultAccessAllows(thief, besidePolice, 'public', this.state) ? besidePolice.x : security.police.x;
       thief.y = besidePolice.y;
       if (!security.police.path.length) this.finish();
     }

@@ -18,8 +18,10 @@ import {
   type ParkingView,
 } from '../data/demandEconomy';
 import { REGULARS } from '../data/career';
+import { ap4ArrivalPath, ap4Bay } from '../data/ap4Layout';
 import {
   PARKING_BAYS,
+  supermarketLayout,
   flightQueueSlot,
   openCheckoutLanes,
   queueApproach,
@@ -81,7 +83,7 @@ export function queuePosition(index: number): Vec2 {
   return flightQueueSlot(index);
 }
 
-function move(customer: CustomerData, deltaMs: number): void {
+function move(state: GameState, customer: CustomerData, deltaMs: number): void {
   // Arrival and departure routes include a long exterior approach. Moving a
   // little faster there keeps store throughput unchanged while the shopper is
   // still visibly walking; all in-store movement stays at the normal speed.
@@ -91,7 +93,7 @@ function move(customer: CustomerData, deltaMs: number): void {
   let remaining = (GAME_CONFIG.customerSpeed * exteriorMultiplier * deltaMs) / 1000;
   while (customer.path.length && remaining > 0) {
     const target = customer.path[0];
-    if (!vaultAccessAllows(customer, target)) break;
+    if (!vaultAccessAllows(customer, target, 'public', state)) break;
     const length = distance(customer, target);
     if (length <= remaining) {
       customer.x = target.x;
@@ -315,17 +317,21 @@ export class CustomerSystem {
       regular?.product ??
       weightedChoice(targets, (product) => preferenceWeight(this.state, product), id)!;
     const bay = this.freeBay();
+    // Layout 8: the shopper gets out at its bay's curb in the front lot and walks in by the
+    // cart corral; layout 7: at the promenade point by the west lot.
+    const supermarket = supermarketLayout(this.state);
+    const appear = supermarket ? { ...ap4Bay(bay).curb } : { ...GAME_CONFIG.customerSpawn };
     this.transitions.push({
       kind: 'arrive',
       visitId: id,
       bay,
       at: this.state.elapsed,
-      point: { ...GAME_CONFIG.customerSpawn },
+      point: { ...appear },
     });
     this.pruneParkingLog();
     this.state.customers.push({
       id,
-      ...GAME_CONFIG.customerSpawn,
+      ...appear,
       state: 'ENTERING',
       targetProduct,
       targetQuantity: 1 + ((id - 1) % firstStandItems(this.state, targetProduct)),
@@ -335,12 +341,14 @@ export class CustomerSystem {
       basket: emptyItems(),
       color: regular?.color ?? COLORS[(id - 1) % COLORS.length],
       waitTime: 0,
-      path: [
-        { ...GAME_CONFIG.cartStation },
-        { ...GAME_CONFIG.entranceOutside },
-        { ...GAME_CONFIG.entrance },
-        { x: GAME_CONFIG.entrance.x, y: 820 },
-      ],
+      path: supermarket
+        ? ap4ArrivalPath(bay)
+        : [
+            { ...GAME_CONFIG.cartStation },
+            { ...GAME_CONFIG.entranceOutside },
+            { ...GAME_CONFIG.entrance },
+            { x: GAME_CONFIG.entrance.x, y: 820 },
+          ],
     });
   }
 
@@ -425,7 +433,7 @@ export class CustomerSystem {
     const target = this.shelfPosition(customer);
     if (distance(customer, target) > 1) {
       customer.path = [target];
-      move(customer, deltaMs);
+      move(this.state, customer, deltaMs);
       return;
     }
     if (staffedStand(this.state, customer.targetProduct)) {
@@ -753,7 +761,7 @@ export class CustomerSystem {
     ]) {
       customer.waitTime += deltaMs;
       if (customer.state === 'MOVING_TO_SECOND_CHECKOUT') {
-        move(customer, deltaMs);
+        move(this.state, customer, deltaMs);
         if (!customer.path.length) customer.state = 'SECOND_QUEUEING';
         continue;
       }
@@ -786,7 +794,7 @@ export class CustomerSystem {
           y: customer.y,
           path: customer.path.map((point) => ({ ...point })),
         };
-        move(customer, deltaMs);
+        move(this.state, customer, deltaMs);
         const obstruction = queue.find(
           (other) =>
             other.id !== customer.id &&
@@ -841,7 +849,7 @@ export class CustomerSystem {
       }
       if (customer.state === 'MOVING_TO_SHELF' && !customer.path.length)
         this.routeToShelf(customer);
-      move(customer, deltaMs);
+      move(this.state, customer, deltaMs);
       if (customer.path.length) continue;
       if (customer.state === 'ENTERING') this.routeToShelf(customer);
       else if (customer.state === 'MOVING_TO_SHELF') {

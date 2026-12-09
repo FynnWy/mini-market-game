@@ -31,7 +31,7 @@ import {
 } from '../data/upgrades';
 import { awardSaleXp } from './ProgressionSystem';
 import { itemCount } from './InventorySystem';
-import { exitRoute, walkRoute } from './Navigation';
+import { leaveRoute, walkRoute } from './Navigation';
 
 const LANE_STATES: readonly CustomerState[] = [
   'MOVING_TO_SECOND_CHECKOUT',
@@ -228,7 +228,8 @@ export class CheckoutSystem {
     customer.state = 'LEAVING';
     customer.waitTime = 0;
     customer.basket = emptyItems();
-    customer.path = exitRoute(this.state, customer);
+    // The snake pays at lane 1 (layout 8: out through the west exit behind it).
+    customer.path = leaveRoute(this.state, customer, 1);
     this.emit({
       type: 'checkout',
       sale: { amount, cashPoint: id, stackBefore },
@@ -408,7 +409,7 @@ export class CheckoutSystem {
     delete customer.lane;
     customer.waitTime = 0;
     customer.basket = emptyItems();
-    customer.path = exitRoute(this.state, customer);
+    customer.path = leaveRoute(this.state, customer, lane.id);
     this.emit({
       type: 'checkout',
       sale: { amount, cashPoint: lane.cash, stackBefore },

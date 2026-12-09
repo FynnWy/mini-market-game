@@ -1,7 +1,7 @@
 import { PRODUCTS, emptyItems } from '../data/products';
 import type { CustomerData, GameEvent, GameState } from '../types';
 import { InventorySystem } from './InventorySystem';
-import { exitRoute } from './Navigation';
+import { leaveRoute } from './Navigation';
 
 export const CUSTOMER_PATIENCE_MS = 120000;
 export const patienceRemaining = (customer: CustomerData): number =>
@@ -45,8 +45,9 @@ export class PatienceSystem {
       customer.basket = emptyItems();
       customer.unhappy = true;
       customer.state = 'LEAVING';
-      // Leave via the front aisle, doorway and cart return; never disappear in-store.
-      customer.path = exitRoute(this.state, customer);
+      // Leave via the front aisle, doorway and cart return; never disappear in-store. Layout 8:
+      // without paying, out through the entrance.
+      customer.path = leaveRoute(this.state, customer, null);
       this.state.totalWalkouts++;
       this.emit({
         type: 'notice',

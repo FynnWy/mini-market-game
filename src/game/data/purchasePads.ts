@@ -1,7 +1,9 @@
 import { formatMoney } from './currency';
 import { MACHINES } from './machines';
 import { plotCount, plotPosition } from './products';
-import { COMPACT_PADS, compactLayout, machinePosition, plotAt } from './layout';
+import { COMPACT_PADS, compactLayout, machinePosition, plotAt, supermarketLayout } from './layout';
+import { AP4_PADS, ap4ListingPad } from './ap4Layout';
+import { officePoint } from './office';
 import {
   playerLevel,
   requiredOrders,
@@ -92,14 +94,21 @@ export interface PurchasePadDefinition {
   position: (state: GameState) => Vec2;
 }
 
-/** A farm pad on the next free plot: the new plant, bed or animal appears on its spot. */
+/**
+ * A farm pad on the next free plot: the new plant, bed or animal appears on its spot. Layout 8
+ * (AP4) has no plots: the pad lists the product in front of its stand's place, and plot-only
+ * upgrades are not sold there (upgradeLimit).
+ */
 function plotPad(id: PurchasePadId, product: ProductId, upgrade: UpgradeId): PurchasePadDefinition {
   return {
     id,
     upgrade,
     untilLevel: upgradeById(upgrade).maxLevel,
     title: () => upgradeById(upgrade).name,
-    position: (state) => plotAt(state, product, plotCount(state, product)),
+    position: (state) =>
+      supermarketLayout(state)
+        ? ap4ListingPad(product)
+        : plotAt(state, product, plotCount(state, product)),
   };
 }
 
@@ -118,11 +127,13 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: upgradeById('eggPlots').maxLevel,
     title: (state) => (state.upgrades.eggPlots ? 'Chicken nest' : 'Chicken coop'),
     position: (state) =>
-      state.upgrades.eggPlots
-        ? plotAt(state, 'egg', state.upgrades.eggPlots)
-        : compactLayout(state)
-          ? { ...COMPACT_PADS.chickenCoop }
-          : COOP_GATE,
+      supermarketLayout(state)
+        ? { ...AP4_PADS.chickenCoop }
+        : state.upgrades.eggPlots
+          ? plotAt(state, 'egg', state.upgrades.eggPlots)
+          : compactLayout(state)
+            ? { ...COMPACT_PADS.chickenCoop }
+            : COOP_GATE,
   },
   {
     id: 'cashier',
@@ -130,7 +141,12 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     // Hire, then the seven original service levels.
     untilLevel: 8,
     title: () => 'Cashier',
-    position: (state) => (compactLayout(state) ? { ...COMPACT_PADS.cashier } : CASHIER_PAD),
+    position: (state) =>
+      supermarketLayout(state)
+        ? { ...AP4_PADS.cashier }
+        : compactLayout(state)
+          ? { ...COMPACT_PADS.cashier }
+          : CASHIER_PAD,
   },
   {
     id: 'helper',
@@ -138,7 +154,12 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     // The first three helpers; the advanced team grows in Manage.
     untilLevel: 3,
     title: () => 'Harvest helper',
-    position: (state) => (compactLayout(state) ? { ...COMPACT_PADS.helper } : HELPER_PAD),
+    position: (state) =>
+      supermarketLayout(state)
+        ? { ...AP4_PADS.helper }
+        : compactLayout(state)
+          ? { ...COMPACT_PADS.helper }
+          : HELPER_PAD,
   },
   {
     id: 'expansion',
@@ -147,9 +168,11 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     title: (state) => EXPANSION_AREAS[Math.min(3, state.upgrades.expansion)].title,
     position: (state) => {
       const level = Math.min(3, state.upgrades.expansion);
-      return compactLayout(state)
-        ? { ...COMPACT_PADS.expansion[level] }
-        : EXPANSION_AREAS[level].position;
+      return supermarketLayout(state)
+        ? { ...AP4_PADS.expansion[level] }
+        : compactLayout(state)
+          ? { ...COMPACT_PADS.expansion[level] }
+          : EXPANSION_AREAS[level].position;
     },
   },
   // Phase 3B. Titles reuse the upgrade names, which every language already has.
@@ -158,7 +181,8 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     upgrade: 'corn',
     untilLevel: 1,
     title: () => upgradeById('corn').name,
-    position: (state) => plotAt(state, 'corn', 0),
+    position: (state) =>
+      supermarketLayout(state) ? ap4ListingPad('corn') : plotAt(state, 'corn', 0),
     // The corn lot lies past the egg yard, so it shows once the coop is open.
     when: (state) => state.upgrades.eggPlots > 0,
   },
@@ -174,8 +198,10 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     // Only the build: later levels stay in Manage, so loading a machine never buys.
     untilLevel: 1,
     title: () => upgradeById(machine.upgrade).name,
-    // South of the machine's ground plate, clear of its stand spot once it is built.
+    // South of the machine's ground plate, clear of its stand spot once it is built. Layout 8:
+    // in front of the processed product's stand place (the build lists the product).
     position: (state) => {
+      if (supermarketLayout(state)) return ap4ListingPad(machine.output);
       const at = machinePosition(state, machine);
       return { x: at.x, y: at.y + 105 };
     },
@@ -186,7 +212,11 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: 1,
     title: () => upgradeById('secondCashier').name,
     position: (state) =>
-      compactLayout(state) ? { ...COMPACT_PADS.secondCheckout } : SECOND_CHECKOUT_PAD,
+      supermarketLayout(state)
+        ? { ...AP4_PADS.secondCheckout }
+        : compactLayout(state)
+          ? { ...COMPACT_PADS.secondCheckout }
+          : SECOND_CHECKOUT_PAD,
   },
   {
     id: 'driveThrough',
@@ -216,14 +246,14 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     upgrade: 'customers',
     untilLevel: 13,
     title: () => upgradeById('customers').name,
-    position: () => MARKETING_PAD,
+    position: (state) => officePoint(state, MARKETING_PAD),
   },
   {
     id: 'accountant',
     upgrade: 'accountant',
     untilLevel: 5,
     title: () => upgradeById('accountant').name,
-    position: () => ACCOUNTANT_PAD,
+    position: (state) => officePoint(state, ACCOUNTANT_PAD),
   },
 ];
 

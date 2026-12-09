@@ -3,6 +3,7 @@ import { GAME_CONFIG } from '../data/gameConfig';
 import { cashPosition } from '../data/cashPoints';
 import { productById } from '../data/products';
 import {
+  helperHome,
   helperHubPosition,
   layoutVersionOf,
   machineLoadingSpot,
@@ -12,6 +13,7 @@ import {
   shelfPosition,
   shopperSpot,
   standSpot,
+  supermarketLayout,
   type LayoutVersion,
 } from '../data/layout';
 import type { VaultAccess } from '../data/office';
@@ -120,9 +122,16 @@ export function relayout(state: GameState, to: LayoutVersion): void {
   if (!reachable(state.player, 'manager')) state.player = { ...GAME_CONFIG.playerStart };
 
   const hub = helperHubPosition(state);
+  // Workers walk as staff (in layouts 6 and 7 the same as shoppers; in layout 8 they may stand
+  // in the receiving room, where their places are).
   state.workers.forEach((worker, index) => {
-    if (!reachable(worker)) {
-      Object.assign(worker, { x: hub.x + index * 25, y: hub.y });
+    if (!reachable(worker, 'staff')) {
+      Object.assign(
+        worker,
+        supermarketLayout(state)
+          ? helperHome(state, worker.id)
+          : { x: hub.x + index * 25, y: hub.y },
+      );
       worker.path = [];
       if (worker.task === 'idle') worker.target = { x: worker.x, y: worker.y };
     }
@@ -131,12 +140,12 @@ export function relayout(state: GameState, to: LayoutVersion): void {
       // Same job (and the same goods in the basket), new place.
       worker.target = target;
       worker.actionElapsed = 0;
-      worker.path = walkRoute(state, worker, target);
+      worker.path = walkRoute(state, worker, target, 'staff');
       if (!worker.path.length && !same(worker, target)) {
         worker.task = 'idle';
         worker.product = null;
       }
-    } else repairWalk(state, worker);
+    } else repairWalk(state, worker, 'staff');
   });
 
   const queue = orderedQueue(state);

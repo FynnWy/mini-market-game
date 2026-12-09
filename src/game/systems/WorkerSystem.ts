@@ -249,14 +249,14 @@ export class WorkerSystem {
     worker.machine = job.machine;
     worker.target = { ...job.target };
     worker.actionElapsed = 0;
-    worker.path = walkRoute(this.state, worker, job.target);
+    worker.path = walkRoute(this.state, worker, job.target, 'staff');
   }
 
   private move(worker: WorkerData, deltaMs: number): void {
     let remaining = (helperSpeed(this.state) * deltaMs) / 1000;
     while (worker.path.length && remaining > 0) {
       const point = worker.path[0];
-      if (!vaultAccessAllows(worker, point)) break;
+      if (!vaultAccessAllows(worker, point, 'staff', this.state)) break;
       const distance = Math.hypot(point.x - worker.x, point.y - worker.y);
       if (distance <= remaining) {
         worker.x = point.x;
