@@ -1,10 +1,12 @@
+import { AP4_LABELS } from './Ap4Presentation';
+import type { PalletView } from '../systems/SupplySystem';
 import { trashPosition } from '../data/layout';
 import { ap1Enabled } from '../data/departments';
 import { keyLabel } from '../data/movement';
 import { html, t } from '../../i18n';
 import { PRODUCTS } from '../data/products';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { OFFICE, nearVaultDoor } from '../data/office';
+import { officeAt, nearVaultDoor } from '../data/office';
 import { CASH_POINTS, uncollectedCash } from '../data/cashPoints';
 import { playerLevel, xpForLevel } from '../data/upgrades';
 import { formatLedger } from '../data/currency';
@@ -42,10 +44,10 @@ export class Hud {
   private basketCard: HTMLElement;
   private cached = '';
 
-  constructor(root: HTMLElement, actions: HudActions) {
+  constructor(root: HTMLElement, actions: HudActions, ap4 = false) {
     root.innerHTML = html(`
       <main id="game-frame" class="game-frame">
-          <div id="game-canvas" aria-label="Market and farm game world. Use your movement keys or the touch joystick." role="application" tabindex="0"></div>
+          <div id="game-canvas" aria-label="${ap4 ? AP4_LABELS.shopperArea : 'Market and farm game world. Use your movement keys or the touch joystick.'}" role="application" tabindex="0"></div>
           <div class="game-hud">
             <div class="hud-left">
               <div class="money-card" aria-label="Collected money available to spend"><span class="coin" aria-hidden="true">$</span><strong id="money-value">$0</strong></div>
@@ -76,7 +78,7 @@ export class Hud {
           <div id="pause-overlay" class="pause-overlay" hidden><div><span>${icon('pause', 32)}</span><h2>A little breather.</h2><p>Your market keeps running, including rush-hour timers. Only your movement controls are paused.</p><button id="resume-button" class="primary-button">Back to the market ${icon('play', 16)}</button></div></div>
           <div id="loading" class="loading"><span class="loading-leaf">${icon('leaf', 36)}</span><strong>Opening the market…</strong></div>
           <pre id="debug-panel" class="debug-panel" hidden></pre>
-          <div class="desktop-controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to move</span><small>Walk close to harvest, stock & serve</small></div>
+          <div class="desktop-controls"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to move</span><small>${ap4 ? AP4_LABELS.carrying : 'Walk close to harvest, stock & serve'}</small></div>
           <div class="game-status">
             <span id="offline-status" class="offline-status" role="status" hidden></span>
             <span id="save-label" class="save-label">● Saved on this device</span>
@@ -150,7 +152,7 @@ export class Hud {
     return arrived;
   }
 
-  update(state: GameState): void {
+  update(state: GameState, pallet?: PalletView): void {
     const rushStatus = document.querySelector<HTMLElement>('#rush-status')!;
     rushStatus.hidden = !state.rush.remainingMs;
     if (state.rush.remainingMs) {
@@ -216,12 +218,14 @@ export class Hud {
     banner.hidden = !securityText;
     const translatedSecurity = t(securityText);
     if (banner.textContent !== translatedSecurity) banner.textContent = translatedSecurity;
-    const atVaultDoor = nearVaultDoor(state.player);
+    const atVaultDoor = nearVaultDoor(state.player, state);
+    const { vaultCollect } = officeAt(state);
     const nearVault =
-      Math.hypot(state.player.x - OFFICE.vaultCollect.x, state.player.y - OFFICE.vaultCollect.y) <
-      180;
+      Math.hypot(state.player.x - vaultCollect.x, state.player.y - vaultCollect.y) < 180;
     const trash = trashPosition(state);
-    const nearTrash = Math.hypot(state.player.x - trash.x, state.player.y - trash.y) < 85;
+    const nearTrash =
+      !pallet &&
+      Math.hypot(state.player.x - trash.x, state.player.y - trash.y) < (state.supply ? 42 : 85);
     const nearDriveThrough =
       state.upgrades.driveThrough > 0 &&
       Math.hypot(
@@ -230,7 +234,12 @@ export class Hud {
       ) < 85;
     const pin = pinnedGoalView(state);
     const arcade = ap1Enabled(state);
-    const contextHint = atVaultDoor || nearVault || nearTrash || nearDriveThrough;
+    const contextHint =
+      atVaultDoor ||
+      nearVault ||
+      nearTrash ||
+      nearDriveThrough ||
+      Boolean(pallet && state.tutorialStep < 3);
     this.gameFrame.classList.toggle('arcade-ap1', arcade);
     this.hint.parentElement!.hidden = arcade && !pin && !contextHint;
     this.hint.parentElement!.classList.toggle('local-hint', contextHint);
@@ -252,6 +261,9 @@ export class Hud {
       nearVault,
       state.office.vault,
       nearTrash,
+      pallet?.product,
+      pallet?.stock,
+      pallet?.reserved,
       nearDriveThrough,
       pending,
       state.career.claimed.join(':'),
@@ -301,8 +313,12 @@ export class Hud {
       `<strong>Everything in your basket</strong>${PRODUCTS.map((product) => `<div class="inventory-detail-row ${state.unlockedProducts.includes(product.id) ? '' : 'locked'}">${productIcon(product.id)}<span>${product.plural}${state.unlockedProducts.includes(product.id) ? '' : '<small>Not unlocked yet</small>'}</span><b>${state.inventory[product.id]}</b></div>`).join('')}`,
     );
     const hints = [
-      ['Your first harvest', 'Head to the tomato patch.'],
-      ['Pick something fresh', 'Stand near ripe plants to collect tomatoes.'],
+      state.supply
+        ? [AP4_LABELS.start, AP4_LABELS.startDetail]
+        : ['Your first harvest', 'Head to the tomato patch.'],
+      state.supply
+        ? [AP4_LABELS.pickup, AP4_LABELS.stopDetail]
+        : ['Pick something fresh', 'Stand near ripe plants to collect tomatoes.'],
       ['Fill your first shelf', 'Carry tomatoes to the matching shelf.'],
       [
         'The market is open!',
@@ -348,9 +364,15 @@ export class Hud {
       );
     if (nearTrash)
       this.hint.innerHTML = html(
-        count
-          ? `<strong>Trash bin · ${count} item${count === 1 ? '' : 's'}</strong><span>Stay close for 1 second to discard everything.</span>`
-          : '<strong>Trash bin · basket empty</strong><span>Carry unwanted items here to discard them.</span>',
+        state.supply
+          ? `<strong>${AP4_LABELS.returnTitle}</strong><span>${count ? AP4_LABELS.returnDetail : AP4_LABELS.returnEmpty}</span>`
+          : count
+            ? `<strong>Trash bin · ${count} item${count === 1 ? '' : 's'}</strong><span>Stay close for 1 second to discard everything.</span>`
+            : '<strong>Trash bin · basket empty</strong><span>Carry unwanted items here to discard them.</span>',
+      );
+    if (pallet && state.tutorialStep < 3)
+      this.hint.innerHTML = html(
+        `<strong>${pallet.stock > pallet.reserved ? AP4_LABELS.pickup : AP4_LABELS.waiting}</strong><span>${AP4_LABELS.stopDetail}</span>`,
       );
     if (nearDriveThrough) {
       const order = state.driveThroughOrders.find((entry) => entry.state !== 'LEAVING');

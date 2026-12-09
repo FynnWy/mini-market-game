@@ -19,11 +19,19 @@ export function offlineBuild(): Plugin {
       await copyFile(resolve(config.root, 'LICENSE'), join(output, 'LICENSE'));
       await writeFile(join(output, '.nojekyll'), '');
       const edition =
-        config.mode === 'ap2-test' ? 'ap2' : config.mode === 'ap1-test' ? 'ap1' : 'flight';
+        config.mode === 'ap4-test'
+          ? 'ap4'
+          : config.mode === 'ap2-test'
+            ? 'ap2'
+            : config.mode === 'ap1-test'
+              ? 'ap1'
+              : 'flight';
       if (edition !== 'flight') {
         const path = join(output, 'manifest.webmanifest');
         const manifest = JSON.parse(await readFile(path, 'utf8'));
         manifest.id = `./?edition=${edition}`;
+        if (edition === 'ap4')
+          manifest.description = 'A compact supermarket with central receiving.';
         const label = edition.toUpperCase();
         manifest.name = `Mini Market · ${label} Playtest`;
         manifest.short_name = `Market ${label}`;

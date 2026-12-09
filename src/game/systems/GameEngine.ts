@@ -473,7 +473,12 @@ export class GameEngine {
           type: 'stock',
           text: `+1 ${product.name}`,
           ...shelf,
-          handoff: { actor: 'player', product: product.id, action: 'place' },
+          handoff: {
+            actor: 'player',
+            product: product.id,
+            action: 'place',
+            ...(ap4 ? { kind: 'stock', amount: 1, station: { ...shelf } } : {}),
+          },
         });
       }
       if (

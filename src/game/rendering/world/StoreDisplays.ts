@@ -28,6 +28,7 @@ import {
   plotAt,
   shelfPosition,
   standBuilt,
+  supermarketLayout,
   standSpot,
 } from '../../data/layout';
 import type {
@@ -109,9 +110,9 @@ export class StoreDisplays {
     private readonly layout: Pick<GameState, 'layoutVersion'>,
   ) {
     PRODUCTS.filter((p) => !p.buildOnPurchase).forEach((p) => this.createProduct(p));
-    MACHINES.filter((m) => !productById(m.output)!.buildOnPurchase).forEach((m) =>
-      this.createMachine(m),
-    );
+    MACHINES.filter(
+      (m) => !supermarketLayout(this.layout) && !productById(m.output)!.buildOnPurchase,
+    ).forEach((m) => this.createMachine(m));
   }
 
   setCompactLabels(compact: boolean): void {
@@ -202,6 +203,7 @@ export class StoreDisplays {
         shelfFull ? '#634008' : unlocked ? '#ffffff' : '#59675e',
         shelfFull ? '#ffda72' : unlocked ? '#168a65' : '#f0f2e6',
       );
+      if (state.supply) return;
       if (visual.farmSign) visual.farmSign.visible = areaOpen && !this.compactLabels;
       const owned = plotCount(state, product.id);
       visual.plots.forEach((plot, index) => {
@@ -252,6 +254,7 @@ export class StoreDisplays {
         if (plot.chicken) plot.chicken.rotation.y = Math.sin(time / 1500 + index * 2) * 0.5;
       });
     });
+    if (state.supply) return;
     MACHINES.forEach((machine) => {
       const level = state.upgrades[machine.upgrade];
       if (!this.machines.has(machine.id)) {
@@ -450,7 +453,7 @@ export class StoreDisplays {
     count.object.position.set(0, 0, 0.016);
     let farmSign: Group | undefined;
     const plots: PlotVisual[] = [];
-    if (product.kind === 'farm') {
+    if (product.kind === 'farm' && !supermarketLayout(this.layout)) {
       if (!compactLayout(this.layout)) this.createFarmYard(product);
       const farmNames: Partial<Record<ProductId, string>> = {
         tomato: 'TOMATO FARM',

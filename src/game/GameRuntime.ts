@@ -1,6 +1,11 @@
+import { ap4UpgradeName } from './ui/Ap4Presentation';
+import type { PalletView } from './systems/SupplySystem';
+import type { Ap4LayoutView } from './data/ap4Layout';
+import { cartCapacity, upgradeById } from './data/upgrades';
 import { compactLayout } from './data/layout';
 import { heldAction, CONTROL_ACTIONS } from './data/movement';
-import { t } from '../i18n';
+import { getLanguage, t } from '../i18n';
+import { palletsAt } from './rendering/world/ReceivingDisplays';
 import { AP3C_CURVES } from './data/demandEconomy';
 import { formatMoney } from './data/currency';
 import type { LaneOffer } from './rendering/world/ap3c/Presentation';
@@ -82,13 +87,17 @@ export class GameRuntime {
   private controlsBlocked = false;
   private contextLost = false;
   private fps = 60;
+  private ap4Layout?: Ap4LayoutView;
+  private ap4LayoutKey = '';
+  private ap4Pallets: readonly PalletView[] = [];
   private readonly debug = new URLSearchParams(location.search).get('debug') === 'true';
 
   constructor(
     host: HTMLElement,
     private readonly services: RuntimeServices,
   ) {
-    this.world = new WorldRenderer(host, services.engine.state);
+    this.ap4Layout = services.engine.getAp4Layout() ?? undefined;
+    this.world = new WorldRenderer(host, services.engine.state, this.ap4Layout);
     this.controls = new MobileControls(
       document.querySelector('#joystick')!,
       host,
@@ -104,24 +113,29 @@ export class GameRuntime {
     if (departmentDialog && engine.state.ap2) {
       const overlay = host.parentElement!;
       this.ap2Views = engine.getDepartmentViews();
-      const panel = new DepartmentUpgradePanel(overlay, (id, kind, mode) => {
-        const result = engine.purchaseDepartmentUpgrade(id, kind, mode);
-        if (result.ok) {
-          const local = this.activeDepartment;
-          if (local?.family.id === id)
-            this.localPurchases.push({
-              id,
-              kind,
-              position: local.stand.position,
-              product: local.stand.productId,
-            });
-          this.persist();
-          hud.update(engine.state);
-        }
-        this.ap2Views = engine.getDepartmentViews();
-        panel.update(this.ap2Views.find((view) => view.id === id));
-        return result;
-      });
+      const panel = new DepartmentUpgradePanel(
+        overlay,
+        (id, kind, mode) => {
+          const result = engine.purchaseDepartmentUpgrade(id, kind, mode);
+          if (result.ok) {
+            const local = this.activeDepartment;
+            if (local?.family.id === id)
+              this.localPurchases.push({
+                id,
+                kind,
+                position: local.stand.position,
+                product: local.stand.productId,
+              });
+            this.persist();
+            hud.update(engine.state);
+          }
+          this.ap2Views = engine.getDepartmentViews();
+          panel.update(this.ap2Views.find((view) => view.id === id));
+          return result;
+        },
+        engine.state.supply && getLanguage() === 'de' ? 'de' : 'en',
+        (id) => t(productById(id)?.name ?? id),
+      );
       panel.element.addEventListener('close', departmentDialog.closed, options);
       this.ap2Panel = panel;
       this.ap2Trigger = new DepartmentTrigger<LocalDepartment>(
@@ -133,7 +147,7 @@ export class GameRuntime {
               departmentDialog.closed();
           },
         },
-        'en',
+        engine.state.supply && getLanguage() === 'de' ? 'de' : 'en',
         departmentDialog.opened,
         ({ stand }) => `Upgrade · ${productById(stand.productId)?.name ?? stand.productId}`,
       );
@@ -419,7 +433,10 @@ export class GameRuntime {
     this.hudTimer += delta;
     if (this.hudTimer >= 100) {
       this.hudTimer = 0;
-      hud.update(engine.state);
+      const pallet = this.ap4Layout
+        ? palletsAt(this.ap4Pallets, engine.state.player, this.ap4Layout.receiving.pickRadius)
+        : undefined;
+      hud.update(engine.state, pallet);
       this.services.refreshMenus?.();
       if (this.departmentPanel?.element.open)
         this.departmentPanel.update(engine.getDepartmentViews().find(({ id }) => id === 'tomato'));
@@ -448,6 +465,7 @@ export class GameRuntime {
 
   private showFloatingText(event: GameEvent): boolean {
     if (!this.departmentPanel && !this.ap2Panel) return true;
+    if (event.handoff?.kind && event.handoff.actor !== 'player') return false;
     if (
       !this.reducedMotion.matches &&
       (event.padPurchase ||
@@ -486,6 +504,18 @@ export class GameRuntime {
       : this.departmentPanel
         ? engine.getDepartmentViews()
         : [];
+    if (engine.state.supply) {
+      const state = engine.state;
+      const key = `${state.upgrades.expansion}:${state.upgrades.secondCashier}:${cartCapacity(state)}:${state.unlockedProducts.join(',')}`;
+      if (key !== this.ap4LayoutKey) {
+        this.ap4Layout = engine.getAp4Layout()!;
+        this.ap4LayoutKey = key;
+      }
+      this.ap4Pallets = engine
+        .getPalletViews()
+        .filter(({ product }) => this.ap4Layout!.pallets[product].open);
+      this.world.setAp4Supply(this.ap4Layout!, this.ap4Pallets, engine.getDeliveryView()!);
+    }
     const parking = engine.getParkingView();
     if (parking) {
       const lanes = engine.getCheckoutLaneViews();
@@ -501,7 +531,11 @@ export class GameRuntime {
       this.animationTime,
       this.renderTimer,
       engine.trashProgress,
-      engine.pads.views(),
+      engine.pads
+        .views()
+        .map((pad) =>
+          engine.state.supply ? { ...pad, title: ap4UpgradeName(upgradeById(pad.upgrade)) } : pad,
+        ),
     );
     const tomato = this.departmentPanel ? views.find(({ id }) => id === 'tomato') : undefined;
     this.updateGuide(views.flatMap(({ stands }) => stands));

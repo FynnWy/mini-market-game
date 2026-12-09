@@ -16,6 +16,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
+    "build:ap4": "tsc --noEmit && vite build --mode ap4-test --base=./",
     "build:ap2": "tsc --noEmit && vite build --mode ap2-test --base=./",
     "build:ap1": "tsc --noEmit && vite build --mode ap1-test --base=./",
     "preview": "vite preview --host 127.0.0.1",
