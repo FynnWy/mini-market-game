@@ -312,6 +312,8 @@ export function playAp2Market({
   };
   const seen: Array<{
     till: number | boolean;
+    scan: number | boolean;
+    perLane: number;
     short: boolean;
     stand: Record<string, number>;
     work: Record<string, number>;
@@ -333,6 +335,18 @@ export function playAp2Market({
           ? lanes.filter((lane) => lane.servingCustomerId !== null || lane.inLine > 0).length /
               lanes.length
           : front?.state === 'PAYING';
+      })(),
+      // Share of open lanes scanning now: what a faster cashier shortens.
+      scan: (() => {
+        const lanes = engine.getCheckoutLaneViews();
+        return lanes.length
+          ? lanes.filter((lane) => lane.servingCustomerId !== null).length / lanes.length
+          : front?.state === 'PAYING';
+      })(),
+      // Shoppers in line per open lane: what another lane shares out.
+      perLane: (() => {
+        const lanes = engine.getCheckoutLaneViews();
+        return lanes.length ? lanes.reduce((sum, lane) => sum + lane.inLine, 0) / lanes.length : 0;
       })(),
       short: state.customers.some(
         (customer) =>
@@ -367,10 +381,14 @@ export function playAp2Market({
     const share = (pick: (entry: (typeof seen)[number]) => number | boolean) =>
       seen.reduce((sum, entry) => sum + Number(pick(entry)), 0) / seen.length;
     const wanted = new Set<Ap2PurchaseId>();
-    // Lanes busy nearly all the time while a line waits: faster scanning, then more lanes. A
-    // lane that stands idle half the time gains nothing from a faster cashier or a neighbour.
-    if (share((entry) => entry.till) >= 0.85 && share((entry) => entry.line) >= 0.5)
-      for (const id of ['cashier', 'secondCashier', 'checkoutLane'] as const) wanted.add(id);
+    // Faster scanning only while the lanes scan most of the time and a line waits: a lane that
+    // waits for its next shopper to walk up gains nothing from a faster cashier.
+    if (share((entry) => entry.scan) >= 0.7 && share((entry) => entry.line) >= 0.5)
+      wanted.add('cashier');
+    // Another lane only while the lanes are at work nearly all the time and the line holds at
+    // least one and a half shoppers per lane: then a neighbour takes real work off them.
+    if (share((entry) => entry.till) >= 0.85 && share((entry) => entry.perLane) >= 1.5)
+      for (const id of ['secondCashier', 'checkoutLane'] as const) wanted.add(id);
     if (share((entry) => entry.short) >= 0.4) {
       for (const id of ['helpers', 'helperCapacity', 'helperSpeed'] as const) wanted.add(id);
       for (const customer of state.customers) {

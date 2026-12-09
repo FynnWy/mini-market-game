@@ -803,9 +803,9 @@ per minute · revenue per minute.
   before (2.6 s, was 3.5 s), egg and corn serve near the old pace, the later departments take
   longer and reach their floor at quality 350.
 - Realised booked revenue per department (frozen markets, staff only, §14.5): at 4 h tomato
-  books $27.3M a minute, second of eight after garden ($36.2M), and its seller minute is worth
-  $6.8M (garden $9.1M, dairy $2.1M). Egg stays the smallest department (one stand,
-  $1.75M a minute).
+  books $26.9M a minute, third of eight after coffee ($45.5M) and garden ($33.3M), and its
+  seller minute is worth $6.7M (coffee $11.4M, garden $4.2M, dairy $1.8M). Egg stays the
+  smallest department (one stand, $1.8M a minute).
 
 ### 14.2 Seller places
 
@@ -852,28 +852,41 @@ a third of the bays were held at the checkout. Additive and read-only:
 - Parking: `stages.demand.freeBays` counts every shopper on the lot, arriving and leaving
   ones too, because each holds a bay.
 
-**Bot.** It no longer buys lanes or scanning speed because the lot is full. Lanes, the second
-checkout and scanning speed come only from a real checkout bottleneck: lanes busy (scanning or
-with a line stepping up) at least 85 % of the last minute while a line waits at least half of
-it, or the bottleneck view naming the checkout a third of the minute. At a full lot the bot
-buys speed for the department where shoppers spend the most seller time, and a seller there
-only where a line waits. Independently of the store's limit it hires where a line waits while
-the department's sellers are busy 80 % of the time.
+**Bot.** It no longer buys lanes or scanning speed because the lot is full. Each comes from
+the checkout's own load, over the last minute:
+
+- Scanning speed (cashier levels): the lanes scan at least 70 % of the time while a line waits
+  at least half of it. A lane that waits for its next shopper to walk up gains nothing from a
+  faster cashier.
+- Another lane (second checkout, lanes 3 and 4): the lanes are at work (scanning or with a
+  line stepping up) at least 85 % of the time and hold at least 1.5 shoppers in line per lane.
+- Either, when the bottleneck view names the checkout a third of the minute (≥ 15 % of the
+  visitors in line, lanes busy ≥ 80 %).
+
+At a full lot the bot buys speed for the department where shoppers spend the most seller time,
+and a seller there only where a line waits. Independently of the store's limit it hires where a
+line waits while the department's sellers are busy 80 % of the time.
 
 **Two, three and four lanes under otherwise equal conditions** (frozen markets, staff only,
 4 min each; "slow scanning" sets cashier level 1, a real checkout bottleneck):
 
-| Market                     | Lanes, scanning as frozen: orders/min (busy · shoppers in line) | Slow scanning: orders/min (busy · in line)              |
-| -------------------------- | --------------------------------------------------------------- | ------------------------------------------------------- |
-| 20 min (1 lane, cashier 5) | 1 lane 33.3 (81 % · 1.8); 2 lanes 32.8 (43 % · 0.9)             | –                                                       |
-| 1 h (2 lanes, cashier 6)   | 2: 41.5 (56 % · 2.1); 3: 41.0; 4: 42.0                          | 2: 27.3 (95 % · 13.4); 3: 34.0 (+25 %); 4: 39.5 (+45 %) |
-| 4 h (3 lanes, cashier 19)  | 2: 78.8; 3: 77.8 (31 % · 2.9); 4: 78.3                          | 2: 24.8 (98 % · 37); 3: 34.5 (+39 %); 4: 45.3 (+83 %)   |
+| Market                     | Lanes, scanning as frozen: orders/min (busy · shoppers in line)  | Slow scanning: orders/min (busy · in line)               |
+| -------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- |
+| 20 min (1 lane, cashier 5) | 1 lane 33.0 (81 % · 2.5); 2 lanes 33.8 (44 % · 1.2)              | –                                                        |
+| 1 h (2 lanes, cashier 6)   | 2: 39.5 (53 % · 1.8); 3: 39.8 (36 % · 1.2); 4: 40.8 (27 % · 0.8) | 2: 27.8 (100 % · 12.8); 3: 33.8 (+22 %); 4: 37.8 (+36 %) |
+| 4 h (3 lanes, cashier 10)  | 2: 73.5 (64 % · 3.6); 3: 76.3 (46 % · 3.2); 4: 76.5 (36 % · 2.8) | 2: 24.3 (100 % · 37.3); 3: 34.8 (+43 %); 4: 45.0 (+85 %) |
 
-- Where the lanes limit, every lane adds a quarter to four fifths more orders and pays back in
-  minutes. Where they do not, a third or fourth lane adds ±1 %.
-- The lab's earlier 4-h market (bot before the measure fix, two lanes, cashier 13) showed the
-  case in between: a third lane +3.4 % orders for 0.11 min of income (payback 2.2 min), a
-  fourth +7.8 % (7.2 min). The bot now sees that line and buys the third lane there.
+- Where the lanes limit (slow scanning), every further lane adds a fifth to four fifths more
+  orders. Where they do not, a further lane adds 1–3 % and costs 7–50 minutes of the market's
+  income (20 min: second lane $384K, 49.5 min; 1 h: third lane 7.0 min, fourth 39 min), so the
+  bot leaves it.
+- The 4-h market shows the case in between: its third lane, bought by the bot, is worth 3.8 %
+  of orders against two lanes (73.5 → 76.3 a minute, 3.6 shoppers in line per lane with two);
+  a fourth adds 0.3 % (payback 89 min) and is not bought.
+- Scanning follows the scanning share only: the 4-h bot market runs at cashier 10. Before the
+  split of the two rules (lanes from the line, scanning from the scanning share) the same
+  market had cashier 19 with the lanes busy 31 % of the time; under the old full-lot rule,
+  cashier 30.
 
 ### 14.4 Early automation
 
@@ -887,7 +900,7 @@ minutes earlier the active run reached the automation run's sales.
 | Tomato 2.8 s, first-stand basket base 1 (earlier bot) |         65 % |         68 % |             4.4 min |
 | Tomato 2.4 s (earlier bot)                            |        115 % |        103 % |        none (ahead) |
 | Tomato 2.6 s (earlier bot)                            |         81 % |         79 % |             2.8 min |
-| **Tomato 2.6 s, final**                               |     **66 %** |     **95 %** |         **0.7 min** |
+| **Tomato 2.6 s, final**                               |     **66 %** |     **93 %** |         **0.8 min** |
 
 - A smaller first-stand basket (base 1 instead of 2 items) does not help: service gets
   shorter, but every visit buys less, in the automation run too, which fell further behind
@@ -904,37 +917,50 @@ minutes earlier the active run reached the automation run's sales.
 Bot markets at 20, 60 and 240 min, loaded as saves, 60 s to settle, 4 min measured, one factor
 changed at a time. Full tables: [ap3c-balance-lab.md](ap3c-balance-lab.md).
 
-| Market | Orders/min | Visit s (walk · served · line) | Bays: arriving · shopping · checkout · leaving | Sellers · busy | Lanes busy |
-| ------ | ---------: | ------------------------------ | ---------------------------------------------- | -------------- | ---------: |
-| 20 min |       33.3 | 40.6 (24.9 · 8.6 · 3.7)        | 14 · 40 · 24 · 16 %                            | 13 · 36 %      |       81 % |
-| 1 h    |       41.5 | 43.5 (28.3 · 10.4 · 3.2)       | 13 · 41 · 26 · 16 %                            | 28 · 26 %      |       56 % |
-| 4 h    |       77.8 | 38.1 (30.9 · 4.3 · 2.5)        | 16 · 32 · 27 · 20 %                            | 34 · 15 %      |       31 % |
+| Market | Orders/min | Visit s (walk · stand wait · served · line · pay) | Bays: arriving · shopping · checkout · leaving | Sellers · busy | Lanes · busy |
+| ------ | ---------: | ------------------------------------------------- | ---------------------------------------------- | -------------- | -----------: |
+| 20 min |       33.0 | 43.8 (25.3 · 2.1 · 10.0 · 5.2 · 1.2)              | 13 · 42 · 27 · 15 %                            | 13 · 42 %      |     1 · 81 % |
+| 1 h    |       39.5 | 44.0 (28.2 · 0.9 · 10.7 · 3.0 · 1.3)              | 13 · 42 · 24 · 15 %                            | 31 · 24 %      |     2 · 53 % |
+| 4 h    |       76.3 | 37.5 (30.1 · 0.1 · 3.8 · 2.8 · 0.8)               | 15 · 31 · 29 · 19 %                            | 46 · 10 %      |     3 · 46 % |
 
-Marginal value against the market as frozen (staff only):
+Marginal value against the market as frozen (staff only; orders and basket value per minute):
 
-| Change                              | 20 min                                            | 1 h                                 | 4 h                      |
-| ----------------------------------- | ------------------------------------------------- | ----------------------------------- | ------------------------ |
-| 1 seller per stand                  | −1 % orders                                       | −2 % orders, −2 % basket            | −1 % orders, −1 % basket |
-| 2 sellers per stand                 | +2 % orders, +10 % basket; $2.5K, payback 4.8 min | +2 % orders, +2 % basket; $1.3K     | ±0                       |
-| 3–4 sellers per stand               | as 2                                              | as 2; 4th seller payback 47 min     | ±0                       |
-| Player helps (till or longest line) | +4 % orders, +8 % basket, tips +15 % of basket    | +1 % orders, tips +6 % of basket    | −1 % orders, no tips     |
-| Active player (supply and help)     | +2 % orders, +4 % basket, tips +2 %               | +2 % orders, +2 % basket, tips +5 % | ±0 orders, tips +0.6 %   |
+| Change                              | 20 min                                           | 1 h                                                | 4 h                        |
+| ----------------------------------- | ------------------------------------------------ | -------------------------------------------------- | -------------------------- |
+| 1 seller per stand                  | ±1 %                                             | −1 % orders, −3 % basket                           | −2 % orders, −1 % basket   |
+| 2 sellers per stand                 | +4 % orders, +8 % basket; $3.7K, payback 6.2 min | +4 % orders, +5 % basket; $1.7K, payback < 0.1 min | ±0                         |
+| 3 sellers per stand                 | as 2; $98.7K, payback 168 min                    | +3 % orders, no gain over 2; $85K                  | −2 % (noise)               |
+| 4 sellers per stand                 | as 3; $2.16M                                     | as 3; $2.33M, payback 28 min                       | −2 % (noise)               |
+| Further lane                        | +2 % orders; 49.5 min of income                  | 3rd +1 % (7.0 min), 4th +3 % (39 min)              | 4th +0.3 %, payback 89 min |
+| Player helps (till or longest line) | +5 % orders, +12 % basket, tips 24 % of basket   | +6 % orders, +7 % basket, tips 2 %                 | −2 % orders, tips 0.8 %    |
+| Active player (supply and help)     | +4 % orders, +9 % basket, tips 15 %              | +4 % orders, +5 % basket, tips 0.3 %               | ±0 orders, tips 0.6 %      |
 
-- Seller utilisation per department (1 h): tomato 23 %, egg 21 %, corn 42 %, coffee 30 %,
-  berry 53 %, garden 33 %, bakery 30 %, dairy 8 %; all sellers 26 %. At 4 h: 7–25 %, all 15 %.
-- A second seller per stand pays where a line waits; a third or fourth seller adds nothing in
-  these markets. The cap of four costs no throughput. The bot market at 4 h runs with 34
-  sellers, 15 % busy; under the six-place rule and the old bot it ran with 70 sellers, 10 %
-  busy, and had bought lanes and scanning at a full lot (cashier 30, lanes 3).
-- Late markets: a visit takes 38 s, 31 s of it walking (81 %), and arriving and leaving
-  shoppers hold 36 % of the bays. With all 50 bays full, orders ≈ 50 ÷ visit time. Service
-  and checkout are 19 % of a visit; making them faster (sellers, speed, lanes, help) can
+Seller utilisation, per department and over all sellers (staff only, as frozen):
+
+| Market | tomato |  egg | corn | coffee | berry | garden | bakery | dairy | All sellers |
+| ------ | -----: | ---: | ---: | -----: | ----: | -----: | -----: | ----: | ----------: |
+| 20 min |   16 % | 55 % | 31 % |   62 % |  58 % |   46 % |   74 % |     – |        42 % |
+| 1 h    |   22 % | 50 % | 41 % |   43 % |  72 % |    7 % |   25 % |   7 % |        24 % |
+| 4 h    |   17 % | 11 % |  5 % |   21 % |   6 % |    9 % |   17 % |  10 % |        10 % |
+
+- A second seller pays back where a line waits (20 min: 6.2 min, the stands with a line are
+  coffee, berry and bakery; 1 h: at once). A third or fourth seller adds nothing over the
+  second in any of the three markets. The cap of four costs no throughput.
+- At 4 h no seller changes throughput: the 46 sellers (10 % busy) were hired while lines
+  waited, before speed levels outgrew them. Under the six-place rule and the old bot the same
+  market ran with 70 sellers, 10 % busy.
+- Active help pays early and fades: +12 % basket value and tips worth a quarter of it at
+  20 min, +7 % at 1 h, nothing at 4 h.
+- Late markets: a visit takes 37.5 s, 30 s of it walking (80 %), and arriving and leaving
+  shoppers hold 34 % of the bays. With all 50 bays full, orders ≈ 50 ÷ visit time. Service
+  and checkout are 20 % of a visit; making them faster (sellers, speed, lanes, help) can
   shorten a visit by a few per cent at most. This is the limit behind low late utilisation.
 
 ### 14.6 Acceptance criteria, revised (P1)
 
-Replaces A4, A5, A7's bay measure and A12's payback in §9. A1–A3, A6, A8–A11 and A13–A14 stay;
-the goals of active throughput gain (A3) and stage rotation (A6) are unchanged.
+Replaces A4, A5's lane measure, A7's bay measure and A12's payback in §9. A1–A3, A6, A8–A11 and
+A13–A14 stay; the goals of active throughput gain (A3), stage rotation (A6) and the checkout
+limiting in ≥ 2 windows (A5's first sentence) are unchanged.
 
 | #    | Criterion                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -962,7 +988,26 @@ lab run skips the bot runs. The lab is opt-in; without its variables it is skipp
 
 ### 14.9 Open points
 
-OPEN
+Decisions outside this pass; none is started here.
+
+- **64 bays.** Only after the physical iPhone measurement (A14). From the full lot on,
+  throughput is orders ≈ bays ÷ visit time.
+- **Walking time.** 80 % of a late visit is walking, and arriving and leaving shoppers hold a
+  third of the bays. Shorter routes (bays nearer the door, stands nearer the lanes) or faster
+  shoppers would raise late throughput and, with it, the value of sellers, lanes and help. Each
+  changes the layout or a mechanic.
+- **Late active help** is worth ±0 at 4 h for the same reason; A3 stays open for the late
+  markets.
+- **Drive-through** unchanged, not extended.
+- **Egg** stays the smallest department in every phase (one stand; $1.8M a minute at 4 h
+  against $7.6M–$45.5M for the others). Its curve is untouched here; a second egg stand or a
+  price step is a candidate for a later pass.
+- **Sellers outgrown by speed.** Sellers hired while a line waited stay when speed levels later
+  serve that line alone (4 h: 46 sellers, 10 % busy). They cost little (a fourth seller is
+  0.01 min of 4-h income); selling them back would be a new mechanic.
+- **Early ratio.** The automation ratio at 1 h moves between 70 % and 95 % across close variants
+  because sales grow tenfold from 45 to 60 min; the lag in minutes (§14.4) is the measure to
+  judge.
 
 ## Appendix A. Probe
 
