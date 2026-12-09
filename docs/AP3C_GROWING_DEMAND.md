@@ -867,6 +867,11 @@ At a full lot the bot buys speed for the department where shoppers spend the mos
 and a seller there only where a line waits. Independently of the store's limit it hires where a
 line waits while the department's sellers are busy 80 % of the time.
 
+After buying scanning speed, a lane or a seller, the bot measures a full minute again before
+the next such purchase (the checkout as a whole; sellers per department). Without that pause the
+window still held the minute before the purchase: in the first final run it bought ten
+scanning levels within one minute at 3:39 h.
+
 **Two, three and four lanes under otherwise equal conditions** (frozen markets, staff only,
 4 min each; "slow scanning" sets cashier level 1, a real checkout bottleneck):
 

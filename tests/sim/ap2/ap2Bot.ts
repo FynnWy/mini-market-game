@@ -324,6 +324,17 @@ export function playAp2Market({
     line: boolean;
   }> = [];
   const limits: Array<DemandStage | null> = [];
+  // A player who adds checkout capacity or a seller looks at the effect before paying for the
+  // next: the window above still holds the minute before the purchase.
+  const SETTLE_MS = 60_000;
+  const CHECKOUT: ReadonlySet<string> = new Set(['cashier', 'secondCashier', 'checkoutLane']);
+  const settleKey = (id: string): string | null =>
+    CHECKOUT.has(id) ? 'checkout' : id.endsWith(':staff') ? id : null;
+  const boughtAt = new Map<string, number>();
+  const settling = (id: string): boolean => {
+    const key = settleKey(id);
+    return key !== null && state.elapsed - (boughtAt.get(key) ?? -Infinity) < SETTLE_MS;
+  };
   const bottlenecks = (): Set<Ap2PurchaseId> => {
     const front = orderedQueue(state)[0];
     seen.push({
@@ -448,6 +459,7 @@ export function playAp2Market({
       if (longest && longest.line >= 1)
         for (const kind of ['staff', 'speed'] as const) wanted.add(`${longest.id}:${kind}`);
     }
+    for (const id of wanted) if (settling(id)) wanted.delete(id);
     return wanted;
   };
 
@@ -567,7 +579,7 @@ export function playAp2Market({
           .filter(
             (entry) =>
               (entry.id === goal && goal !== 'brand') ||
-              wanted.has(entry.id) ||
+              (wanted.has(entry.id) && !settling(entry.id)) ||
               (OPENERS.has(entry.id as UpgradeId) &&
                 (state.upgrades[entry.id as UpgradeId] === 0 || entry.id === 'expansion')),
           )
@@ -582,7 +594,7 @@ export function playAp2Market({
             ((!entry.id.endsWith(':staff') &&
               !entry.id.endsWith(':speed') &&
               !CAPACITY.has(entry.id)) ||
-              wanted.has(entry.id)),
+              (wanted.has(entry.id) && !settling(entry.id))),
         )
         .sort((a, b) => a.cost - b.cost)[0];
       const filler = [quality, side]
@@ -592,6 +604,8 @@ export function playAp2Market({
       const choice = filler ?? main ?? quality ?? side;
       goalCost = main?.cost ?? choice?.cost ?? 0;
       if (!choice || state.money < choice.cost || !buy(choice)) return;
+      const key = settleKey(choice.id);
+      if (key !== null) boughtAt.set(key, state.elapsed);
     }
   };
 
