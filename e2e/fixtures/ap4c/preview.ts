@@ -1,40 +1,33 @@
 import { OrthographicCamera, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
+import { CAMERA_ZOOM } from '../../../src/game/data/cameraConfig';
 import { loadMarketArt } from '../../../src/game/rendering/MarketArt';
 import { loadPlayerArt } from '../../../src/game/rendering/PlayerCharacter';
+import { worldPosition } from '../../../src/game/rendering/world/ap3c/Presentation';
 import { makeMarketScene } from './MarketScene';
-import { flowFrame, type View } from './scenes';
+import { flowFrame, stops, type Stage, type View } from './scenes';
 
 const scenes = {
   start: {
-    title: 'Kleiner Startmarkt',
-    subtitle: 'Eine Palette, ein Tomatenstand und eine Kasse.',
-    focus: [0, 0.1, -0.6],
-    span: 13.1,
+    title: 'Startmarkt · 8 Stellplätze',
+    subtitle: 'Eine Tomatenpalette in der Startbucht, ein Stand und eine Kasse.',
   },
-  grown: {
-    title: 'Ausgebauter Markt',
-    subtitle: 'Sechs Warenplätze hinter den Abteilungen. Kurzer Weg für die Logistik.',
-    focus: [0, 0.2, 0.25],
-    span: 25.4,
+  mid: {
+    title: 'Mittlerer Ausbau · 24 Stellplätze',
+    subtitle:
+      'Warenannahme und Halle wachsen nach Westen. Der Ostflügel öffnet den zweiten Ausgang.',
   },
-  parking: {
-    title: 'Breiter Parkplatz',
-    subtitle: '50 Stellplätze auf einer Ebene mit einem Fußweg zum Eingang.',
-    focus: [-0.28, 0.15, 3.48],
-    span: 28.6,
+  full: {
+    title: 'Vollausbau · 50 Stellplätze',
+    subtitle: '15 Paletten, vier Kassen, vier Parkplatzmodule und kurze Wege zu beiden Ausgängen.',
   },
   loop: {
-    title: 'Von der Palette zum Stand',
-    subtitle: 'Tomaten aufnehmen, sichtbar tragen und die Auslage füllen.',
-    focus: [-0.91, 0.25, -1.52],
-    span: 9.9,
+    title: 'Warenweg im Startmarkt',
+    subtitle: 'Aufnehmen, die Auslage füllen und Überschuss zurückgeben.',
   },
-} satisfies Record<
-  View,
-  { title: string; subtitle: string; focus: [number, number, number]; span: number }
->;
+} satisfies Record<View, { title: string; subtitle: string }>;
 
 const query = new URLSearchParams(location.search);
+const workerWalkthrough = query.has('worker');
 const media = matchMedia('(prefers-reduced-motion: reduce)');
 const options = { lowPower: query.has('lowPower'), reducedMotion: media.matches };
 const host = document.querySelector<HTMLElement>('#scene')!;
@@ -51,7 +44,9 @@ renderer.outputColorSpace = SRGBColorSpace;
 renderer.setPixelRatio(options.lowPower ? 1 : Math.min(devicePixelRatio, 1.5));
 host.append(renderer.domElement);
 const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
-const targets = new Map<boolean, ReturnType<typeof makeMarketScene>>();
+const yaw = (20 * Math.PI) / 180;
+const offset = new Vector3(Math.sin(yaw) * 18, 25.7, Math.cos(yaw) * 18);
+const targets = new Map<Stage, ReturnType<typeof makeMarketScene>>();
 let current: View = 'start';
 let phase = 0;
 let animationId = 0;
@@ -59,25 +54,37 @@ let drawWidth = 0;
 let drawHeight = 0;
 
 function show(walking = false) {
-  const overview = scenes[current];
-  const large = current === 'grown' || current === 'parking';
-  let target = targets.get(large);
+  const stage = current === 'loop' ? (workerWalkthrough ? 'full' : 'start') : current;
+  let target = targets.get(stage);
   if (!target) {
-    target = makeMarketScene(large, options);
-    targets.set(large, target);
+    target = makeMarketScene(stage, options);
+    targets.set(stage, target);
   }
   const elapsed = performance.now();
-  target.paint(phase, elapsed, walking);
+  const person = target.paint(phase, elapsed, walking);
   const width = host.clientWidth;
   const height = host.clientHeight;
   const aspect = width / height;
-  const span = overview.span * Math.max(1, 402 / 874 / aspect);
+  // The goods walkthrough uses the shipped 175% camera. Stage comparisons frame the complete fixture.
+  let span = aspect < 0.8 ? 10.8 : aspect < 1.25 ? 11 : height < 460 ? 5 : 11.8;
+  const focus = worldPosition(person, 0.5);
+  camera.zoom = CAMERA_ZOOM.default;
+  if (current !== 'loop') {
+    const { floors, bays } = target.view;
+    const left = Math.min(...floors.map((rect) => rect.left), ...bays.map(({ x }) => x - 65));
+    const right = Math.max(...floors.map((rect) => rect.right), ...bays.map(({ x }) => x + 65));
+    const top = Math.min(...floors.map((rect) => rect.top));
+    const bottom = 1556;
+    const w = (right - left) / 100;
+    const d = (bottom - top) / 100;
+    span = Math.max(((w * Math.cos(yaw) + d * Math.sin(yaw)) * 1.06) / aspect, d * 1.25 + 2.4);
+    focus.copy(worldPosition({ x: (left + right) / 2, y: (top + bottom) / 2 }, 0.34));
+    camera.zoom = 1;
+  }
   camera.left = (-span * aspect) / 2;
   camera.right = -camera.left;
   camera.top = span / 2;
   camera.bottom = -camera.top;
-  const focus = new Vector3(...overview.focus);
-  const offset = large ? new Vector3(4.4, 24.6, 20) : new Vector3(7.5, 23.4, 20);
   camera.position.copy(focus).add(offset);
   camera.lookAt(focus);
   camera.updateProjectionMatrix();
@@ -94,29 +101,35 @@ function show(walking = false) {
     view: current,
     capacity: String(target.parking.capacity),
     occupied: String(target.parking.occupied),
+    modules: String(target.parking.modules),
+    pallets: String(target.view.pallets.filter(({ visible }) => visible).length),
+    listedPallets: String(target.view.listed.length),
+    checkouts: String(target.view.lanes),
     rack: String(frame.rack),
-    carried: String(frame.carried),
+    carried: String(frame.carry),
     stand: String(frame.stand),
     calls: String(renderer.info.render.calls),
     pixelRatio: String(renderer.getPixelRatio()),
+    zoom: String(camera.zoom),
   });
 }
 
 function select(view: View, time?: number) {
   cancelAnimationFrame(animationId);
   current = view;
-  const requested = time ?? (view === 'grown' ? 0.55 : 0.08);
+  const requested = time ?? (view === 'full' ? 0.34 : view === 'mid' ? 0.28 : 0.03);
   phase = options.reducedMotion
-    ? requested < 0.29
-      ? 0.08
-      : requested < 0.71
-        ? 0.54
-        : 0.95
+    ? stops.reduce((nearest, stop) =>
+        Math.abs(stop - requested) < Math.abs(nearest - requested) ? stop : nearest,
+      )
     : requested;
-  const copy = scenes[view];
-  title.textContent = copy.title;
-  subtitle.textContent = copy.subtitle;
-  actions.hidden = view !== 'loop' && view !== 'grown';
+  title.textContent =
+    view === 'loop' && workerWalkthrough ? 'Logistik im Vollausbau' : scenes[view].title;
+  subtitle.textContent =
+    view === 'loop' && workerWalkthrough
+      ? 'Brot holen, den Stand auffüllen und den Rest zurückbringen.'
+      : scenes[view].subtitle;
+  actions.hidden = view !== 'loop' && view !== 'full';
   play.textContent = options.reducedMotion ? 'Nächster Schritt' : 'Ablauf zeigen';
   for (const button of buttons)
     button.setAttribute('aria-pressed', String(button.dataset.view === view));
@@ -125,7 +138,7 @@ function select(view: View, time?: number) {
 
 play.addEventListener('click', () => {
   if (options.reducedMotion) {
-    const next = phase < 0.3 ? 0.54 : phase < 0.8 ? 0.95 : 0.08;
+    const next = stops.find((value) => value > phase + 1e-6) ?? stops[0];
     select(current, next);
     return;
   }
@@ -136,9 +149,8 @@ play.addEventListener('click', () => {
   function tick(now: number) {
     const delta = now - lastFrame;
     if (!options.lowPower || delta >= 33) {
-      // Keep every pickup and handoff leg visible on slower devices.
       elapsed += Math.min(140, delta);
-      phase = Math.min(1, elapsed / 4000);
+      phase = Math.min(1, elapsed / 9200);
       show(true);
       lastFrame = now;
     }

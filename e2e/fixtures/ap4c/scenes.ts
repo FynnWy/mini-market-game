@@ -1,120 +1,194 @@
-import type { DepartmentId } from '../../../src/game/data/departments';
-import type { ProductId } from '../../../src/game/types';
+import { PRODUCTS } from '../../../src/game/data/products';
+import type { ProductId, Vec2 } from '../../../src/game/types';
+import type { Rect } from '../../../src/game/data/worldLayout';
+import contract from './layout-b.json';
 
-/** All distances and quantities in this file are presentation fixture data. */
-export type Point = readonly [x: number, z: number];
-export type View = 'start' | 'grown' | 'parking' | 'loop';
-export interface Storage {
-  product: keyof typeof products;
-  point: Point;
-  tint: number;
-  stock: number;
-}
-export interface Counter {
-  family: DepartmentId;
-  product: ProductId;
-  point: Point;
-  stage: number;
-  sellers: number;
-  stock: number;
-}
+/** Approved coordinates exported from PR #33 candidateB and the zone table. Preview only. */
+export const geometry = contract;
+export type Stage = 'start' | 'mid' | 'full';
+export type View = Stage | 'loop';
+export type Door = { axis: string; line: number; from: number; to: number };
 
-export const products = {
-  tomato: { name: 'Tomaten', tint: 0xbb5444 },
-  bread: { name: 'Brot', tint: 0xc07e39 },
-  egg: { name: 'Eier', tint: 0xc69e54 },
-  milk: { name: 'Milch', tint: 0x5086aa },
-  strawberry: { name: 'Beeren', tint: 0xba6b86 },
-  groundCoffee: { name: 'Kaffee', tint: 0x477f73 },
-} as const;
-
-export const startMarket = {
-  width: 5.2,
-  back: -3.4,
-  front: 1.24,
-  storage: [
-    { product: 'tomato', point: [-1.52, -2.72], tint: products.tomato.tint, stock: 10 },
-  ] as const,
-  counters: [
-    { family: 'tomato', product: 'tomato', point: [-0.38, -0.63], stage: 1, sellers: 1, stock: 2 },
-  ] satisfies Counter[],
-  tills: [[1.63, 0.26]] as readonly Point[],
-  collect: [-1.45, -1.86] as Point,
-  deliver: [-1.34, -0.56] as Point,
+type StageView = {
+  zones: string[];
+  capacity: number;
+  lanes: number;
+  listed: ProductId[];
+  shelfCapacity: number;
+  palletCapacity: number;
 };
 
-export const grownMarket = {
-  width: 10.1,
-  back: -4.46,
-  front: 1.75,
-  storage: (Object.keys(products) as (keyof typeof products)[]).map((product, index): Storage => ({
-    product,
-    tint: products[product].tint,
-    point: [-4.18 + index * 1.64, -3.72],
-    stock: [18, 19, 13, 19, 8, 0][index],
-  })),
-  counters: [
-    {
-      family: 'tomato',
-      product: 'tomato',
-      point: [-3.45, -0.78],
-      stage: 12,
-      sellers: 4,
-      stock: 15,
-    },
-    { family: 'bakery', product: 'bread', point: [-1.18, -0.78], stage: 10, sellers: 3, stock: 6 },
-    { family: 'dairy', product: 'milk', point: [1.12, -0.78], stage: 7, sellers: 3, stock: 13 },
-    {
-      family: 'berry',
-      product: 'strawberry',
-      point: [3.42, -0.78],
-      stage: 7,
-      sellers: 2,
-      stock: 9,
-    },
-  ] satisfies Counter[],
-  tills: [
-    [0.88, 0.86],
-    [2.4, 0.86],
-    [3.92, 0.86],
-  ] as readonly Point[],
-  collect: [-2.54, -3.11] as Point,
-  deliver: [-0.96, -1.57] as Point,
+const stageViews: Record<Stage, StageView> = {
+  start: {
+    zones: ['shop'],
+    capacity: 8,
+    lanes: 1,
+    listed: ['tomato'],
+    shelfCapacity: 16,
+    palletCapacity: 32,
+  },
+  mid: {
+    zones: ['shop', 'market', 'east'],
+    capacity: 24,
+    lanes: 2,
+    listed: ['tomato', 'tomatoPaste', 'egg', 'corn', 'grilledCorn'],
+    shelfCapacity: 20,
+    palletCapacity: 40,
+  },
+  full: {
+    zones: ['shop', 'market', 'east', 'back'],
+    capacity: 50,
+    lanes: 4,
+    listed: PRODUCTS.map(({ id }) => id),
+    shelfCapacity: 32,
+    palletCapacity: 64,
+  },
 };
 
-export interface Bay {
-  readonly id: number;
-  readonly point: Point;
-  readonly heading: number;
-  readonly visitId: number | null;
-}
+// These are explicit showcase snapshots in the shape of the contract's read-only data.
+const stock: Partial<Record<ProductId, number>> = {
+  tomato: 26,
+  tomatoPaste: 18,
+  egg: 40,
+  corn: 30,
+  grilledCorn: 7,
+  coffee: 14,
+  groundCoffee: 59,
+  milk: 64,
+  cheese: 15,
+  carrot: 24,
+  carrotJuice: 16,
+  strawberry: 40,
+  jam: 0,
+  wheat: 42,
+  bread: 22,
+};
 
-export function parkingFixture(full: boolean): readonly Bay[] {
-  const columns = full ? 13 : 4;
-  const rows = full ? [2.85, 4.93, 5.84, 7.94] : [2.25, 4.24];
-  const pitch = full ? 0.76 : 0.85;
-  return rows.flatMap((z, row) =>
-    Array.from({ length: columns }, (_, column): Bay => {
-      const id = row * columns + column;
-      const gap = column >= columns / 2 ? 0.43 : -0.43;
+export function sceneFixture(stage: Stage) {
+  const view = stageViews[stage];
+  const zones = geometry.zones.map((zone) => ({ ...zone, open: view.zones.includes(zone.id) }));
+  const floors = zones.filter(({ open }) => open).flatMap(({ rects }) => rects);
+  const expanded = view.zones.includes('market');
+  const receiving = {
+    ...geometry.receiving.room,
+    left: expanded ? geometry.receiving.room.left : geometry.receiving.startLeft,
+  };
+  const enabled = new Set<ProductId>(view.listed);
+  return {
+    ...view,
+    expanded,
+    floors,
+    receiving,
+    doors: geometry.doors.filter(
+      ({ id }) =>
+        id !== 'dock' &&
+        (id !== 'exitEast' || view.zones.includes('east')) &&
+        (id !== 'office' || expanded),
+    ),
+    bays: geometry.lot.bays.slice(0, view.capacity).map((bay) => ({
+      ...bay,
+      visitId: bay.index % 5 === 3 ? null : bay.index + 1,
+    })),
+    pallets: PRODUCTS.map(({ id }) => {
+      const pick = geometry.pallets[id];
       return {
-        id,
-        point: [(column - (columns - 1) / 2) * pitch + gap, z],
-        heading: row % 2 === 0 ? Math.PI / 2 : -Math.PI / 2,
-        visitId: id % 6 === 2 || id % 9 === 6 ? null : id + 1,
+        product: id,
+        pick,
+        visible: pick.x >= receiving.left,
+        listed: enabled.has(id),
+        stock: !enabled.has(id)
+          ? 0
+          : stage === 'start'
+            ? 12
+            : stage === 'mid'
+              ? Math.min(stock[id] ?? 0, 40)
+              : (stock[id] ?? 0),
+        capacity: view.palletCapacity,
       };
-    }).filter((bay) => !full || (bay.id !== 0 && bay.id !== 51)),
-  );
+    }),
+  };
 }
 
-export const flowFrames = [
-  { title: '1 · An der Palette aufnehmen', rack: 10, carried: 0, flight: 0, stand: 2 },
-  { title: '1 · An der Palette aufnehmen', rack: 6, carried: 0, flight: 4, stand: 2 },
-  { title: '2 · Zum Stand tragen', rack: 6, carried: 4, flight: 0, stand: 2 },
-  { title: '3 · Auslage füllen', rack: 6, carried: 0, flight: 4, stand: 2 },
-  { title: '3 · Auslage füllen', rack: 6, carried: 0, flight: 0, stand: 6 },
+export type SceneFixture = ReturnType<typeof sceneFixture>;
+export type Pallet = SceneFixture['pallets'][number];
+
+/** Return boundary segments of the union. Adjoining floors share no wall. */
+export function outline(rects: readonly Rect[]): Door[] {
+  const xs = [...new Set(rects.flatMap(({ left, right }) => [left, right]))].sort((a, b) => a - b);
+  const ys = [...new Set(rects.flatMap(({ top, bottom }) => [top, bottom]))].sort((a, b) => a - b);
+  const inside = (x: number, y: number) =>
+    rects.some((r) => x > r.left && x < r.right && y > r.top && y < r.bottom);
+  const walls: Door[] = [];
+  for (const [axis, lines, ends] of [
+    ['horizontal', ys, xs],
+    ['vertical', xs, ys],
+  ] as const) {
+    for (const line of lines)
+      for (let i = 1; i < ends.length; i++) {
+        const from = ends[i - 1];
+        const to = ends[i];
+        const center = (from + to) / 2;
+        const before =
+          axis === 'horizontal' ? inside(center, line - 0.1) : inside(line - 0.1, center);
+        const after =
+          axis === 'horizontal' ? inside(center, line + 0.1) : inside(line + 0.1, center);
+        if (before !== after) walls.push({ axis, line, from, to });
+      }
+  }
+  return walls;
+}
+
+export function throughDoors(wall: Door, doors: readonly Door[]): Door[] {
+  const gaps = doors
+    .filter(
+      (door) =>
+        door.axis === wall.axis &&
+        door.line === wall.line &&
+        door.to > wall.from &&
+        door.from < wall.to,
+    )
+    .sort((a, b) => a.from - b.from);
+  const pieces: Door[] = [];
+  let from = wall.from;
+  for (const gap of gaps) {
+    if (gap.from > from) pieces.push({ ...wall, from, to: gap.from });
+    from = Math.max(from, gap.to);
+  }
+  if (from < wall.to) pieces.push({ ...wall, from });
+  return pieces;
+}
+
+const snapshots = [
+  { title: '1 · An der Palette aufnehmen', rack: 12, carry: 0, flight: 0, stand: 3 },
+  { title: '1 · An der Palette aufnehmen', rack: 8, carry: 0, flight: 4, stand: 3 },
+  { title: '2 · Zum Stand tragen', rack: 8, carry: 4, flight: 0, stand: 3 },
+  { title: '3 · Auslage füllen', rack: 8, carry: 1, flight: 3, stand: 3 },
+  { title: '4 · Überschuss zurückbringen', rack: 8, carry: 1, flight: 0, stand: 6 },
+  { title: '5 · An der Palette zurückgeben', rack: 8, carry: 0, flight: 1, stand: 6 },
+  { title: '5 · An der Palette zurückgeben', rack: 9, carry: 0, flight: 0, stand: 6 },
 ] as const;
+export const stops = [0.03, 0.28, 0.49, 0.7, 0.98] as const;
+const phases = [0.08, 0.17, 0.38, 0.48, 0.81, 0.92];
 
 export function flowFrame(time: number) {
-  return flowFrames[time < 0.14 ? 0 : time < 0.29 ? 1 : time < 0.71 ? 2 : time < 0.86 ? 3 : 4];
+  const index = phases.findIndex((boundary) => time < boundary);
+  return { ...snapshots[index < 0 ? 6 : index], index: index < 0 ? 6 : index };
+}
+
+export function walkFixture(route: readonly Vec2[], fraction: number) {
+  const lengths = route
+    .slice(1)
+    .map((point, index) => Math.hypot(point.x - route[index].x, point.y - route[index].y));
+  let distance = Math.max(0, Math.min(1, fraction)) * lengths.reduce((a, b) => a + b, 0);
+  for (let index = 0; index < lengths.length; index++) {
+    const length = lengths[index];
+    if (distance <= length || index === lengths.length - 1) {
+      const a = route[index];
+      const b = route[index + 1];
+      const f = Math.min(1, distance / length);
+      return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, dx: b.x - a.x, dy: b.y - a.y };
+    }
+    distance -= length;
+  }
+  return { ...route[0], dx: 0, dy: 1 };
 }
