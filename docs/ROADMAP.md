@@ -1,24 +1,24 @@
 # Development roadmap — current priority (2026-12-09)
 
-AP3C engine and live rendering integrated together in PR #30 (includes PR #26), baseline 4859235b0e4d4fe19122d8cfb593160d65293edb. Development acceptance only; physical iPhone and final product gates outstanding. Owner postpones extended playtest until the compact logistics redesign. The published Flight Edition is unchanged.
+AP4D integrated in PR #35, baseline f1e075ae3650f447e66086410b77700024e5f07b. Initial owner physical playtest confirms positive core loop and identifies patience, staff prices, cash carry and tap-to-upgrade improvements. Development acceptance only; extended human playtest and measured device performance remain open. Existing editions and saves remain protected.
 
 | Order | Package | Owner | Status / gate |
 |---|---|---|---|
-| 1 | AP1 / AP1D compact growth and service | Both | Integrated development baseline |
-| 2 | AP2A–C department economy and local upgrades | Both | Integrated; no Premium Brand in AP2 |
-| 3 | AP3A–D arcade art, demand, parking and checkout | Both | Integrated revision 2; outstanding throughput and device targets documented |
-| 4 | AP4A layout and central supply contract | Claude | Authorized now; review contract before engine changes |
-| 5 | AP4C isolated visual concept and fixtures | ChatGPT | Authorized now in parallel; no runtime activation |
-| 6 | AP4B engine, routes, logistics and save compatibility | Claude | After AP4A contract approval |
-| 7 | AP4C live visual implementation | ChatGPT | After reviewed shared layout/engine; retain existing visuals where possible |
-| 8 | AP4D integrated test build | Both | Shared geometry, save/offline and targeted browser regressions, physical smoke/performance |
-| 9 | AP4E balancing and extended product playtest | Both / PO | Actual play before further large features; private test publication only explicitly approved |
-| Later | Remaining menu-free polish, player progression, bounded offline earnings, automation, further expansion/sites | Both | Reprioritize after AP4 feedback |
+| 1 | AP1–AP3 service, economy, arcade art, demand | Both | Integrated development baseline |
+| 2 | AP4A–D compact layout, central logistics and live integration | Both | Integrated; first playtest feedback received |
+| 3 | AP4E balancing and patience | Claude | Authorized now; targeted measurements |
+| 4 | AP4F gameplay and UX polish | ChatGPT | Authorized now in parallel; engine previews and warning integration after API review |
+| 5 | AP4E/F integration and repeat playtest | Both / PO | Required before next major feature; offline/device checks, private publication only explicitly approved |
+| 6 | AP5 player progression | Both | Proposed: useful carry/speed progression, assess replacing hold-sprint with permanent speed; review before implementation |
+| 7 | AP6 automation and idle | Both | Proposed: meaningful automation, later automatic cash deposit, bounded offline income and exactly-once claims; review before implementation |
+| 8 | AP7 long-term progression | Both | Proposed: meaningful visible milestones, automatic goal rewards if approved, relevant investments, aim for motivating 5–10 h first-market play (not measured) |
+| 9 | AP8 additional supermarket locations | Both | Proposed: retain existing market income and progress; no forced reset; separate economy/save contract |
+| 10 | AP9 final polish | Both | Proposed: graphics, audio, animation, performance and reliability; reassess after playtests |
 
-Current binding direction: [AP4 Compact Supermarket & Central Logistics](AP4_COMPACT_LOGISTICS.md). Broad ground-level parking, short customer/player routes and a central finite automatically replenished supply area replace the current distributed production concept in the proposed new mode. No required carton unpacking or new products. Preserve three department upgrades, regular 4-seller cap, AP3C individual service curves and cash/stock integrity. Existing AP2 remains a comparison baseline until safe integrated AP4 activation. This replaces prior AP4 label and moves selected old AP6/AP9 items forward. The earlier product playtest gate is deferred, not passed.
+Current binding scope: [AP4 Compact Supermarket & Central Logistics](AP4_COMPACT_LOGISTICS.md) and [AP4E/F First physical playtest corrections](AP4EF_PLAYTEST_POLISH.md). AP5–AP9 are approved roadmap direction, not implementation authorization. No additional currencies, advertising, purchases, supplier management, compulsory minigames or new mandatory menus. Preserve active arcade loop, eight families/15 products, three department upgrades, regular 4-seller cap, individualized service curves, compact layout and central finite supply. Long-term progression must follow evidence, not arbitrary grind.
 
 ## Development process
-GitHub is source of truth. Claude owns engine/shared types, ChatGPT owns isolated UI/rendering. Separate branches and PRs; coordinator approves contract and exact heads, then integrates; no unilateral merge/deploy. No parallel changes to shared coordinates or main.ts/GameRuntime.ts/WorldRenderer.ts outside assigned integration. No manual Actions or unnecessary long simulations; use targeted tests and [skip ci] under existing temporary project practice until explicitly revised. Report test failures and hardware limitations, preserve saves and offline functionality.
+GitHub is source of truth. Claude owns engine/shared types, ChatGPT owns UI/rendering. Separate branches and PRs; coordinator approves exact heads and integrates; no unilateral merge/deploy. No parallel changes to shared coordinates or shared entrypoints outside assigned integration. No manual Actions or unnecessary long simulations; targeted tests and [skip ci] under existing temporary project practice until explicitly revised. Report baseline failures and hardware limitations, preserve saves and offline functionality.
 
 ## Historical roadmap (superseded order; retained for traceability)
 
