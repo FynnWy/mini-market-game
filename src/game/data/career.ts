@@ -4,6 +4,7 @@ import type { CareerState, GameState, ShopStyle, UpgradeId, Vec2 } from '../type
 import { purchasePadPosition } from './purchasePads';
 import { AP2_CURVES, DEPARTMENTS } from './departmentEconomy';
 import { ADVANCED_MILESTONES, AP2_MILESTONES, departmentGoal, laterGoal } from './laterGoals';
+import { AP4_FIRST_UPGRADES, ap4Goal } from './ap4Goals';
 
 export const CHAPTERS = [
   { name: 'First stall', goal: 'Learn the harvest → shelf → checkout → cash loop.' },
@@ -231,7 +232,17 @@ export function currentChapter(state: GameState): number {
   return state.totalServed >= 10 || state.upgrades.helpers || state.upgrades.cashier ? 1 : 0;
 }
 
+/** The goal card's next step. AP4 markets reword steps about fields and machines (ap4Goals). */
 export function nextBusinessGoal(state: GameState): {
+  title: string;
+  detail: string;
+  target?: Vec2;
+  upgrade?: UpgradeId;
+} {
+  return ap4Goal(state, businessGoal(state));
+}
+
+function businessGoal(state: GameState): {
   title: string;
   detail: string;
   target?: Vec2;
@@ -245,9 +256,11 @@ export function nextBusinessGoal(state: GameState): {
       title: `${claim.title} complete!`,
       detail: `Claim $${claim.rewardMoney} + ${claim.rewardXp} XP in Manage → Goals.`,
     };
-  const firstUpgrade = (['tomatoPlots', 'inventory', 'carts', 'customers'] as const).some(
-    (id) => state.upgrades[id] > 0,
-  );
+  const firstUpgrade = (
+    state.supply
+      ? AP4_FIRST_UPGRADES
+      : (['tomatoPlots', 'inventory', 'carts', 'customers'] as const)
+  ).some((id) => state.upgrades[id] > 0);
   if (state.totalServed >= 4 && !firstUpgrade)
     return {
       title: 'Buy your first upgrade',

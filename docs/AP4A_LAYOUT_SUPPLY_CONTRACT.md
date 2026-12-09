@@ -5,6 +5,10 @@ Status: **draft for coordinator review** (2026-12-09). No production code change
 `docs/AP4_COMPACT_LOGISTICS.md` (LOG-01..03, MAP-07..09, SAVE-01, UX-01), `docs/ROADMAP.md`,
 `docs/AP3C_GROWING_DEMAND.md`.
 
+**Update (AP4B):** the coordinator released this contract with D1 = B, D2 = money credit, D3 =
+`shelf`, and D4 as provisional values. The engine implementation, its refinements of §6 and §8,
+and the results against §9 are in `docs/AP4B_ENGINE.md` and `docs/ap4b-measurements.md`.
+
 This contract proposes two layouts, recommends one, and fixes the data, rules, migration,
 interfaces and acceptance tests that AP4B (engine) and AP4C (rendering) build on. Every figure
 below comes from the measurement tools added with it (§11) and can be regenerated.

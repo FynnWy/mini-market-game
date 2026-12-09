@@ -311,6 +311,15 @@ export const ap4ListingPad = (product: ProductId): Vec2 => ({
   x: AP4_SHELVES[product].x,
   y: AP4_SHELVES[product].y + 85,
 });
+/**
+ * Where a product's listing pad is now: in front of its stand's place, or, while that place's
+ * zone is still closed, at the market wing's wall in the shop. Only strawberries can be listed
+ * before the market wing opens (expansion 2 without eggs or corn); the spot is the expansion
+ * pad's from expansion 3, when the wing is always open.
+ */
+export const AP4_LISTING_GATE: Vec2 = { x: 1075, y: 590 };
+export const ap4ListingPadAt = (state: Pick<GameState, 'upgrades'>, product: ProductId): Vec2 =>
+  ap4ZoneOpen(state, ap4StandZone(product)) ? ap4ListingPad(product) : { ...AP4_LISTING_GATE };
 
 /** An office coordinate in layout 8. */
 export const ap4OfficePoint = (point: Vec2): Vec2 => ({

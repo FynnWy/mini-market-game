@@ -901,7 +901,7 @@ export class SaveSystem {
   restore(text: string): boolean {
     try {
       const state = this.previewImport(text);
-      this.replaceWith(state, state.supply?.conversion ? text : null);
+      this.replaceWith(state, this.importsAp2(text) ? text : null);
       return true;
     } catch (error) {
       this.lastError = error instanceof Error ? error.message : 'The backup could not be restored.';
@@ -935,6 +935,20 @@ export class SaveSystem {
             ? error.message
             : 'The department market could not be copied.';
       return null;
+    }
+  }
+
+  /** AP4: is this backup an AP2 market that restore copies into a new AP4 market? */
+  private importsAp2(text: string): boolean {
+    if (this.economy !== 'ap4') return false;
+    try {
+      const envelope = object(JSON.parse(text));
+      return saveMatchesEconomy(
+        envelope.format === 'KurdMart-backup' ? object(envelope.game) : envelope,
+        'ap2',
+      );
+    } catch {
+      return false;
     }
   }
 

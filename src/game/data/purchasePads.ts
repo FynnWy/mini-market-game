@@ -2,7 +2,7 @@ import { formatMoney } from './currency';
 import { MACHINES } from './machines';
 import { plotCount, plotPosition } from './products';
 import { COMPACT_PADS, compactLayout, machinePosition, plotAt, supermarketLayout } from './layout';
-import { AP4_PADS, ap4ListingPad } from './ap4Layout';
+import { AP4_PADS, ap4ListingPadAt } from './ap4Layout';
 import { officePoint } from './office';
 import {
   playerLevel,
@@ -107,7 +107,7 @@ function plotPad(id: PurchasePadId, product: ProductId, upgrade: UpgradeId): Pur
     title: () => upgradeById(upgrade).name,
     position: (state) =>
       supermarketLayout(state)
-        ? ap4ListingPad(product)
+        ? ap4ListingPadAt(state, product)
         : plotAt(state, product, plotCount(state, product)),
   };
 }
@@ -125,7 +125,8 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     id: 'chickenCoop',
     upgrade: 'eggPlots',
     untilLevel: upgradeById('eggPlots').maxLevel,
-    title: (state) => (state.upgrades.eggPlots ? 'Chicken nest' : 'Chicken coop'),
+    title: (state) =>
+      state.supply ? 'Egg stand' : state.upgrades.eggPlots ? 'Chicken nest' : 'Chicken coop',
     position: (state) =>
       supermarketLayout(state)
         ? { ...AP4_PADS.chickenCoop }
@@ -153,7 +154,8 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     upgrade: 'helpers',
     // The first three helpers; the advanced team grows in Manage.
     untilLevel: 3,
-    title: () => 'Harvest helper',
+    // AP4: helpers stock stands from the pallets.
+    title: (state) => (state.supply ? 'Stock worker' : 'Harvest helper'),
     position: (state) =>
       supermarketLayout(state)
         ? { ...AP4_PADS.helper }
@@ -182,7 +184,7 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: 1,
     title: () => upgradeById('corn').name,
     position: (state) =>
-      supermarketLayout(state) ? ap4ListingPad('corn') : plotAt(state, 'corn', 0),
+      supermarketLayout(state) ? ap4ListingPadAt(state, 'corn') : plotAt(state, 'corn', 0),
     // The corn lot lies past the egg yard, so it shows once the coop is open.
     when: (state) => state.upgrades.eggPlots > 0,
   },
@@ -201,7 +203,7 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     // South of the machine's ground plate, clear of its stand spot once it is built. Layout 8:
     // in front of the processed product's stand place (the build lists the product).
     position: (state) => {
-      if (supermarketLayout(state)) return ap4ListingPad(machine.output);
+      if (supermarketLayout(state)) return ap4ListingPadAt(state, machine.output);
       const at = machinePosition(state, machine);
       return { x: at.x, y: at.y + 105 };
     },

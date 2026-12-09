@@ -6,7 +6,7 @@ import {
   ap4PickOpen,
 } from '../data/ap4Layout';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { PRODUCTS, productById } from '../data/products';
+import { PRODUCTS, emptyItems, productById } from '../data/products';
 import {
   SUPPLY_CURVES,
   createSupplyState,
@@ -64,6 +64,8 @@ type Log = { at: number; product: ProductId | null; amount: number };
 export class SupplySystem {
   private readonly picks: Log[] = [];
   private readonly deliveries: Log[] = [];
+  /** Items delivered to each pallet since this engine started (session only, not saved). */
+  readonly deliveredThisSession: ItemCounts = emptyItems();
   private pickElapsed: number = GAME_CONFIG.harvestInterval;
   private returnElapsed = 0;
   private returnUsedThisVisit = false;
@@ -98,6 +100,7 @@ export class SupplySystem {
         supply.refill[id] = Math.max(0, supply.refill[id] - 1);
         delivered += 1;
         this.deliveries.push({ at: this.state.elapsed, product: id, amount: 1 });
+        this.deliveredThisSession[id] += 1;
       }
       if (supply.stock[id] >= palletCapacity(this.state, id)) supply.refill[id] = 0;
     }
