@@ -194,8 +194,21 @@ export const AP2_BUSINESS_MILESTONES: BusinessMilestone[] = [
 ];
 
 /** The goals of this market: AP2 markets have their own list (laterGoals.ts). */
-export const businessMilestones = (state: Pick<GameState, 'ap2'>): BusinessMilestone[] =>
-  state.ap2 ? AP2_BUSINESS_MILESTONES : BUSINESS_MILESTONES;
+const AP4_BUSINESS_MILESTONES = AP2_BUSINESS_MILESTONES.map((entry) => {
+  if (entry.id === 'first-team')
+    return { ...entry, description: `Hire both a cashier and a stock worker.` };
+  if (entry.id === 'first-production') return { ...entry, title: `From delivery to display` };
+  return entry;
+});
+
+export const businessMilestones = (
+  state: Pick<GameState, 'ap2' | 'supply'>,
+): BusinessMilestone[] =>
+  state.supply
+    ? AP4_BUSINESS_MILESTONES
+    : state.ap2
+      ? AP2_BUSINESS_MILESTONES
+      : BUSINESS_MILESTONES;
 
 export function pinnedGoalView(s: GameState): { title: string; detail: string } | null {
   const id = s.career.pinnedGoal;

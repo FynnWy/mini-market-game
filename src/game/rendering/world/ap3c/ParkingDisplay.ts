@@ -180,6 +180,7 @@ export class ParkingDisplay {
   constructor(
     parent: Object3D,
     private readonly layout: ParkingLayout,
+    private readonly drawGround = lotGeometry,
   ) {
     this.root.name = 'ap3c-parking';
     this.ground.name = 'parking-pavement';
@@ -197,7 +198,7 @@ export class ParkingDisplay {
       this.open = new Set(view.openBays);
       const bays = this.layout.bays.filter(({ index }) => this.open.has(index));
       this.ground.geometry.dispose();
-      this.ground.geometry = lotGeometry(this.layout, bays, options.lowPower);
+      this.ground.geometry = this.drawGround(this.layout, bays, options.lowPower);
       this.ground.visible = bays.length > 0;
     }
     let count = 0;

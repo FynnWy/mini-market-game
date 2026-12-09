@@ -1,3 +1,5 @@
+import { AP4_LABELS, ap4UpgradeDisplay, ap4UpgradeName } from './game/ui/Ap4Presentation';
+import { ap4UpgradeCategory } from './game/data/supplyEconomy';
 import { COMPACT_LAYOUT, FLIGHT_LAYOUT } from './game/data/layout';
 import { html, initializeLanguage, getLanguage, t } from './i18n';
 import { loadPlayerArt } from './game/rendering/PlayerCharacter';
@@ -37,7 +39,8 @@ import { helperCapacity, helperSpeedMultiplier } from './game/systems/WorkerSyst
 import { GameRuntime } from './game/GameRuntime';
 import { AudioManager } from './game/managers/AudioManager';
 import { GameEngine } from './game/systems/GameEngine';
-import { SaveSystem } from './game/systems/SaveSystem';
+import { startAp4Market } from './game/ui/Ap4Start';
+import { AP4_SAVE_KEY, SaveSystem } from './game/systems/SaveSystem';
 import { Hud } from './game/ui/Hud';
 import { icon, productIcon } from './game/ui/icons';
 import { goalsPanel, insightPanel, productionPanel, staffPanel } from './game/ui/BusinessPanels';
@@ -51,6 +54,7 @@ import { protectGameGestures } from './game/ui/BrowserGestures';
 import type {
   BusinessContract,
   MachineId,
+  SaveRepository,
   ProductId,
   ShopStyle,
   UpgradeDefinition,
@@ -60,29 +64,56 @@ import type {
 const browserGestures = new AbortController();
 protectGameGestures(browserGestures.signal);
 
-await initializeLanguage();
-document.querySelector('#app')!.textContent = t('Opening the market…');
-await Promise.all([loadMarketArt(), loadPlayerArt()]);
-
 const ap1Test = import.meta.env.MODE === 'ap1-test';
 const ap2Test = import.meta.env.MODE === 'ap2-test';
-const saveKey = `${GAME_CONFIG.saveKey}${ap2Test ? '.ap2' : ap1Test ? '.ap1' : ''}`;
-if (ap1Test || ap2Test) document.title = `Mini Market · ${ap2Test ? 'AP2' : 'AP1'} Playtest`;
-const save = new SaveSystem(
-  {
-    read: () => localStorage.getItem(saveKey),
-    write: (value) => localStorage.setItem(saveKey, value),
-    clear: () => localStorage.removeItem(saveKey),
-    backup: (value) => localStorage.setItem(`${saveKey}.backup`, value),
-    readBackup: () => localStorage.getItem(`${saveKey}.backup`),
-    backupRecovery: (value) => localStorage.setItem(`${saveKey}.recovery`, value),
-    readRecovery: () => localStorage.getItem(`${saveKey}.recovery`),
-  },
-  ap2Test ? 'ap2' : 'flight',
-);
+const ap4Test = import.meta.env.MODE === 'ap4-test';
+const localOnly = ap2Test || ap4Test;
+const ap2SaveKey = `${GAME_CONFIG.saveKey}.ap2`;
+const saveKey = ap4Test
+  ? AP4_SAVE_KEY
+  : ap2Test
+    ? ap2SaveKey
+    : `${GAME_CONFIG.saveKey}${ap1Test ? '.ap1' : ''}`;
+
+await initializeLanguage(ap4Test);
+const app = document.querySelector<HTMLElement>('#app')!;
+app.textContent = t('Opening the market…');
+if (ap1Test || localOnly)
+  document.title = `Mini Market · ${ap4Test ? 'AP4' : ap2Test ? 'AP2' : 'AP1'} Playtest`;
+
+function localRepository(key: string): SaveRepository {
+  return {
+    read: () => localStorage.getItem(key),
+    write: (value) => localStorage.setItem(key, value),
+    clear: () => localStorage.removeItem(key),
+    backup: (value) => localStorage.setItem(`${key}.backup`, value),
+    readBackup: () => localStorage.getItem(`${key}.backup`),
+    backupRecovery: (value) => localStorage.setItem(`${key}.recovery`, value),
+    readRecovery: () => localStorage.getItem(`${key}.recovery`),
+    ...(key === AP4_SAVE_KEY
+      ? {
+          writeImportSource: (text: string) => localStorage.setItem(`${key}.import-source`, text),
+          readImportSource: () => localStorage.getItem(`${key}.import-source`),
+        }
+      : {}),
+  };
+}
+
+const save = new SaveSystem(localRepository(saveKey), ap4Test ? 'ap4' : ap2Test ? 'ap2' : 'flight');
+let initialMarket = save.load();
+if (ap4Test && save.status === 'idle')
+  initialMarket = await startAp4Market(app, save, initialMarket, () =>
+    localStorage.getItem(ap2SaveKey),
+  );
+app.textContent = t('Opening the market…');
+await Promise.all([loadMarketArt(), loadPlayerArt()]);
 const engine = new GameEngine(
-  save.load(),
-  ap2Test ? { economy: 'ap2' } : { ap1: ap1Test, layout: ap1Test ? COMPACT_LAYOUT : FLIGHT_LAYOUT },
+  initialMarket,
+  ap4Test
+    ? { economy: 'ap4' }
+    : ap2Test
+      ? { economy: 'ap2' }
+      : { ap1: ap1Test, layout: ap1Test ? COMPACT_LAYOUT : FLIGHT_LAYOUT },
 );
 const audio = new AudioManager();
 audio.setEnabled(engine.state.soundEnabled);
@@ -99,14 +130,18 @@ let selectedRushTier: RushTier = 'gentle';
 let managementMessage = '';
 let managementStateKey = '';
 let accountWasPaused = false;
-const hud = new Hud(document.querySelector('#app')!, {
-  account: () => accountController?.open(),
-  sound: toggleSound,
-  pause: () => setPaused(!paused),
-  settings: () => showDialog('settings'),
-  help: () => showDialog('help'),
-  manage: showManagement,
-});
+const hud = new Hud(
+  document.querySelector('#app')!,
+  {
+    account: () => accountController?.open(),
+    sound: toggleSound,
+    pause: () => setPaused(!paused),
+    settings: () => showDialog('settings'),
+    help: () => showDialog('help'),
+    manage: showManagement,
+  },
+  ap4Test,
+);
 let runtime: GameRuntime;
 try {
   runtime = new GameRuntime(document.querySelector('#game-canvas')!, {
@@ -116,7 +151,7 @@ try {
     hud,
     refreshMenus: refreshManagement,
     departmentDialog:
-      ap1Test || ap2Test
+      ap1Test || localOnly
         ? {
             opened: () => {
               if (!ready || document.querySelector('dialog[open]')) return false;
@@ -143,7 +178,7 @@ try {
   document.querySelector('#retry-game')!.addEventListener('click', () => location.reload());
 }
 
-const accountController = ap2Test
+const accountController = localOnly
   ? undefined
   : new AccountController(
       document.querySelector<HTMLDialogElement>('#account-dialog')!,
@@ -173,7 +208,7 @@ const accountController = ap2Test
         },
       },
     );
-if (ap2Test) document.querySelector<HTMLElement>('#account-button')!.hidden = true;
+if (localOnly) document.querySelector<HTMLElement>('#account-button')!.hidden = true;
 void accountController?.initialize();
 
 function setPaused(value: boolean): void {
@@ -213,8 +248,8 @@ function showDialog(kind: 'settings' | 'help'): void {
         ? '<p>Gold footprint circles show a place to stand. They turn green when you are close enough to collect, stock, or load items.</p>'
         : '') +
       (kind === 'help'
-        ? helpContent()
-        : `${ap2Test ? '' : '<div class="setting-row phone-only"><span>Player account<small>Sign in for cloud backups</small></span><button id="dialog-account" class="secondary-button">Open account</button></div>'}<div class="setting-row"><span>Market sounds<small>Original melodies & little rewards</small></span><button id="dialog-sound" class="secondary-button">${engine.state.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="setting-row audio-setting"><label for="effects-volume">Sound effects<small>Pickups, stocking and register chimes</small></label><input id="effects-volume" type="range" min="0" max="100" value="${Math.round(engine.state.effectsVolume * 100)}" aria-label="Sound effects volume"></div><div class="setting-row audio-setting"><label for="music-volume">Background music<small>Cheerful original tune · set to 0 to mute</small></label><input id="music-volume" type="range" min="0" max="100" value="${Math.round(engine.state.musicVolume * 100)}" aria-label="Background music volume"></div><div class="setting-row"><span>Your little business<small>${engine.state.totalServed} customers · $${engine.state.totalEarned} lifetime earned</small></span>${icon('leaf')}</div><div class="setting-row"><span>A fresh beginning<small>Erase this device’s market progress</small></span><button id="reset-button" class="danger-button">Reset game</button></div><p>Your market is saved automatically in this browser. Clearing browser data also clears your save.</p>`),
+        ? helpContent(ap4Test)
+        : `${localOnly ? '' : '<div class="setting-row phone-only"><span>Player account<small>Sign in for cloud backups</small></span><button id="dialog-account" class="secondary-button">Open account</button></div>'}<div class="setting-row"><span>Market sounds<small>Original melodies & little rewards</small></span><button id="dialog-sound" class="secondary-button">${engine.state.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="setting-row audio-setting"><label for="effects-volume">Sound effects<small>Pickups, stocking and register chimes</small></label><input id="effects-volume" type="range" min="0" max="100" value="${Math.round(engine.state.effectsVolume * 100)}" aria-label="Sound effects volume"></div><div class="setting-row audio-setting"><label for="music-volume">Background music<small>Cheerful original tune · set to 0 to mute</small></label><input id="music-volume" type="range" min="0" max="100" value="${Math.round(engine.state.musicVolume * 100)}" aria-label="Background music volume"></div><div class="setting-row"><span>Your little business<small>${engine.state.totalServed} customers · $${engine.state.totalEarned} lifetime earned</small></span>${icon('leaf')}</div><div class="setting-row"><span>A fresh beginning<small>Erase this device’s market progress</small></span><button id="reset-button" class="danger-button">Reset game</button></div><p>Your market is saved automatically in this browser. Clearing browser data also clears your save.</p>`),
   );
   dialog.querySelector('#dialog-close')!.addEventListener('click', () => dialog.close());
   if (kind === 'settings')
@@ -254,7 +289,7 @@ function showDialog(kind: 'settings' | 'help'): void {
   });
   dialog.querySelector('#reset-button')?.addEventListener('click', () => {
     dialog.innerHTML = html(
-      `<div class="dialog-heading"><h2>Start fresh?</h2></div><p>This will erase your money, upgrades, and farm progress on this device. This cannot be undone.</p><div class="dialog-actions"><button id="cancel-reset" class="secondary-button">Keep my market</button><button id="confirm-reset" class="danger-button">Yes, reset game</button></div>`,
+      `<div class="dialog-heading"><h2>Start fresh?</h2></div><p>${ap4Test ? AP4_LABELS.reset : 'This will erase your money, upgrades, and farm progress on this device. This cannot be undone.'}</p><div class="dialog-actions"><button id="cancel-reset" class="secondary-button">Keep my market</button><button id="confirm-reset" class="danger-button">Yes, reset game</button></div>`,
     );
     dialog.querySelector('#cancel-reset')!.addEventListener('click', () => dialog.close());
     dialog.querySelector('#confirm-reset')!.addEventListener('click', () => {
@@ -272,7 +307,7 @@ function showDialog(kind: 'settings' | 'help'): void {
   dialog.showModal();
 }
 
-const managementTabs: Array<{
+const allManagementTabs: Array<{
   id: ManagementCategory;
   title: string;
   icon: string;
@@ -282,9 +317,9 @@ const managementTabs: Array<{
   { id: 'store', title: 'Store', icon: 'manage', subtitle: 'Make room for the next good thing.' },
   {
     id: 'farms',
-    title: 'Farms',
+    title: ap4Test ? AP4_LABELS.products : 'Farms',
     icon: 'leaf',
-    subtitle: 'Every plot grows its own fresh harvest.',
+    subtitle: ap4Test ? AP4_LABELS.productsDetail : 'Every plot grows its own fresh harvest.',
   },
   {
     id: 'machines',
@@ -299,6 +334,10 @@ const managementTabs: Array<{
     subtitle: 'A little help makes a growing market easier.',
   },
 ];
+
+const managementTabs = ap4Test
+  ? allManagementTabs.filter(({ id }) => id !== 'machines')
+  : allManagementTabs;
 
 function showManagement(): void {
   if (!ready || document.querySelector('dialog[open]')) return;
@@ -326,6 +365,10 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
     detail: upgrade.description,
     level: `LEVEL ${level} / ${limit}`,
   };
+  if (state.supply) {
+    const presentation = ap4UpgradeDisplay(state, upgrade);
+    if (presentation) return presentation;
+  }
   const farm = PRODUCTS.find((product) => product.plotUpgrade === upgrade.id);
   if (farm) {
     const plots = plotCount(state, farm.id);
@@ -369,6 +412,7 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
       result.next = `${shelfRows(next)} rows · ${shelfRows(next) * SHELF_COLUMNS} items`;
       result.detail =
         'Add four spaces to every shelf at player levels 3, 10, 20, 30 and 40. Maximum: 8 rows, 32 items. Keep your existing stock.';
+      if (state.supply) result.detail = `Adds space to each stand and its receiving pallet.`;
       break;
     case 'carts':
       result.current = `${cartCapacity(state)} ${state.ap2 ? 'parking bays' : 'carts'}`;
@@ -423,18 +467,21 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
         'Twenty production-speed upgrades. The first four add 20% each; later tiers add 6% each. Applies to every processor.';
       break;
     case 'helpers':
-      result.current = `${level} ${level === 1 ? 'helper' : 'helpers'}`;
-      result.next = `${next} ${next === 1 ? 'helper' : 'helpers'}`;
-      result.detail =
-        'Hire up to 20 helpers. After the first three, another hire unlocks every five player levels, starting at level 15. They harvest, process and restock.';
+      result.current = `${level} ${state.supply ? t(level === 1 ? AP4_LABELS.worker : AP4_LABELS.workers) : level === 1 ? 'helper' : 'helpers'}`;
+      result.next = `${next} ${state.supply ? t(next === 1 ? AP4_LABELS.worker : AP4_LABELS.workers) : next === 1 ? 'helper' : 'helpers'}`;
+      result.detail = state.supply
+        ? `Each stock worker carries goods from receiving to the stands and returns leftovers.`
+        : 'Hire up to 20 helpers. After the first three, another hire unlocks every five player levels, starting at level 15. They harvest, process and restock.';
       break;
     case 'helperCapacity':
       result.current = `${helperCapacity(state)} items each`;
       result.next = `${helperCapacity({ ...state, upgrades: { ...state.upgrades, helperCapacity: next } })} items each`;
       result.level = `LEVEL ${level + 1} / ${upgrade.maxLevel + 1}`;
-      result.detail = ap1Enabled(state)
-        ? 'Each upgrade adds one space to every helper’s basket.'
-        : 'Thirty carrying levels: start with 2 items, then add one space per level for every helper, up to 31 items.';
+      result.detail = state.supply
+        ? `Each upgrade adds one space to every stock worker’s basket.`
+        : ap1Enabled(state)
+          ? 'Each upgrade adds one space to every helper’s basket.'
+          : 'Thirty carrying levels: start with 2 items, then add one space per level for every helper, up to 31 items.';
       break;
     case 'helperSpeed':
       result.current = `${helperSpeedMultiplier(level).toFixed(2)}× speed`;
@@ -455,8 +502,9 @@ function upgradePresentation(upgrade: UpgradeDefinition): {
     case 'secondCashier':
       result.current = level ? '2 staffed checkouts' : '1 checkout';
       result.next = 'Second cashier + cash pile';
-      result.detail =
-        'Unlock at player level 20 after hiring your first cashier. The second employee shares cashier speed upgrades and serves from the same queue. Each has a separate cash pile with no storage limit; collect both yourself.';
+      result.detail = state.supply
+        ? `The second cashier opens a separate queue and cash pile. Cashier speed upgrades apply to both.`
+        : 'Unlock at player level 20 after hiring your first cashier. The second employee shares cashier speed upgrades and serves from the same queue. Each has a separate cash pile with no storage limit; collect both yourself.';
       break;
     case 'customers':
       result.current = level ? `+${level * 20}% arrivals` : 'Not hired';
@@ -501,16 +549,18 @@ function upgradeRequirement(upgrade: UpgradeDefinition): string {
     .filter(([id, level]) => engine.state.upgrades[id as UpgradeId] < level!)
     .map(([id, level]) => {
       if (id === 'expansion')
-        return [
-          'the original market',
-          'the production department',
-          'the coffee corner',
-          'the carrot garden',
-          'the dairy meadow',
-        ][level!];
-      if (id === 'helpers') return 'at least one harvest helper';
+        return ap4Test
+          ? `${t('Expansion')} ${level}`
+          : [
+              'the original market',
+              'the production department',
+              'the coffee corner',
+              'the carrot garden',
+              'the dairy meadow',
+            ][level!];
+      if (id === 'helpers') return ap4Test ? t(AP4_LABELS.worker) : 'at least one harvest helper';
       if (id === 'driveThrough') return 'the drive-through service';
-      return `${upgradeById(id as UpgradeId).name} level ${level}`;
+      return `${ap4Test ? ap4UpgradeName(upgradeById(id as UpgradeId)) : upgradeById(id as UpgradeId).name} level ${level}`;
     });
   const level = requiredPlayerLevel(engine.state, upgrade.id);
   if (playerLevel(engine.state.xp) < level) requirements.unshift(`player level ${level}`);
@@ -526,7 +576,7 @@ function milestoneReward(id: UpgradeId, tier: number): string {
   if (id === 'shelf')
     return `${shelfRows(tier)} shelf rows (${shelfRows(tier) * SHELF_COLUMNS} items)`;
   if (id === 'inventory') return `${GAME_CONFIG.playerStartCapacity + tier * 4}-item basket`;
-  return `${upgradeById(id).name} tier ${tier}`;
+  return `${ap4Test ? ap4UpgradeName(upgradeById(id)) : upgradeById(id).name} tier ${tier}`;
 }
 
 function progressionOverview(): string {
@@ -569,12 +619,15 @@ function renderManagement(): void {
   </section>`;
   dialog.innerHTML =
     html(`<div class="management-header"><div><span class="eyebrow">YOUR LITTLE BUSINESS</span><h2>Make room to grow.</h2></div><button class="icon-button" id="management-close" aria-label="Close management">${icon('close')}</button></div>
-    <div class="management-summary"><span>${icon('coin', 18)} <strong id="management-money">${formatLedger(state.money)}</strong></span><span>${icon('star', 16)} <span id="management-xp"></span></span><span>${state.workers.length} ${state.workers.length === 1 ? 'helper' : 'helpers'} working</span></div>
+    <div class="management-summary"><span>${icon('coin', 18)} <strong id="management-money">${formatLedger(state.money)}</strong></span><span>${icon('star', 16)} <span id="management-xp"></span></span><span>${state.workers.length} ${ap4Test ? t(state.workers.length === 1 ? AP4_LABELS.worker : AP4_LABELS.workers) : state.workers.length === 1 ? 'helper working' : 'helpers working'}</span></div>
     <div class="management-tabs" role="tablist" aria-label="Management categories">${managementTabs.map((entry) => `<button id="management-tab-${entry.id}" role="tab" aria-selected="${entry.id === managementCategory}" aria-controls="management-panel" tabindex="${entry.id === managementCategory ? 0 : -1}" data-category="${entry.id}">${icon(entry.icon, 18)}${entry.title}</button>`).join('')}</div>
     <div class="management-content" id="management-panel" role="tabpanel" aria-labelledby="management-tab-${managementCategory}" tabindex="0">${managementCategory === 'goals' ? `${goalsPanel(state)}${rushCard}<details class="future-upgrades"><summary>Player-level roadmap</summary>${progressionOverview()}</details>` : insightPanel(state)}${managementCategory === 'staff' ? staffPanel(state) : ''}${managementCategory === 'machines' ? productionPanel(state) : ''}<p class="management-intro">${tab.subtitle}</p><div class="upgrade-grid">${UPGRADES.filter(
       ({ id }) => !state.ap2 || id !== 'brand',
     )
-      .filter((upgrade) => upgrade.category === managementCategory)
+      .filter(
+        (upgrade) =>
+          (state.supply ? ap4UpgradeCategory(upgrade) : upgrade.category) === managementCategory,
+      )
       .sort(
         (a, b) =>
           Number(upgradeAvailable(state, b.id)) - Number(upgradeAvailable(state, a.id)) ||
@@ -582,6 +635,7 @@ function renderManagement(): void {
       )
       .map((upgrade) => {
         const presentation = upgradePresentation(upgrade);
+        const name = state.supply ? ap4UpgradeName(upgrade) : upgrade.name;
         const maxed = state.upgrades[upgrade.id] >= upgradeLimit(state, upgrade.id);
         const available = upgradeAvailable(state, upgrade.id);
         const cost = upgradeCost(state, upgrade.id);
@@ -606,9 +660,9 @@ function renderManagement(): void {
                   ].includes(upgrade.id)
                 ? `Hire · ${formatLedger(cost)}`
                 : `Buy · ${formatLedger(cost)}`;
-        const card = `<article class="upgrade-card ${maxed ? 'maxed' : ''} ${available ? '' : 'unavailable'}" data-upgrade="${upgrade.id}"><div class="upgrade-card-heading"><span class="upgrade-symbol">${product ? productIcon(product.id) : icon(upgrade.icon, 25)}</span><div><small>${recommended.includes(upgrade.id) ? 'SUGGESTED · ' : ''}${presentation.level}</small><h3>${upgrade.name}</h3></div></div><div class="upgrade-effect"><span>${presentation.current}</span>${maxed ? icon('check', 16) : `${icon('arrow', 16)}<strong>${presentation.next}</strong>`}</div><p>${presentation.detail}</p>${!available && !maxed ? `<div class="upgrade-requirement">${icon('lock', 13)} Requires ${upgradeRequirement(upgrade)}</div>` : ''}<div class="upgrade-purchase"><span class="upgrade-cost">${maxed ? 'All set' : formatLedger(cost)}</span><button id="buy-${upgrade.id}" class="upgrade-buy" data-buy-upgrade="${upgrade.id}" ${maxed || !available || !affordable ? 'disabled' : ''} aria-label="${maxed ? `${upgrade.name}: fully upgraded` : `Buy ${upgrade.name} for $${cost}`}">${buttonLabel}</button></div></article>`;
+        const card = `<article class="upgrade-card ${maxed ? 'maxed' : ''} ${available ? '' : 'unavailable'}" data-upgrade="${upgrade.id}"><div class="upgrade-card-heading"><span class="upgrade-symbol">${product ? productIcon(product.id) : icon(upgrade.icon, 25)}</span><div><small>${recommended.includes(upgrade.id) ? 'SUGGESTED · ' : ''}${presentation.level}</small><h3>${name}</h3></div></div><div class="upgrade-effect"><span>${presentation.current}</span>${maxed ? icon('check', 16) : `${icon('arrow', 16)}<strong>${presentation.next}</strong>`}</div><p>${presentation.detail}</p>${!available && !maxed ? `<div class="upgrade-requirement">${icon('lock', 13)} Requires ${upgradeRequirement(upgrade)}</div>` : ''}<div class="upgrade-purchase"><span class="upgrade-cost">${maxed ? 'All set' : formatLedger(cost)}</span><button id="buy-${upgrade.id}" class="upgrade-buy" data-buy-upgrade="${upgrade.id}" ${maxed || !available || !affordable ? 'disabled' : ''} aria-label="${maxed ? `${name}: fully upgraded` : `Buy ${name} for $${cost}`}">${buttonLabel}</button></div></article>`;
         return !available && !maxed
-          ? `<details class="locked-upgrade"><summary>${upgrade.name}<small>${upgradeRequirement(upgrade)}</small></summary>${card}</details>`
+          ? `<details class="locked-upgrade"><summary>${name}<small>${upgradeRequirement(upgrade)}</small></summary>${card}</details>`
           : card;
       })
       .join(
@@ -791,16 +845,18 @@ managementDialog.addEventListener('click', async (event) => {
   if (!button || button.disabled) return;
   const id = button.dataset.buyUpgrade as UpgradeId;
   if (!UPGRADES.some((upgrade) => upgrade.id === id)) return;
+  const upgrade = upgradeById(id);
+  const name = ap4Test ? ap4UpgradeName(upgrade) : upgrade.name;
   const purchased = engine.purchaseUpgrade(id);
   managementMessage = purchased
-    ? `${upgradeById(id).name} upgraded. Saved to this device.`
+    ? `${name} upgraded. Saved to this device.`
     : 'That upgrade is not available yet.';
   if (purchased) {
     runtime.persist();
     hud.update(engine.state);
     runtime.render();
     if (save.lastError)
-      managementMessage = `${upgradeById(id).name} upgraded. Saving is unavailable; keep this tab open.`;
+      managementMessage = `${name} upgraded. Saving is unavailable; keep this tab open.`;
     else if (id === 'cashier' && engine.state.upgrades.cashier === 1)
       managementMessage = ap1Enabled(engine.state)
         ? 'Your cashier is on duty. Stand beside checkout to help them serve faster.'

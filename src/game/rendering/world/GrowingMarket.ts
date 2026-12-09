@@ -7,16 +7,11 @@ import {
   type Object3D,
   type Vector3,
 } from 'three';
-import {
-  COMPACT_DOORS,
-  COMPACT_ZONES,
-  openZones,
-  storeWalls,
-  type ZoneId,
-} from '../../data/layout';
+import { COMPACT_DOORS, COMPACT_ZONES, storeWalls } from '../../data/layout';
+import { ap4ReceivingSolids, type Ap4LayoutView } from '../../data/ap4Layout';
 import type { Rect } from '../../data/worldLayout';
 import type { GameState, Vec2 } from '../../types';
-import { material, PALETTE as C } from './WorldKit';
+import { label, material, PALETTE as C } from './WorldKit';
 
 type Locate = (point: Vec2, height?: number) => Vector3;
 type Slab = { rect: Rect; bottom: number; height: number };
@@ -37,12 +32,13 @@ export class GrowingMarket {
     opacity: 0,
     depthWrite: false,
   });
-  private zones?: ZoneId[];
+  private zones?: string[];
   private shell?: Group;
   private reveal?: InstancedMesh;
   private revealedFloors: readonly Rect[] = [];
   private readonly matrix = new Matrix4();
   private openedAt = 0;
+  private exits?: Map<string, Group>;
 
   constructor(
     parent: Object3D,
@@ -52,11 +48,25 @@ export class GrowingMarket {
     parent.add(this.root);
   }
 
-  update(state: GameState, time: number, reducedMotion: boolean): void {
-    const next = openZones(state);
+  update(state: GameState, time: number, reducedMotion: boolean, layout?: Ap4LayoutView): void {
+    const zones =
+      layout?.zones.filter(({ open }) => open) ?? COMPACT_ZONES.filter((zone) => zone.open(state));
+    const next = zones.map(({ id }) => id);
+    if (layout) {
+      this.exits ??= this.createExits(layout);
+      for (const { id, open } of layout.doors) {
+        const exit = this.exits.get(id);
+        if (exit) exit.visible = open;
+      }
+    }
     if (!this.zones || next.join() !== this.zones.join()) {
       const added = this.zones ? next.filter((id) => !this.zones!.includes(id)) : [];
-      const nextShell = this.build(state, next);
+      const nextShell = this.build(
+        state,
+        zones.flatMap(({ rects }) => rects),
+        next,
+        layout,
+      );
       if (this.shell) {
         this.shell.children.forEach((batch) => (batch as InstancedMesh).dispose());
         this.shell.removeFromParent();
@@ -66,9 +76,7 @@ export class GrowingMarket {
       this.root.add(nextShell);
       this.zones = next;
       if (added.length && !reducedMotion) {
-        const rects = COMPACT_ZONES.filter(({ id }) => added.includes(id)).flatMap(
-          ({ rects }) => rects,
-        );
+        const rects = zones.filter(({ id }) => added.includes(id)).flatMap(({ rects }) => rects);
         this.revealedFloors = rects;
         this.reveal = this.batch(
           'market-construction',
@@ -113,13 +121,15 @@ export class GrowingMarket {
     this.revealedFloors = [];
   }
 
-  private build(state: GameState, zones: readonly ZoneId[]): Group {
+  private build(
+    state: GameState,
+    floors: readonly Rect[],
+    zones: readonly string[],
+    layout?: Ap4LayoutView,
+  ): Group {
     const root = new Group();
     // Each child is a batch, with layout rectangles recorded for scene diagnostics.
     root.name = 'market-shell';
-    const floors = COMPACT_ZONES.filter(({ id }) => zones.includes(id)).flatMap(
-      ({ rects }) => rects,
-    );
     const walls = storeWalls(state).map((rect) => {
       const { x, y } = center(rect);
       const horizontal = rect.right - rect.left > rect.bottom - rect.top;
@@ -138,16 +148,17 @@ export class GrowingMarket {
       for (let y = rect.top + 55; y < rect.bottom; y += 55)
         grouts.push({ rect: { ...rect, top: y, bottom: y + 1 }, bottom: 0.062, height: 0.006 });
     }
-    const doors = COMPACT_DOORS.filter(({ zone }) => zones.includes(zone)).map(
-      ({ axis, line, from, to }) => ({
-        rect:
-          axis === 'horizontal'
-            ? { left: from, right: to, top: line - 10, bottom: line + 10 }
-            : { left: line - 10, right: line + 10, top: from, bottom: to },
-        bottom: 0.015,
-        height: 0.049,
-      }),
-    );
+    const doorViews = layout
+      ? layout.doors.filter(({ open }) => open)
+      : COMPACT_DOORS.filter(({ zone }) => zones.includes(zone));
+    const doors = doorViews.map(({ axis, line, from, to }) => ({
+      rect:
+        axis === 'horizontal'
+          ? { left: from, right: to, top: line - 10, bottom: line + 10 }
+          : { left: line - 10, right: line + 10, top: from, bottom: to },
+      bottom: 0.015,
+      height: 0.049,
+    }));
     root.add(
       this.batch(
         'market-zone-floors',
@@ -163,8 +174,83 @@ export class GrowingMarket {
       ),
       this.batch('market-door-thresholds', doors, material(C.mint)),
     );
+    if (layout) {
+      const room = layout.receiving;
+      const walls = ap4ReceivingSolids(state).walls;
+      root.add(
+        this.batch(
+          'receiving-floor',
+          [
+            {
+              rect: { ...room.room, left: room.openLeft },
+              bottom: 0.064,
+              height: 0.008,
+            },
+          ],
+          material(0xa6c1af),
+        ),
+        this.batch(
+          'receiving-walls',
+          walls.map((rect) => ({ rect, bottom: 0.06, height: 0.23 })),
+          material(0x608875),
+        ),
+        this.batch(
+          'receiving-thresholds',
+          room.doors
+            .filter(({ open }) => open)
+            .map(({ from, to, line }) => ({
+              rect: { left: from, right: to, top: line - 10, bottom: line + 10 },
+              bottom: 0.065,
+              height: 0.009,
+            })),
+          material(0xdac288),
+        ),
+      );
+    }
     root.userData.zones = [...zones];
     return root;
+  }
+
+  private createExits(layout: Ap4LayoutView): Map<string, Group> {
+    return new Map(
+      layout.doors
+        .filter(({ id }) => id === 'exitWest' || id === 'exitEast')
+        .map((door) => {
+          const exit = new Group();
+          exit.name = `ap4-door:${door.id}`;
+          const { from, to, line } = door;
+          const height = 0.52;
+          const jambs = [from, to].map((x) => ({
+            rect: { left: x - 4, right: x + 4, top: line - 5, bottom: line + 5 },
+            bottom: 0.05,
+            height,
+          }));
+          exit.add(
+            this.batch('exit-jambs', jambs, material(C.green)),
+            this.batch(
+              'exit-header',
+              [
+                {
+                  rect: { left: from - 4, right: to + 4, top: line - 5, bottom: line + 5 },
+                  bottom: 0.05 + height,
+                  height: 0.08,
+                },
+              ],
+              material(C.green),
+            ),
+          );
+          const marker = label(exit, 'Exit', 0.55, 0.14, {
+            id: `ap4:exit:${door.id}`,
+            kind: 'area',
+            mount: 'billboard',
+            background: '#315b4c',
+            foreground: '#fff8e4',
+          });
+          marker.object.position.copy(this.locate({ x: (from + to) / 2, y: line }, height + 0.22));
+          this.root.add(exit);
+          return [door.id, exit];
+        }),
+    );
   }
 
   private batch(

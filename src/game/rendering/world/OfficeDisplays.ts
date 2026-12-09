@@ -22,8 +22,13 @@ export class OfficeDisplays {
   private readonly previous = { ...OFFICE.accountantSeat } as Vec2;
   private readonly pen: Group;
   private readonly screens: Mesh[] = [];
-  constructor(scene: Scene) {
+  constructor(
+    scene: Scene,
+    private readonly shift = 0,
+  ) {
     this.root.name = 'office-wing';
+    this.root.position.x = shift / 100;
+    this.previous.x += shift;
     scene.add(this.root);
     const floor = new Group();
     Object.assign(floor.position, point({ x: -380, y: 650 }));
@@ -244,7 +249,7 @@ export class OfficeDisplays {
     const a = state.office.accountant,
       moving = Math.hypot(a.x - this.previous.x, a.y - this.previous.y) > 0.01;
     this.accountant.group.visible = state.upgrades.accountant > 0;
-    Object.assign(this.accountant.group.position, point(a));
+    Object.assign(this.accountant.group.position, point({ x: a.x - this.shift, y: a.y }));
     const seated = a.phase === 'DESK' || a.phase === 'PAPERWORK';
     if (moving) this.accountant.setFacing(a.x - this.previous.x, a.y - this.previous.y);
     else if (seated) this.accountant.setFacing(0, -1);

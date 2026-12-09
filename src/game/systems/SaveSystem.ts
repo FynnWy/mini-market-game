@@ -62,8 +62,7 @@ import { validateCareer, workerPriority } from './validateCareer';
 export type SaveEconomy = 'flight' | 'ap2' | 'ap4';
 /**
  * The AP4 test build's storage key (docs/AP4A_LAYOUT_SUPPLY_CONTRACT.md §7.1), with `.backup`,
- * `.recovery` and `.import-source` beside it. Nothing reads or writes it until the AP4 build
- * is wired (AP4D); Flight, AP1 and AP2 keys do not change.
+ * `.recovery` and `.import-source` beside it. The AP4 test build uses this key exclusively.
  */
 export const AP4_SAVE_KEY = 'mini-market-manager.save.v1.ap4';
 
@@ -901,7 +900,7 @@ export class SaveSystem {
   restore(text: string): boolean {
     try {
       const state = this.previewImport(text);
-      this.replaceWith(state, this.importsAp2(text) ? text : null);
+      this.replaceWith(state, this.copiesAp2(text) ? text : null);
       return true;
     } catch (error) {
       this.lastError = error instanceof Error ? error.message : 'The backup could not be restored.';
@@ -939,7 +938,7 @@ export class SaveSystem {
   }
 
   /** AP4: is this backup an AP2 market that restore copies into a new AP4 market? */
-  private importsAp2(text: string): boolean {
+  copiesAp2(text: string): boolean {
     if (this.economy !== 'ap4') return false;
     try {
       const envelope = object(JSON.parse(text));

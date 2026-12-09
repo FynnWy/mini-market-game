@@ -1,4 +1,7 @@
-export function helpContent(): string {
+import { AP4_LABELS } from './Ap4Presentation';
+export function helpContent(ap4 = false): string {
+  if (ap4)
+    return `<p>${AP4_LABELS.helpIntro}</p><p>${AP4_LABELS.stopDetail}</p><p>${AP4_LABELS.helpReceiving}</p><p>${AP4_LABELS.returnDetail}</p>`;
   return `<p>Start small: harvest, stock a shelf, serve a customer, then collect your cash. The on-screen arrow guides your first delivery.</p>
   <details open><summary>Moving and serving</summary><p>Use your movement keys, the joystick, or drag the world. Change keys and walking speed in Settings. Hold your sprint key or Sprint for a burst. Upgrade sprint duration in Settings. Gold circles mark places to stand; green means you are close enough. Stop briefly to harvest.</p><p>Customers borrow a cart, use the front door and shop. Stand beside checkout to serve them until you hire a cashier. Each purchase earns 5 XP plus 2 XP per item. Walk into the cash circle to bank the payment, then step away before collecting again. Helpers never bank money.</p></details>
   <details><summary>Growing a market that works</summary><p>Manage → Store recommends upgrades for your current bottleneck. New departments require money, paid orders and player levels. Existing purchases stay owned. Shelf upgrades add rows; carts add customer capacity. Empty shelves need better supply before more marketing.</p><p>Manage → Goals has five business chapters, claimable milestones, optional contracts and regulars. Contracts never expire and can be cancelled without a penalty. Complete two or five to earn new shop signs. Regulars reward every fifth paid visit that includes their favorite product.</p></details>

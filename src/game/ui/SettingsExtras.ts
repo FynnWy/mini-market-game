@@ -1,3 +1,4 @@
+import { ap4CopySummary } from './Ap4Start';
 import { mountMovementSettings } from './MovementSettings';
 import { t, html, errorText, getLanguage, isLanguage, storeLanguage } from '../../i18n';
 import type { GameEngine } from '../systems/GameEngine';
@@ -28,6 +29,7 @@ export function mountSettingsExtras(
     <fieldset class="language-setting" aria-describedby="language-hint"><legend>Language</legend>
       <div class="language-choices">
         <button type="button" id="language-en" data-language="en" aria-pressed="${getLanguage() === 'en'}"><span lang="en" dir="ltr" translate="no">English</span>${icon('check', 16)}</button>
+        ${engine.state.supply ? `<button type="button" id="language-de" data-language="de" aria-pressed="${getLanguage() === 'de'}"><span lang="de" translate="no">Deutsch</span>${icon('check', 16)}</button>` : ''}
         <button type="button" id="language-ckb" data-language="ckb" aria-pressed="${getLanguage() === 'ckb'}"><span lang="ckb" dir="rtl" translate="no">کوردی (سۆرانی)</span>${icon('check', 16)}</button>
         <button type="button" id="language-ar" data-language="ar" aria-pressed="${getLanguage() === 'ar'}"><span lang="ar" dir="rtl" translate="no">العربية</span>${icon('check', 16)}</button>
       </div><small id="language-hint">Choose your language. Your progress is kept.</small>
@@ -90,8 +92,9 @@ export function mountSettingsExtras(
     const host = dialog.querySelector<HTMLElement>('#backup-preview')!;
     try {
       const state = save.previewImport(text);
+      const isAp2Copy = save.copiesAp2(text);
       host.innerHTML = html(
-        `<p>Backup: level ${playerLevel(state.xp)} · $${state.money.toLocaleString()} · ${state.totalServed} paid orders. This replaces your current local market.</p><div class="dialog-actions"><button id="confirm-import" class="primary-button">Restore this backup</button><button id="cancel-import" class="secondary-button">Keep current market</button></div>`,
+        `<p>Backup: level ${playerLevel(state.xp)} · $${state.money.toLocaleString()} · ${state.totalServed} paid orders. This replaces your current local market.</p>${isAp2Copy ? ap4CopySummary(state) : ''}<div class="dialog-actions"><button id="confirm-import" class="primary-button">Restore this backup</button><button id="cancel-import" class="secondary-button">Keep current market</button></div>`,
       );
       host.querySelector('#cancel-import')!.addEventListener('click', () => {
         host.replaceChildren();

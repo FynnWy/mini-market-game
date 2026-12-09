@@ -35,7 +35,7 @@ export function mountCloudSavePanel(
     if (!remote) return 'No cloud backup yet. This device’s market is unchanged.';
     const language = getLanguage();
     // Use a numeric day-first fallback for Sorani on browsers without that date locale.
-    const locale = { ar: 'ar', ckb: 'en-GB', en: undefined }[language];
+    const locale = { ar: 'ar', ckb: 'en-GB', de: 'de', en: undefined }[language];
     const date = new Date(remote.updatedAt).toLocaleString(
       locale,
       language === 'en' ? undefined : { hour12: false },

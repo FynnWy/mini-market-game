@@ -45,7 +45,7 @@ export const AP4_LATER_COPY: Partial<Record<UpgradeId, { title: string; detail: 
   jamKettle: { title: 'List strawberry jam', detail: 'Jars of jam beside the strawberries.' },
   grillMachine: { title: 'List grilled corn', detail: 'Grilled corn is a best seller.' },
   wheatPlots: { title: 'List wheat', detail: 'Wheat sacks for the bakery corner.' },
-  breadOven: { title: 'List fresh bread', detail: 'Loaves from the bake station.' },
+  breadOven: { title: 'List fresh bread', detail: 'Fresh loaves for the bakery display.' },
   juicePress: { title: 'List carrot juice', detail: 'Bottles of juice beside the carrots.' },
   dairyMachine: { title: 'List cheese', detail: 'Cheese beside the milk.' },
 };
@@ -62,6 +62,12 @@ export function ap4Goal(state: GameState, goal: Ap4GoalView): Ap4GoalView {
         title: goal.title,
         detail: 'Buy Shelf space in Manage → Store: bigger stands and pallets.',
         upgrade: 'shelf',
+      };
+    case 'expansion':
+      return {
+        ...goal,
+        title: state.upgrades.expansion ? goal.title : 'Open the east wing',
+        detail: goal.detail.replace('open the department', 'extend the market'),
       };
     case 'cashier':
       return {

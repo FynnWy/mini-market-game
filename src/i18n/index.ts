@@ -1,25 +1,27 @@
+import { german } from './de';
 import { sorani } from './ckb';
 import { soraniPatterns, textArguments } from './patterns';
 import { arabic, arabicPatterns } from './ar';
 
-export type Language = 'en' | 'ckb' | 'ar';
+export type Language = 'en' | 'ckb' | 'ar' | 'de';
 export const isLanguage = (value: unknown): value is Language =>
-  value === 'en' || value === 'ckb' || value === 'ar';
+  value === 'en' || value === 'ckb' || value === 'ar' || value === 'de';
 export const LANGUAGE_KEY = 'kurdmart.language';
 let language: Language = 'en';
+let preferenceKey = LANGUAGE_KEY;
 const cache = new Map<string, string>();
 export const getLanguage = (): Language => language;
 export function setLanguage(value: Language): void {
   language = value;
   cache.clear();
 }
-export function readLanguage(search = ''): Language {
+export function readLanguage(search = '', allowGerman = false): Language {
   // A shared language link applies only to this URL, not the player's saved preference.
   const requested = new URLSearchParams(search).get('lang');
-  if (isLanguage(requested)) return requested;
+  if (isLanguage(requested) && (allowGerman || requested !== 'de')) return requested;
   try {
-    const saved = localStorage.getItem(LANGUAGE_KEY);
-    if (isLanguage(saved)) return saved;
+    const saved = localStorage.getItem(allowGerman ? `${LANGUAGE_KEY}.ap4` : LANGUAGE_KEY);
+    if (isLanguage(saved) && (allowGerman || saved !== 'de')) return saved;
   } catch {
     /* Guest play also works without storage permission. */
   }
@@ -27,14 +29,14 @@ export function readLanguage(search = ''): Language {
     const preferred = navigator.languages?.length ? navigator.languages : [navigator.language];
     for (const locale of preferred) {
       const base = locale?.toLowerCase().split('-')[0];
-      if (isLanguage(base)) return base;
+      if (isLanguage(base) && (allowGerman || base !== 'de')) return base;
     }
   }
   return 'en';
 }
 export function storeLanguage(value: Language): boolean {
   try {
-    localStorage.setItem(LANGUAGE_KEY, value);
+    localStorage.setItem(preferenceKey, value);
     return true;
   } catch {
     return false;
@@ -44,8 +46,12 @@ export function storeLanguage(value: Language): boolean {
 const normalize = (value: string): string => value.trim().replace(/\s+/g, ' ').toLowerCase();
 const buildDictionary = (entries: Record<string, string>) =>
   new Map(Object.entries(entries).map(([key, value]) => [normalize(key), value]));
-const dictionaries = { ckb: buildDictionary(sorani), ar: buildDictionary(arabic) };
-const compactUnits: Record<Exclude<Language, 'en'>, Record<string, string>> = {
+const dictionaries = {
+  ckb: buildDictionary(sorani),
+  ar: buildDictionary(arabic),
+  de: buildDictionary(german),
+};
+const compactUnits: Record<'ar' | 'ckb', Record<string, string>> = {
   ar: { K: 'ألف', M: 'مليون', B: 'مليار', T: 'تريليون' },
   ckb: { K: 'هەزار', M: 'ملیۆن', B: 'ملیار', T: 'تریلیۆن' },
 };
@@ -79,6 +85,7 @@ const phrasePatterns = {
 export function t(value: string | null | undefined): string {
   if (value == null) return '';
   if (language === 'en' || !value) return value;
+  if (language === 'de') return dictionaries.de.get(normalize(value)) ?? value;
   const locale = language;
   const dictionary = dictionaries[locale];
   const patterns = phrasePatterns[locale];
@@ -170,12 +177,13 @@ export function html(markup: string): string {
   return template.innerHTML;
 }
 
-export async function initializeLanguage(): Promise<void> {
-  setLanguage(readLanguage(window.location.search));
+export async function initializeLanguage(allowGerman = false): Promise<void> {
+  preferenceKey = allowGerman ? `${LANGUAGE_KEY}.ap4` : LANGUAGE_KEY;
+  setLanguage(readLanguage(window.location.search, allowGerman));
   document.documentElement.lang = language;
-  document.documentElement.dir = language === 'en' ? 'ltr' : 'rtl';
+  document.documentElement.dir = language === 'ar' || language === 'ckb' ? 'rtl' : 'ltr';
   document.title = t('Mini Market Manager');
-  if (language !== 'en') {
+  if (language === 'ar' || language === 'ckb') {
     // Canvas labels need the Arabic-script font before their first draw.
     await document.fonts.load('700 20px "Noto Sans Arabic"').catch(() => undefined);
   }
@@ -187,6 +195,8 @@ export function errorText(
   fallback = 'The service could not complete the request. Please try again.',
 ): string {
   return t(
-    language !== 'en' && !dictionaries[language].has(normalize(message)) ? fallback : message,
+    language !== 'en' && language !== 'de' && !dictionaries[language].has(normalize(message))
+      ? fallback
+      : message,
   );
 }

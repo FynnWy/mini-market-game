@@ -1,3 +1,7 @@
+import { AP4_PICKS } from '../data/ap4Layout';
+import { CASH_POINTS } from '../data/cashPoints';
+import { standBuilt, openCheckoutLanes } from '../data/layout';
+import { palletReserved } from './SupplySystem';
 import { ap1Enabled, departmentServicePosition } from '../data/departments';
 import { officeAt } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
@@ -20,15 +24,19 @@ export function businessInsight(state: GameState): {
   if (!state.totalServed)
     return {
       title: 'Make your first sale',
-      detail: ap1Enabled(state)
-        ? 'Harvest tomatoes, fill the stand and serve shoppers there. Then help them pay at checkout.'
-        : 'Harvest, fill a shelf, then stand beside checkout. Collect the cash afterward.',
+      detail: state.supply
+        ? `Pick up tomatoes at receiving, fill the stand and serve shoppers before checkout.`
+        : ap1Enabled(state)
+          ? 'Harvest tomatoes, fill the stand and serve shoppers there. Then help them pay at checkout.'
+          : 'Harvest, fill a shelf, then stand beside checkout. Collect the cash afterward.',
       upgrades: ['inventory'],
     };
   if (!state.cashier)
     return {
       title: 'Checkout needs you',
-      detail: 'A cashier frees you to harvest while customers pay.',
+      detail: state.supply
+        ? `A cashier lets you keep the stands stocked while customers pay.`
+        : 'A cashier frees you to harvest while customers pay.',
       upgrades: ['cashier', 'inventory'],
     };
   if (waitingStock)
@@ -53,13 +61,16 @@ export function businessInsight(state: GameState): {
   if (!state.upgrades.helpers)
     return {
       title: 'Time for a helping hand',
-      detail: 'A helper harvests and stocks while you plan your next department.',
+      detail: state.supply
+        ? `Stock workers bring goods from receiving to the stands and return surplus.`
+        : 'A helper harvests and stocks while you plan your next department.',
       upgrades: ['helpers', 'inventory'],
     };
   return {
     title: 'Your shop has room to grow',
-    detail:
-      'Choose a contract or bring in more customers. Extra plots help when crops, not transport, are limiting you.',
+    detail: state.supply
+      ? `Improve deliveries and stand capacity as demand grows.`
+      : 'Choose a contract or bring in more customers. Extra plots help when crops, not transport, are limiting you.',
     upgrades: ['customers', 'expansion', 'helperCapacity'],
   };
 }
@@ -73,6 +84,43 @@ export function recommendedUpgrades(state: GameState): UpgradeId[] {
 }
 
 export function guidanceTarget(state: GameState): { position: Vec2; label: string } | null {
+  if (
+    state.supply &&
+    (state.tutorialStep < 6 || (state.career.cashierStockLesson && !state.career.pinnedGoal))
+  ) {
+    const cash = CASH_POINTS.find(({ id }) => state.cashStacks[id].amount > 0);
+    if (state.tutorialStep >= 5 && cash) return { position: cash.position, label: 'Collect cash' };
+    if (state.office.vault > 0)
+      return { position: officeAt(state).vaultCollect, label: 'Collect vault cash' };
+    const waiting = state.customers.find(({ state: phase }) =>
+      ['QUEUEING', 'SECOND_QUEUEING', 'PAYING', 'SECOND_PAYING'].includes(phase),
+    );
+    if (!state.cashier && waiting) {
+      const lane = openCheckoutLanes(state).find(({ id }) => id === (waiting.lane ?? 1));
+      if (lane) return { position: lane.cashier, label: 'Serve here' };
+    }
+    const valid = PRODUCTS.filter(
+      (product) => standBuilt(state, product) && state.unlockedProducts.includes(product.id),
+    );
+    const carried = valid.find(
+      ({ id }) => state.inventory[id] && state.shelves[id] < state.shelfCapacities[id],
+    );
+    if (carried) return { position: standSpot(state, carried, 65), label: 'Stock shelf' };
+    const shopper = state.customers.find(
+      ({ state: phase, targetProduct }) =>
+        phase === 'WAITING_FOR_PRODUCT' && state.shelves[targetProduct] > 0,
+    );
+    if (shopper)
+      return { position: standSpot(state, shopper.targetProduct, 65), label: `Serve at the stand` };
+    if (itemCount(state.inventory) >= state.inventoryCapacity) return null;
+    const supply = state.supply;
+    const next = valid.find(
+      ({ id }) =>
+        supply.stock[id] > palletReserved(state, id) &&
+        state.shelves[id] < state.shelfCapacities[id],
+    );
+    return next ? { position: AP4_PICKS[next.id], label: `Stop briefly to pick up` } : null;
+  }
   if (state.tutorialStep < 2) return { position: plotAt(state, 'tomato', 0), label: 'Tomatoes' };
   if (state.tutorialStep === 2) {
     const item = PRODUCTS.find((p) => state.inventory[p.id] > 0);
@@ -119,7 +167,8 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
       ? { position: plotAt(state, crop.id, readyPlot), label: 'Harvest' }
       : null;
   }
-  if (state.office.vault > 0) return { position: officeAt(state).vaultCollect, label: 'Collect vault cash' };
+  if (state.office.vault > 0)
+    return { position: officeAt(state).vaultCollect, label: 'Collect vault cash' };
   if (state.tutorialStep === 5) {
     if (state.office.accountant.carrying)
       return { position: officeAt(state).vaultCollect, label: 'Cash on its way' };
