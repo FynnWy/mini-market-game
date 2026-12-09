@@ -12,9 +12,14 @@ import {
   secondStandItems,
   shopperFraction,
   weightedChoice,
+  type MissReason,
+  type MissedVisit,
+  type ParkingTransition,
+  type ParkingView,
 } from '../data/demandEconomy';
 import { REGULARS } from '../data/career';
 import {
+  PARKING_BAYS,
   flightQueueSlot,
   openCheckoutLanes,
   queueApproach,
@@ -29,6 +34,13 @@ const COLORS = [0x739ebd, 0xe58b71, 0xa78bb7, 0xe7bd67, 0x78a68f, 0xd599ae];
 export const distance = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
 /** How long a queued shopper waits behind a refused step before squeezing past. */
 export const QUEUE_SQUEEZE_MS = 2000;
+/** AP3C-C: how long the parking view keeps arrivals, departures and drive-pasts (game time). */
+export const PARKING_LOG_MS = 10_000;
+/**
+ * AP3C-C: a bay freed this recently is taken again only when no other open bay is free, so a
+ * departing car can clear it. Which bay a visitor takes changes nothing else in the engine.
+ */
+export const BAY_TURNOVER_MS = 8_000;
 export const isInQueue = (customer: CustomerData): boolean =>
   ['MOVING_TO_CHECKOUT', 'QUEUEING', 'PAYING'].includes(customer.state);
 export const orderedQueue = (state: GameState): CustomerData[] =>
@@ -149,7 +161,12 @@ export class CustomerSystem {
   private readonly stuckElapsed = new Map<number, number>();
   /** AP2 (AP3C): arrivals and drive-pasts of the last minute, for the demand view. */
   private readonly recentArrivals: number[] = [];
-  private readonly recentMisses: number[] = [];
+  private readonly recentMisses: { at: number; reason: MissReason }[] = [];
+  /** AP3C-C: the parking view's recent arrivals, departures and drive-pasts (session only). */
+  private readonly transitions: ParkingTransition[] = [];
+  private readonly misses: MissedVisit[] = [];
+  /** AP3C-C: game time each bay was last freed (session only). */
+  private readonly bayFreedAt = new Map<number, number>();
   /** Game time this system started measuring; a loaded save starts a fresh window. */
   private readonly windowStart: number;
 
@@ -197,15 +214,73 @@ export class CustomerSystem {
   }
 
   /** Arrivals and drive-pasts within the demand window (game time), oldest dropped. */
-  recentDemand(): { arrived: number; missed: number; measuredMs: number } {
+  recentDemand(): {
+    arrived: number;
+    missed: number;
+    missedBy: Record<MissReason, number>;
+    measuredMs: number;
+  } {
     const since = this.state.elapsed - AP3C_CURVES.windowMs;
-    for (const list of [this.recentArrivals, this.recentMisses])
-      while (list.length && list[0] <= since) list.shift();
+    while (this.recentArrivals.length && this.recentArrivals[0] <= since)
+      this.recentArrivals.shift();
+    while (this.recentMisses.length && this.recentMisses[0].at <= since) this.recentMisses.shift();
+    const missedBy = (reason: MissReason) =>
+      this.recentMisses.filter((miss) => miss.reason === reason).length;
     return {
       arrived: this.recentArrivals.length,
       missed: this.recentMisses.length,
+      missedBy: { parking: missedBy('parking'), stands: missedBy('stands') },
       measuredMs: Math.min(AP3C_CURVES.windowMs, this.state.elapsed - this.windowStart),
     };
+  }
+
+  /** AP3C-C: the lot, its visits and the last seconds' arrivals, departures and drive-pasts. */
+  parkingView(): ParkingView {
+    this.pruneParkingLog();
+    return {
+      openBays: Math.min(PARKING_BAYS, cartCapacity(this.state)),
+      visits: this.state.customers
+        .filter((customer) => customer.bay !== undefined)
+        .map((customer) => ({
+          visitId: customer.id,
+          bay: customer.bay!,
+          phase:
+            customer.state === 'ENTERING'
+              ? ('arriving' as const)
+              : customer.state === 'LEAVING'
+                ? ('leaving' as const)
+                : ('shopping' as const),
+        }))
+        .sort((a, b) => a.bay - b.bay),
+      transitions: this.transitions.map((entry) => ({ ...entry, point: { ...entry.point } })),
+      missed: this.misses.map((entry) => ({ ...entry })),
+    };
+  }
+
+  private pruneParkingLog(): void {
+    const since = this.state.elapsed - PARKING_LOG_MS;
+    for (const log of [this.transitions, this.misses] as { at: number }[][])
+      while (log.length && (log[0].at <= since || log.length > 256)) log.shift();
+  }
+
+  /**
+   * AP3C-C: the open bay a new visitor takes: the lowest free one not freed in the last
+   * `BAY_TURNOVER_MS`, else the lowest free one.
+   */
+  private freeBay(): number {
+    const used = new Set(this.state.customers.map((customer) => customer.bay));
+    const open = Math.min(PARKING_BAYS, cartCapacity(this.state));
+    let lowest: number | undefined;
+    for (let bay = 0; bay < open; bay++) {
+      if (used.has(bay)) continue;
+      lowest ??= bay;
+      const freed = this.bayFreedAt.get(bay);
+      if (freed === undefined || this.state.elapsed - freed >= BAY_TURNOVER_MS) return bay;
+    }
+    if (lowest !== undefined) return lowest;
+    let bay = 0;
+    while (used.has(bay)) bay++;
+    return bay;
   }
 
   /**
@@ -218,8 +293,12 @@ export class CustomerSystem {
     const limit = shoppersPerStand(this.state);
     const choices = this.state.unlockedProducts.filter((id) => this.shoppersFor(id).length < limit);
     if (this.state.customers.length >= cartCapacity(this.state) || !choices.length) {
+      const reason: MissReason =
+        this.state.customers.length >= cartCapacity(this.state) ? 'parking' : 'stands';
       market.demand.missed = Math.min(Number.MAX_SAFE_INTEGER, market.demand.missed + 1);
-      this.recentMisses.push(this.state.elapsed);
+      this.recentMisses.push({ at: this.state.elapsed, reason });
+      this.misses.push({ missId: market.demand.missed, at: this.state.elapsed, reason });
+      this.pruneParkingLog();
       return;
     }
     market.demand.arrived = Math.min(Number.MAX_SAFE_INTEGER, market.demand.arrived + 1);
@@ -235,9 +314,15 @@ export class CustomerSystem {
     const targetProduct =
       regular?.product ??
       weightedChoice(targets, (product) => preferenceWeight(this.state, product), id)!;
-    const used = new Set(this.state.customers.map((customer) => customer.bay));
-    let bay = 0;
-    while (used.has(bay)) bay++;
+    const bay = this.freeBay();
+    this.transitions.push({
+      kind: 'arrive',
+      visitId: id,
+      bay,
+      at: this.state.elapsed,
+      point: { ...GAME_CONFIG.customerSpawn },
+    });
+    this.pruneParkingLog();
     this.state.customers.push({
       id,
       ...GAME_CONFIG.customerSpawn,
@@ -764,6 +849,17 @@ export class CustomerSystem {
         customer.waitTime = 0;
       } else if (customer.state === 'LEAVING') {
         this.state.customers.splice(this.state.customers.indexOf(customer), 1);
+        if (customer.bay !== undefined && this.state.ap2) {
+          this.bayFreedAt.set(customer.bay, this.state.elapsed);
+          this.transitions.push({
+            kind: 'depart',
+            visitId: customer.id,
+            bay: customer.bay,
+            at: this.state.elapsed,
+            point: { x: customer.x, y: customer.y },
+          });
+          this.pruneParkingLog();
+        }
         this.queueIndices.delete(customer.id);
         this.yielding.delete(customer.id);
         this.blockedElapsed.delete(customer.id);

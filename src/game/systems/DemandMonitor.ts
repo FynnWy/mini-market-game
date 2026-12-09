@@ -104,6 +104,10 @@ export class DemandMonitor {
       demandPerMinute: demandPerMinute(this.state) * (this.state.rush.remainingMs ? 2 : 1),
       arrivalsPerMinute: perMinute(recent.arrived),
       missedPerMinute: perMinute(recent.missed),
+      missedPerMinuteBy: {
+        parking: perMinute(recent.missedBy.parking),
+        stands: perMinute(recent.missedBy.stands),
+      },
       measuredMs: recent.measuredMs,
       totals: { ...market.demand },
       bays: {

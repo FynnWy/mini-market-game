@@ -13,7 +13,8 @@
  * playtest values (decision D6), calibrated with tests/ap2-economy-sim.test.ts.
  */
 import { DEPARTMENTS, departmentOfProduct, departmentOpen, stageOf } from './departmentEconomy';
-import type { GameState, ProductId } from '../types';
+import { PRODUCTS } from './products';
+import type { GameState, ItemCounts, ProductId, Vec2 } from '../types';
 
 export const AP3C_CURVES = {
   demand: {
@@ -165,6 +166,11 @@ export interface DemandView {
   /** Cars that parked and cars that drove past, per minute, measured. */
   arrivalsPerMinute: number;
   missedPerMinute: number;
+  /**
+   * AP3C-C: the drive-pasts split by reason (they add up to `missedPerMinute`). The parking
+   * stage below counts both, as in the measured runs.
+   */
+  missedPerMinuteBy: Record<MissReason, number>;
   measuredMs: number;
   /** Since the market started (saved). */
   totals: { arrived: number; missed: number };
@@ -189,6 +195,77 @@ export interface DemandView {
     /** Share of bays that stayed free (arriving and leaving shoppers hold theirs). */
     demand: { freeBays: number; saturated: boolean };
   };
+}
+
+/**
+ * AP3C-C: why a car drove past. `parking`: every open bay was taken. `stands`: a bay was free,
+ * but every open stand already had as many shoppers as it takes (`shoppersPerStand`).
+ */
+export type MissReason = 'parking' | 'stands';
+
+/**
+ * AP3C-C parking view, read-only (GameEngine.getParkingView). A visit is one car and its
+ * shopper: `visitId` is the shopper's `CustomerData.id`, unique within a session and kept with
+ * the bay in saves. The engine never waits for a car: the shopper appears at `customerSpawn`
+ * the moment the car takes its bay, and the bay is free the moment the shopper leaves at
+ * `customerExit`.
+ */
+export interface ParkingView {
+  /** Bays bought (carts): bays 0 … openBays − 1; bays 24 and up are on the deck. */
+  openBays: number;
+  /** Every visit on the lot now, by bay. */
+  visits: ParkingVisitView[];
+  /** Arrivals and departures of the last `PARKING_LOG_MS` of game time, oldest first. */
+  transitions: ParkingTransition[];
+  /** Cars that drove past in the same time, oldest first: no bay and no shopper. */
+  missed: MissedVisit[];
+}
+
+export interface ParkingVisitView {
+  visitId: number;
+  bay: number;
+  /** `arriving`: walking from the lot into the store (ENTERING); `leaving`: walking back. */
+  phase: 'arriving' | 'shopping' | 'leaving';
+}
+
+export interface ParkingTransition {
+  /** `arrive`: the car took the bay and its shopper appeared; `depart`: the shopper left. */
+  kind: 'arrive' | 'depart';
+  visitId: number;
+  bay: number;
+  /** Game time (`state.elapsed`, ms). */
+  at: number;
+  /** Where the shopper appeared (`customerSpawn`) or left the market (`customerExit`). */
+  point: Vec2;
+}
+
+export interface MissedVisit {
+  /** The drive-past's number since the market opened (`DemandView.totals.missed` after it). */
+  missId: number;
+  at: number;
+  reason: MissReason;
+}
+
+/** AP3C-C: a basket's items in scanning order: product order, one entry per item. */
+export function scanOrder(basket: ItemCounts): ProductId[] {
+  return PRODUCTS.flatMap(({ id }) =>
+    Array.from({ length: Math.max(0, Math.floor(basket[id] ?? 0)) }, () => id),
+  );
+}
+
+/**
+ * AP3C-C: the item (0-based) a lane is scanning once `fraction` (0–1) of the order is done, or
+ * null when only the payment is left. Items come first and take equal shares of the order's
+ * item time, then the fixed order time is the payment. Shares follow the lane's own constants:
+ * the cashier's, or the player's when they work an unstaffed lane alone.
+ */
+export function scanItemIndex(items: number, fraction: number, personal = false): number | null {
+  if (items < 1 || !(fraction >= 0)) return null;
+  const { orderMs, itemMs, personalOrderMs, personalItemMs } = AP3C_CURVES.checkout;
+  const [order, item] = personal ? [personalOrderMs, personalItemMs] : [orderMs, itemMs];
+  const itemShare = (item * items) / (order + item * items);
+  if (fraction >= itemShare) return null;
+  return Math.min(items - 1, Math.floor((fraction / itemShare) * items));
 }
 
 /**

@@ -40,7 +40,7 @@ import { SecuritySystem } from './SecuritySystem';
 import { RushHourSystem } from './RushHourSystem';
 import { PatienceSystem } from './PatienceSystem';
 import { DemandMonitor } from './DemandMonitor';
-import type { DemandView } from '../data/demandEconomy';
+import type { DemandView, ParkingView } from '../data/demandEconomy';
 import { CareerSystem } from './CareerSystem';
 import { PurchasePadSystem } from './PurchasePadSystem';
 import { DepartmentSystem } from './DepartmentSystem';
@@ -257,6 +257,14 @@ export class GameEngine {
    */
   getDemandView(): DemandView | null {
     return this.demand.view();
+  }
+  /**
+   * AP2 (AP3C-C): the parking lot for the renderer: visits by bay (visit id = shopper id), the
+   * last seconds' arrivals and departures with time and handover point, and drive-pasts with
+   * their reason. Null outside AP2 markets. Read-only; the engine never waits for a car.
+   */
+  getParkingView(): ParkingView | null {
+    return this.state.ap2 ? this.customers.parkingView() : null;
   }
   /** Income per minute of booked sales (IncomeMeter.ts); read-only, every economy. */
   getIncomeRate(): IncomeRateView {

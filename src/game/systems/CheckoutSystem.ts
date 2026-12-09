@@ -7,6 +7,8 @@ import {
   extraLaneCost,
   laneScanMs,
   personalScanMs,
+  scanItemIndex,
+  scanOrder,
 } from '../data/demandEconomy';
 import {
   CHECKOUT_LANES,
@@ -17,7 +19,7 @@ import {
   type CheckoutLaneSpots,
 } from '../data/layout';
 import { PRODUCTS, emptyItems } from '../data/products';
-import type { CustomerData, CustomerState, GameEvent, GameState } from '../types';
+import type { CustomerData, CustomerState, GameEvent, GameState, ProductId } from '../types';
 import { distance, laneShoppers, orderedQueue } from './CustomerSystem';
 import { EconomySystem } from './EconomySystem';
 import {
@@ -54,6 +56,21 @@ export interface CheckoutLaneOffer {
   playerLevel: number;
   available: boolean;
   reason?: string;
+  /** AP3C-C: where the lane is offered (layout `CheckoutLaneSpots.offer`). */
+  position: { x: number; y: number };
+}
+
+/**
+ * AP3C-C: the item a lane is scanning (`scanOrder`, `scanItemIndex`). The engine scans an
+ * order as one timed task; this names the item that part of the order belongs to.
+ */
+export interface CheckoutScanItem {
+  product: ProductId;
+  /** 0-based position in the order, of `count` items. */
+  index: number;
+  count: number;
+  /** Game time (`state.elapsed`, ms) this item's scan began. */
+  startedAt: number;
 }
 
 /** What one checkout lane is doing now (AP3C view, read-only). */
@@ -71,6 +88,8 @@ export interface CheckoutLaneView {
   servingCustomerId: number | null;
   /** Share of the current order scanned, 0–1. */
   progress: number;
+  /** AP3C-C: the item being scanned now; null while idle and while the order is paid. */
+  item: CheckoutScanItem | null;
   /** Shoppers who wait for this lane: the snake for lane 1, the lane's own spots otherwise. */
   waiting: number;
   /** Of those, shoppers standing in line now (not walking up, not being scanned). */
@@ -95,6 +114,11 @@ export class CheckoutSystem {
   private readonly laneProgress = new Map<number, number>();
   /** The shopper whose order a lane is scanning; progress never passes to another shopper. */
   private readonly laneCustomer = new Map<number, number>();
+  /** AP3C-C: when each lane began scanning its current item (transient). */
+  private readonly laneItem = new Map<
+    number,
+    { customerId: number; index: number; startedAt: number }
+  >();
 
   update(deltaMs: number): void {
     if (this.state.ap2) {
@@ -324,6 +348,7 @@ export class CheckoutSystem {
     if (!onBelt) {
       this.setProgress(lane.id, 0);
       this.laneCustomer.delete(lane.id);
+      this.laneItem.delete(lane.id);
       if (customer?.state === payingState) customer.state = queueState;
       return;
     }
@@ -340,6 +365,7 @@ export class CheckoutSystem {
     const amount = basketValue + tip;
     if (!this.economy.canDeposit(lane.cash, amount)) {
       this.setProgress(lane.id, 0);
+      this.laneItem.delete(lane.id);
       if (customer.state === payingState) customer.state = queueState;
       return;
     }
@@ -352,6 +378,7 @@ export class CheckoutSystem {
     const progress = Math.min(reference, this.progressOf(lane.id) + (deltaMs * reference) / ms);
     // Whole-step durations should finish on their last step despite float rounding.
     this.setProgress(lane.id, progress > reference - 1e-6 ? reference : progress);
+    this.trackItem(lane.id, customer, this.progressOf(lane.id) / reference, !staffed);
     if (!ready || this.progressOf(lane.id) < reference) return;
     const stackBefore = this.state.cashStacks[lane.cash].amount;
     if (!this.economy.deposit(lane.cash, amount, tip)) return;
@@ -376,6 +403,7 @@ export class CheckoutSystem {
     this.state.tutorialStep = Math.max(this.state.tutorialStep, 5);
     this.setProgress(lane.id, 0);
     this.laneCustomer.delete(lane.id);
+    this.laneItem.delete(lane.id);
     customer.state = 'LEAVING';
     delete customer.lane;
     customer.waitTime = 0;
@@ -410,12 +438,14 @@ export class CheckoutSystem {
           : shortfall > 0
             ? `Need ${formatMoney(shortfall)} more`
             : undefined;
+    const lane = checkoutLaneSpots((3 + index) as CheckoutLaneId);
     return {
-      lane: (3 + index) as CheckoutLaneId,
+      lane: lane.id,
       cost,
       playerLevel: level,
       available: reason === undefined,
       ...(reason ? { reason } : {}),
+      position: { ...(lane.offer ?? lane.counter) },
     };
   }
 
@@ -449,11 +479,52 @@ export class CheckoutSystem {
         playerServing: distance(this.state.player, lane.cashier) <= GAME_CONFIG.interactionRadius,
         servingCustomerId: serving,
         progress: reference > 0 ? Math.min(1, progress / reference) : 0,
+        item:
+          reference > 0
+            ? this.scanItem(lane.id, serving, progress / reference, first && !this.state.cashier)
+            : null,
         waiting: shoppers.filter((customer) => customer.id !== serving).length,
         queued: shoppers.filter((customer) => customer.id !== serving && standing(customer)).length,
         inLine: this.lineOf(lane, shoppers, serving).length,
       };
     });
+  }
+
+  /** AP3C-C: records when a lane's scan moves on to the next item of the order. */
+  private trackItem(
+    lane: CheckoutLaneId,
+    customer: CustomerData,
+    fraction: number,
+    personal: boolean,
+  ): void {
+    const index = scanItemIndex(scanOrder(customer.basket).length, fraction, personal);
+    const current = this.laneItem.get(lane);
+    if (index === null || (current?.customerId === customer.id && current.index === index)) return;
+    this.laneItem.set(lane, { customerId: customer.id, index, startedAt: this.state.elapsed });
+  }
+
+  private scanItem(
+    lane: CheckoutLaneId,
+    serving: number | null,
+    fraction: number,
+    personal: boolean,
+  ): CheckoutScanItem | null {
+    const customer =
+      serving === null ? undefined : this.state.customers.find((entry) => entry.id === serving);
+    if (!customer) return null;
+    const order = scanOrder(customer.basket);
+    const index = scanItemIndex(order.length, fraction, personal);
+    if (index === null) return null;
+    const tracked = this.laneItem.get(lane);
+    return {
+      product: order[index],
+      index,
+      count: order.length,
+      startedAt:
+        tracked?.customerId === serving && tracked.index === index
+          ? tracked.startedAt
+          : this.state.elapsed,
+    };
   }
 
   /** Ids of the shoppers in a lane's line now, every lane (see `CheckoutLaneView.inLine`). */

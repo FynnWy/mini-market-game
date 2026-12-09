@@ -524,6 +524,12 @@ export interface CheckoutLaneSpots {
   next: readonly Vec2[];
   /** The cash pile the lane books into. */
   cash: 'store' | 'second';
+  /**
+   * AP3C-C, lanes 3 and 4: where the lane is offered for sale while it is closed (the
+   * renderer's purchase pad; `CheckoutLaneOffer.position`). South of the lane's cash pile, past
+   * the end of the line the lane will have.
+   */
+  offer?: Vec2;
 }
 
 /**
@@ -565,6 +571,7 @@ export const CHECKOUT_LANES: readonly CheckoutLaneSpots[] = [
       { x: 1903, y: 1067 },
     ],
     cash: 'second',
+    offer: { x: 1925, y: 1068 },
   },
   {
     id: 4,
@@ -578,6 +585,7 @@ export const CHECKOUT_LANES: readonly CheckoutLaneSpots[] = [
       { x: 1583, y: 1067 },
     ],
     cash: 'store',
+    offer: { x: 1605, y: 1068 },
   },
 ];
 
@@ -598,9 +606,11 @@ export function openCheckoutLanes(state: LayoutState): CheckoutLaneSpots[] {
 
 /**
  * The west parking lot (§6.1): a ground lot of two rows of 12 bays facing a central aisle, and
- * a deck above it with two rows of 13 for bays 25–50. Visitors take the free bay with the lowest index, nearest the
- * footpath first. Shoppers still arrive at and leave from the existing promenade points, which
- * lie at the lot's footpath; the lot is data for the renderer and draws no solids.
+ * a deck above it with two rows of 13 for bays 25–50. Visitors take the free bay with the
+ * lowest index, nearest the footpath first, passing over bays freed in the last few seconds
+ * while another is free (CustomerSystem, `BAY_TURNOVER_MS`). Shoppers still arrive at and leave
+ * from the existing promenade points, which lie at the lot's footpath; the lot is data for the
+ * renderer and draws no solids.
  */
 export const PARKING_LOT = {
   /** Footprint of the ground lot (to y 1760) and the deck (one row longer). */
@@ -615,6 +625,11 @@ export const PARKING_LOT = {
   footpath: { x: -640, y: 1150 },
   /** Cars enter and leave from the drive-through road along the aisle. */
   access: { x: -640, y: 2400 },
+  /**
+   * AP3C-C: the straight ramp to the deck on the aisle axis, from its foot on the access road
+   * to the deck's south edge (`area.bottom`). Drawn once a deck bay (index ≥ 24) is open.
+   */
+  deckRamp: { entrance: { x: -640, y: 2015 }, deck: { x: -640, y: 1810 } },
 } as const;
 /** Bays in the lot: the most visitors a market can hold (GAME_CONFIG.customerMax). */
 export const PARKING_BAYS = (PARKING_LOT.groundRow + PARKING_LOT.deckRow) * 2;
