@@ -1,5 +1,6 @@
 /**
- * AP4G-A: to-scale floor-plan diagrams (SVG) of layout 8 and the proposal, one panel per stage.
+ * AP4G-A: to-scale floor-plan diagrams (SVG) of layout 8 and the candidate plans, one panel per
+ * stage.
  * World units are drawn at `scale` pixels each; every panel shows the same world window.
  */
 import type { Rect } from '../../src/game/data/worldLayout';
@@ -132,6 +133,7 @@ export function svgPanels(
     ['#e3ebf4', 'office'],
     ['#4a4a4a', 'wall'],
     ['#2f3b4a', 'checkout counter'],
+    ['#7a4b2a', 'bake station / oven'],
     ['#3b6fb6', 'snake slots'],
     ['#8a5a2b', 'pallet places'],
     ['#2e9e4f', 'doors'],

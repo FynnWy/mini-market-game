@@ -8,6 +8,7 @@
 import { AP4_ECONOMY, type WaitCause } from '../../src/game/data/ap4Economy';
 import { AP3C_CURVES, type MissReason } from '../../src/game/data/demandEconomy';
 import { PRODUCTS } from '../../src/game/data/products';
+import type { ProductDefinition } from '../../src/game/types';
 import { UPGRADES, cartCapacity } from '../../src/game/data/upgrades';
 import { isInQueue, orderedQueue } from '../../src/game/systems/CustomerSystem';
 import type { GameEngine } from '../../src/game/systems/GameEngine';
@@ -33,6 +34,10 @@ export interface Window {
   bays: number;
   snakeMax: number;
   limiting: Record<string, number>;
+  /** Samples with a shopper waiting at an empty stand; staffed-lane samples and scanning ones. */
+  waitEmpty: number;
+  laneSamples: number;
+  laneScanning: number;
 }
 const emptyWindow = (): Window => ({
   orders: 0,
@@ -50,6 +55,9 @@ const emptyWindow = (): Window => ({
   bays: 0,
   snakeMax: 0,
   limiting: {},
+  waitEmpty: 0,
+  laneSamples: 0,
+  laneScanning: 0,
 });
 
 /** Per-step probe; `windowMs` splits the run (0: one window). */
@@ -129,7 +137,11 @@ export class DensityProbe {
     for (const lane of this.engine.getCheckoutLaneViews()) {
       if (!lane.staffed) continue;
       this.laneSamples++;
-      if (lane.servingCustomerId !== null) this.laneScanning++;
+      window.laneSamples++;
+      if (lane.servingCustomerId !== null) {
+        this.laneScanning++;
+        window.laneScanning++;
+      }
     }
     for (const view of this.engine.getDepartmentViews())
       for (const stand of view.stands) {
@@ -146,14 +158,26 @@ export class DensityProbe {
           state.shelves[id] === 0 &&
           state.customers.some((c) => c.state === 'WAITING_FOR_PRODUCT' && c.targetProduct === id),
       )
-    )
+    ) {
       this.waitEmpty++;
+      window.waitEmpty++;
+    }
   }
 
   total(from = 0, to = this.windows.length): Window & { minutes: number } {
     const sum = emptyWindow();
     for (const window of this.windows.slice(from, to)) {
-      for (const key of ['orders', 'items', 'revenue', 'tips', 'arrived', 'samples'] as const)
+      for (const key of [
+        'orders',
+        'items',
+        'revenue',
+        'tips',
+        'arrived',
+        'samples',
+        'waitEmpty',
+        'laneSamples',
+        'laneScanning',
+      ] as const)
         sum[key] += window[key];
       for (const key of ['visitors', 'inHall', 'atStands', 'inLines', 'bays'] as const)
         sum[key] += window[key];
@@ -198,6 +222,11 @@ export function summarize(probe: DensityProbe, from = 0, to?: number) {
     bays: avg(t.bays),
     snakeMax: t.snakeMax,
     limiting,
+    /** Mean seconds in a checkout line and in the market per paid order (Little's law). */
+    lineSeconds: t.orders ? (avg(t.inLines) / per(t.orders)) * 60 : 0,
+    visitSeconds: t.orders ? (avg(t.visitors) / per(t.orders)) * 60 : 0,
+    windowScanning: t.laneSamples ? t.laneScanning / t.laneSamples : Number.NaN,
+    windowWaitEmpty: t.samples ? t.waitEmpty / t.samples : 0,
     laneScanning: probe.laneSamples ? probe.laneScanning / probe.laneSamples : 0,
     sellerBusy: probe.sellerSamples ? probe.sellerBusy / probe.sellerSamples : 0,
     workerBusy: probe.workerSamples ? probe.workerBusy / probe.workerSamples : 0,
@@ -226,6 +255,26 @@ export interface DensityVariant {
   bays?: Partial<Mutable<typeof AP3C_CURVES.bays>>;
   demandBase?: number;
   checkout?: Partial<Mutable<typeof AP3C_CURVES.checkout>>;
+  /**
+   * Base sale prices × this factor (price correction). In the engine, department upgrade costs
+   * (quality, sellers, speed) follow the primary product's base price, so they rise with it;
+   * capacity, expansion and AP4 staff prices do not.
+   */
+  priceFactor?: number;
+  /** Staged introduction: from a store expansion level on, these values replace the run's. */
+  stages?: Array<{ expansion: number } & DensityStage>;
+}
+export type DensityStage = Pick<DensityVariant, 'basket' | 'bays' | 'demandBase' | 'checkout'>;
+
+/** Applies the last stage whose expansion level the store has reached (stages only add). */
+export function applyStage(variant: DensityVariant, expansion: number): void {
+  for (const stage of variant.stages ?? []) {
+    if (stage.expansion > expansion) continue;
+    Object.assign(curves.basket, stage.basket ?? {});
+    Object.assign(curves.bays, stage.bays ?? {});
+    if (stage.demandBase !== undefined) curves.demand.base = stage.demandBase;
+    Object.assign(curves.checkout, stage.checkout ?? {});
+  }
 }
 
 export interface GateVariant {
@@ -246,6 +295,12 @@ export interface GateVariant {
   stockWorkers?: Partial<Mutable<typeof AP4_ECONOMY.stockWorkers>>;
   laneMinutes?: number;
   capacityMinutes?: number;
+  /**
+   * Office purchase proxy: the accountant stays locked until the bot has paid this many income
+   * minutes (AP3C income scale at its player level) once the gate (player level, expansion) is
+   * open. There is no office upgrade in the engine: this only charges its candidate price.
+   */
+  officeProxy?: { minutes: number; level: number; expansion: number };
 }
 
 function snapshot<T extends object>(value: T): T {
@@ -262,6 +317,7 @@ export function withVariant<T>(variant: DensityVariant & GateVariant, body: () =
     capacity: snapshot(curves.capacityPrice),
     staff: snapshot(economy.staff),
     stockWorkers: snapshot(economy.stockWorkers),
+    prices: PRODUCTS.map((product) => product.sellingPrice),
     upgrades: new Map(
       Object.keys(variant.upgrades ?? {}).map((id) => {
         const upgrade = UPGRADES.find((entry) => entry.id === id)!;
@@ -285,6 +341,11 @@ export function withVariant<T>(variant: DensityVariant & GateVariant, body: () =
   Object.assign(economy.stockWorkers, variant.stockWorkers ?? {});
   if (variant.laneMinutes !== undefined) curves.capacityPrice.laneMinutes = variant.laneMinutes;
   if (variant.capacityMinutes !== undefined) curves.capacityPrice.minutes = variant.capacityMinutes;
+  if (variant.priceFactor !== undefined)
+    for (const product of PRODUCTS)
+      (product as Mutable<ProductDefinition>).sellingPrice = Math.round(
+        product.sellingPrice * variant.priceFactor,
+      );
   for (const [id, change] of Object.entries(variant.upgrades ?? {})) {
     const upgrade = UPGRADES.find((entry) => entry.id === id)! as unknown as Record<
       string,
@@ -302,6 +363,9 @@ export function withVariant<T>(variant: DensityVariant & GateVariant, body: () =
     Object.assign(curves.capacityPrice, saved.capacity);
     Object.assign(economy.staff, saved.staff);
     Object.assign(economy.stockWorkers, saved.stockWorkers);
+    PRODUCTS.forEach((product, index) => {
+      (product as Mutable<ProductDefinition>).sellingPrice = saved.prices[index];
+    });
     for (const [upgrade, fields] of saved.upgrades)
       Object.assign(upgrade as unknown as Record<string, unknown>, fields);
   }

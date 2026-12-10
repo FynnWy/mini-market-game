@@ -1,6 +1,7 @@
 /**
- * AP4G-A measurements (docs/AP4G_PRODUCT_QUALITY.md, AP4G-A): an audit of layout 8 and of the
- * AP4 economy on the production engine, plus the proposed compact layout as isolated data.
+ * AP4G-A / AP4G-A2 layout measurements (docs/AP4G_PRODUCT_QUALITY.md, AP4G-A): an audit of
+ * layout 8 on the production engine, and the candidate plans of tests/ap4ga/proposal.ts as
+ * isolated data with the engine's wall rule and route search.
  * Nothing in src/ is changed; variants are set on the exported curve objects for one run and
  * restored afterwards.
  *
@@ -52,13 +53,17 @@ import { createInitialState } from '../src/game/systems/SaveSystem';
 import type { Rect } from '../src/game/data/worldLayout';
 import type { GameState, ProductId, UpgradeId, Vec2 } from '../src/game/types';
 import {
-  PROPOSAL,
-  proposalAudit,
-  proposalPick,
-  proposalProblems,
-  proposalRoute,
-  proposalStage,
-  type ProposalStageId,
+  PLAN_A,
+  PLAN_B2,
+  PLAN_D,
+  PLANS,
+  halfOf,
+  planAudit,
+  planProblems,
+  planRoute,
+  planStage,
+  standSolid,
+  type Plan,
   type ProposalState,
 } from './ap4ga/proposal';
 import { svgPanels, type Panel, type Shape } from './ap4ga/svg';
@@ -87,7 +92,7 @@ const mean = (values: number[]) =>
 
 /** Layout-8 stages: the purchases of a typical opening order (bot runs, AP4D/E). */
 export const LAYOUT8_STAGES: Array<{
-  id: ProposalStageId;
+  id: string;
   title: string;
   upgrades: Partial<Record<UpgradeId, number>>;
 }> = [
@@ -219,7 +224,7 @@ export function layout8Audit(state: GameState) {
 }
 
 describe.skipIf(!REPORT)('AP4G-A measurements (opt-in)', () => {
-  it('layout 8 and the proposal: floor and routes by stage', () => {
+  it('layout 8 and the plans: floor, routes, queue and clearance by stage', () => {
     out('# AP4G-A measurements');
     out();
     out(
@@ -249,10 +254,10 @@ describe.skipIf(!REPORT)('AP4G-A measurements (opt-in)', () => {
       `Office building (present from the start): ${k(800 * 860)} units² at x ${OFFICE.bounds.left + shift} … ${OFFICE.bounds.right + shift}, y ${OFFICE.bounds.top} … ${OFFICE.bounds.bottom}, outside the hall (four rooms ${k(office)}). Its door on the hall's west wall (x ${AP4_HALL.left}) opens with the market wing; before that the way in runs outdoors.`,
     );
     out();
-    out('## Proposal by stage (same purchases, same measures)');
+    out('## Plan A (PR #40 draft) by stage (same purchases, same measures)');
     out();
     out(
-      'The office annex is bought late in the proposal: it appears in the last row only. Queue slots off the floor counts snake slots the stage can need (15 before expansion 1, 50 after) that do not lie on open floor; it must be 0.',
+      'The office annex is bought late in plan A: it appears in the last row only. Queue slots off the floor counts snake slots the stage can need (15 before expansion 1, 50 after) that do not lie on open floor; it must be 0.',
     );
     out();
     out(
@@ -273,30 +278,196 @@ describe.skipIf(!REPORT)('AP4G-A measurements (opt-in)', () => {
     ];
     const problems: string[] = [];
     for (const { title, state } of proposalStates) {
-      const audit = proposalAudit(state);
-      problems.push(...proposalProblems(state).map((problem) => `${title}: ${problem}`));
+      const audit = planAudit(PLAN_A, state);
+      const cash = planRoute(
+        planStage(PLAN_A, state).solids.manager,
+        staffSpotOf(PLAN_A, 'tomato'),
+        GAME_CONFIG.storeCash,
+      );
       out(
-        `| ${title} | ${audit.listed} | ${k(audit.hall)} | ${k(audit.receiving)} | ${k(audit.salesFloor)} | ${k(audit.free)} (${Math.round((audit.free / audit.salesFloor) * 100)} %) | ${k(audit.perStand)} | ${Math.round(audit.supply)} / ${Math.round(audit.supplyMax)} | ${Math.round(audit.shopping)} | ${Math.round(audit.leave)} | ${Math.round(audit.cash)} | ${audit.toVault === null ? '—' : Math.round(audit.toVault)} | ${audit.office ? k(audit.office) : '—'} | ${audit.queueOutside} |`,
+        `| ${title} | ${audit.listed} | ${k(audit.hall)} | ${k(audit.receiving)} | ${k(audit.salesFloor)} | ${k(audit.free)} (${Math.round((audit.free / audit.salesFloor) * 100)} %) | ${k(audit.hall / Math.max(1, audit.listed))} | ${Math.round(audit.supply)} / ${Math.round(audit.supplyMax)} | ${Math.round(audit.shopping)} | ${Math.round(audit.leave)} | ${Math.round(cash)} | ${audit.toVault === null ? '—' : Math.round(audit.toVault)} | ${audit.office ? k(audit.office) : '—'} | ${audit.queueOutside} |`,
       );
     }
     out();
-    out(`Consistency problems: ${problems.length ? problems.join('; ') : 'none'}.`);
+    out('## Plan A against layout 8');
     out();
-    out('## Proposal against layout 8');
-    out();
-    out('| Stage | Hall: layout 8 → proposal | Supply mean | Shopping | Cash walk |');
+    out('| Stage | Hall: layout 8 → plan A | Supply mean | Shopping | Cash walk |');
     out('| --- | ---: | ---: | ---: | ---: |');
     for (const stage of LAYOUT8_STAGES) {
       const before = layout8Audit(layout8State(stage.upgrades));
-      const after = proposalAudit(proposalStateOf(stage.upgrades, false));
+      const state = proposalStateOf(stage.upgrades, false);
+      const after = planAudit(PLAN_A, state);
+      const cash = planRoute(
+        planStage(PLAN_A, state).solids.manager,
+        staffSpotOf(PLAN_A, 'tomato'),
+        GAME_CONFIG.storeCash,
+      );
       const ratio = (a: number, b: number) =>
         `${Math.round(a)} → ${Math.round(b)} (${(b / a).toFixed(2)}×)`;
       out(
-        `| ${stage.title} | ${k(before.hall)} → ${k(after.hall)} (${(after.hall / before.hall).toFixed(2)}×) | ${ratio(before.supply, after.supply)} | ${ratio(before.shopping, after.shopping)} | ${ratio(before.cash, after.cash)} |`,
+        `| ${stage.title} | ${k(before.hall)} → ${k(after.hall)} (${(after.hall / before.hall).toFixed(2)}×) | ${ratio(before.supply, after.supply)} | ${ratio(before.shopping, after.shopping)} | ${ratio(before.cash, cash)} |`,
       );
     }
     out();
-    // The route search of the proposal is Navigation's: on layout 8's solids it must agree.
+
+    // ------------------------------------------------------------------------------------------
+    out('## AP4G-A2: plan variants');
+    out();
+    out(
+      'Plans (coordinates in `tests/ap4ga/proposal.ts`): ' +
+        PLANS.map((plan) => `**${plan.title}**`).join('; ') +
+        '. The bake station is inside the bread stand or bakery counter in every plan (layout 8: its own solid).',
+    );
+    out();
+    out(
+      'Stages follow the purchase order of the AP4D/E bot runs, with expansion 3, the bakery and the second checkout as separate steps (the A5 candidate puts the second checkout after expansion 4).',
+    );
+    out();
+    out('### Floor added by each purchase');
+    out();
+    out(
+      'Hall plus receiving plus office, in purchase order. Only purchases that add floor are listed. "Largest step" is the biggest single addition; "expansion 3 step" is the floor that expansion 3 itself adds.',
+    );
+    out();
+    out('| Plan | Steps | Largest step | Expansion 3 step | Final (with office) |');
+    out('| --- | --- | ---: | ---: | ---: |');
+    const layout8Steps = purchaseSteps((upgrades, office) => {
+      const audit = layout8Audit(layout8State(upgrades));
+      return audit.hall + (office ? 800 * 860 : 0);
+    }, true);
+    out(
+      `| Layout 8 (office from the start, 688k) | ${layout8Steps.text} | ${k(layout8Steps.largest)} | ${k(layout8Steps.expansion3)} | ${k(layout8Steps.final)} |`,
+    );
+    for (const plan of PLANS) {
+      const steps = purchaseSteps((upgrades, office) => {
+        const audit = planAudit(plan, stateOf(upgrades, office));
+        return audit.hall + audit.office;
+      });
+      out(
+        `| ${plan.id} | ${steps.text} | ${k(steps.largest)} | ${k(steps.expansion3)} | ${k(steps.final)} |`,
+      );
+    }
+    out();
+    out('### Hall by stage (prepared empty product places in brackets)');
+    out();
+    out(`| Plan | ${REFINED_STAGES.map((stage) => stage.short).join(' | ')} |`);
+    out(`| --- |${REFINED_STAGES.map(() => ' ---: |').join('')}`);
+    out(
+      `| Layout 8 | ${REFINED_STAGES.map((stage) => k(layout8Audit(layout8State(stage.upgrades)).hall)).join(' | ')} |`,
+    );
+    for (const plan of PLANS)
+      out(
+        `| ${plan.id} | ${REFINED_STAGES.map((stage) => {
+          const audit = planAudit(plan, stateOf(stage.upgrades, stage.office));
+          return `${k(audit.hall)} (${audit.emptyPlaces})`;
+        }).join(' | ')} |`,
+      );
+    out();
+    out('### Shopper walk by stage (mean over listed stands: entrance → stand → snake head)');
+    out();
+    out(`| Plan | ${REFINED_STAGES.map((stage) => stage.short).join(' | ')} |`);
+    out(`| --- |${REFINED_STAGES.map(() => ' ---: |').join('')}`);
+    out(
+      `| Layout 8 | ${REFINED_STAGES.map((stage) => Math.round(layout8Audit(layout8State(stage.upgrades)).shopping)).join(' | ')} |`,
+    );
+    for (const plan of PLANS)
+      out(
+        `| ${plan.id} | ${REFINED_STAGES.map((stage) => Math.round(planAudit(plan, stateOf(stage.upgrades, stage.office)).shopping)).join(' | ')} |`,
+      );
+    out();
+    out('### Supply walk by stage (mean over listed stands: pallet → staff spot)');
+    out();
+    out(`| Plan | ${REFINED_STAGES.map((stage) => stage.short).join(' | ')} |`);
+    out(`| --- |${REFINED_STAGES.map(() => ' ---: |').join('')}`);
+    out(
+      `| Layout 8 | ${REFINED_STAGES.map((stage) => Math.round(layout8Audit(layout8State(stage.upgrades)).supply)).join(' | ')} |`,
+    );
+    for (const plan of PLANS)
+      out(
+        `| ${plan.id} | ${REFINED_STAGES.map((stage) => Math.round(planAudit(plan, stateOf(stage.upgrades, stage.office)).supply)).join(' | ')} |`,
+      );
+    out();
+    out('### Full store (all 15 products, second checkout, office)');
+    out();
+    out(
+      "Loop: the player's opening loop pallet → tomato stand → till → cash pile → pallet (start stage). Checkout block: front block, queue hall and east wing. Snake pairs too close: pairs of the 50 slots closer than 38 (next in line) or 50 (side by side; AP4G-B figures span 0.46 m). Front aisle: the smallest depth in front of a stand down to the next solid or snake slot (pocket row and a passing figure need 100). Narrow routes: measured routes (supply, shopper, loop) that pass a gap narrower than a figure (50), with the narrowest gap.",
+    );
+    out();
+    out(
+      '| Plan | Hall | Office | Free sales floor | Supply mean / max | Shopping mean / max | Leave | Loop | Vault walk | Checkout block | Snake pairs too close | Front aisle (min) | Narrow routes (narrowest) |',
+    );
+    out(
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    );
+    const final = REFINED_STAGES.at(-1)!;
+    for (const plan of PLANS) {
+      const state = stateOf(final.upgrades, true);
+      const audit = planAudit(plan, state);
+      const start = planAudit(plan, stateOf({}, false));
+      const stage = planStage(plan, state);
+      const block = stage.modules
+        .filter((module) => ['front', 'queue', 'checkouts'].includes(module.id))
+        .reduce((total, module) => total + module.rects.reduce((s2, r) => s2 + area(r), 0), 0);
+      const aisle = REFINED_STAGES.slice(1).reduce(
+        (min, s2) => Math.min(min, planAudit(plan, stateOf(s2.upgrades, s2.office)).frontAisle),
+        Infinity,
+      );
+      const narrow = REFINED_STAGES.map((s2) => planAudit(plan, stateOf(s2.upgrades, s2.office)));
+      const narrowCount = Math.max(...narrow.map((a) => a.narrowRoutes));
+      const narrowest = narrow.reduce<number | null>(
+        (min, a) =>
+          a.narrowest === null ? min : min === null ? a.narrowest : Math.min(min, a.narrowest),
+        null,
+      );
+      out(
+        `| ${plan.id} | ${k(audit.hall)} | ${k(audit.office)} | ${Math.round((audit.free / audit.salesFloor) * 100)} % | ${Math.round(audit.supply)} / ${Math.round(audit.supplyMax)} | ${Math.round(audit.shopping)} / ${Math.round(audit.shoppingMax)} | ${Math.round(audit.leave)} | ${Math.round(start.loop)} | ${Math.round(audit.toVault ?? 0)} | ${k(block)} | ${audit.queueTight} | ${aisle} | ${narrowCount ? `${narrowCount} (${narrowest})` : '0'} |`,
+      );
+      for (const s2 of REFINED_STAGES)
+        problems.push(
+          ...planProblems(plan, stateOf(s2.upgrades, s2.office)).map(
+            (problem) => `${plan.id}, ${s2.short}: ${problem}`,
+          ),
+        );
+    }
+    out();
+    out('### Cash collection round (full store, from the lane 1 till)');
+    out();
+    out(
+      "Piles: till → cash pile 1 → cash pile 2 → till, the player's round without an accountant. Vault: till → vault collection point → till, the player's round once the accountant consolidates both piles in the vault. Manager routes.",
+    );
+    out();
+    out('| Plan | Piles round | Vault round | Vault / piles |');
+    out('| --- | ---: | ---: | ---: |');
+    const till: Vec2 = { x: 1560, y: 880 };
+    const piles = [till, GAME_CONFIG.storeCash, GAME_CONFIG.secondCash, till];
+    const round = (route: (a: Vec2, b: Vec2) => number, points: Vec2[]) =>
+      points.slice(1).reduce((sum, point, index) => sum + route(points[index]!, point), 0);
+    const l8 = layout8State(LAYOUT8_STAGES.at(-1)!.upgrades);
+    const l8Route = (a: Vec2, b: Vec2) => len(a, walkRoute(l8, a, b, 'manager'));
+    const l8Piles = round(l8Route, piles);
+    const l8Vault = round(l8Route, [till, officeAt(l8).vaultCollect, till]);
+    out(
+      `| Layout 8 | ${Math.round(l8Piles)} | ${Math.round(l8Vault)} | ${(l8Vault / l8Piles).toFixed(2)}× |`,
+    );
+    for (const plan of PLANS) {
+      const solids = planStage(plan, stateOf(final.upgrades, true)).solids.manager;
+      const route = (a: Vec2, b: Vec2) => planRoute(solids, a, b);
+      const pilesRound = round(route, piles);
+      const vaultRound = round(route, [till, plan.vaultCollect, till]);
+      out(
+        `| ${plan.id} | ${Math.round(pilesRound)} | ${Math.round(vaultRound)} | ${(vaultRound / pilesRound).toFixed(2)}× |`,
+      );
+    }
+    out();
+    out(
+      'Stand footprints: engine stand 156 × 88 (A, A1, B, B2); AP4G-B department counter 270 × 150 in two product sections of 135 × 150, bakery counter 280 × 180 with its oven (C, D). AP4G-B prototype solids for comparison: produce display 291 × 195 with floor crates, bakery 286 × 176 (developed 329 × 176 plus a rear shelf), register with belt 168 × 259.',
+    );
+    out();
+    out(
+      `Consistency problems (every plan and stage above): ${problems.length ? problems.join('; ') : 'none'}.`,
+    );
+    out();
+    // The route search of the plans is Navigation's: on layout 8's solids it must agree.
     const check = layout8State(LAYOUT8_STAGES.at(-1)!.upgrades);
     let worst = 0;
     for (const id of check.unlockedProducts) {
@@ -304,11 +475,11 @@ describe.skipIf(!REPORT)('AP4G-A measurements (opt-in)', () => {
         AP4_PICKS[id],
         walkRoute(check, AP4_PICKS[id], standSpot(check, id), 'manager'),
       );
-      const ours = proposalRoute(layoutSolids(check, 'staff'), AP4_PICKS[id], standSpot(check, id));
+      const ours = planRoute(layoutSolids(check, 'staff'), AP4_PICKS[id], standSpot(check, id));
       worst = Math.max(worst, Math.abs(engine - ours));
     }
     out(
-      `Route search check: on layout 8 (expansion 4) the proposal's route search and the engine's walkRoute differ by at most ${worst.toFixed(1)} units over the 15 supply routes.`,
+      `Route search check: on layout 8 (expansion 4) the plans' route search and the engine's walkRoute differ by at most ${worst.toFixed(1)} units over the 15 supply routes.`,
     );
     out();
     expect(problems).toEqual([]);
@@ -329,8 +500,8 @@ describe.skipIf(!REPORT)('AP4G-A measurements (opt-in)', () => {
       writeFileSync(
         `${dir}/proposal-stages.svg`,
         svgPanels(
-          'Proposal (layout 9 draft): floor by stage',
-          proposalStates.slice(0, 6).map(({ title, state }) => proposalPanel(title, state)),
+          'Plan A (PR #40 draft): floor by stage',
+          proposalStates.slice(0, 6).map(({ title, state }) => planPanel(PLAN_A, title, state)),
           window,
           0.2,
         ),
@@ -338,24 +509,124 @@ describe.skipIf(!REPORT)('AP4G-A measurements (opt-in)', () => {
       writeFileSync(
         `${dir}/proposal-final.svg`,
         svgPanels(
-          'Proposal: all 15 products, second checkout and office annex',
-          [proposalPanel(proposalStates.at(-1)!.title, proposalStates.at(-1)!.state)],
+          'Plan A: all 15 products, second checkout and office annex',
+          [planPanel(PLAN_A, proposalStates.at(-1)!.title, proposalStates.at(-1)!.state)],
           { left: 240, right: 2140, top: 260, bottom: 1120 },
           0.5,
           1,
         ),
       );
+      const wide = { left: -140, right: 2220, top: 160, bottom: 1120 };
+      writeFileSync(
+        `${dir}/plans-final.svg`,
+        svgPanels(
+          'AP4G-A2 plan variants: all 15 products, second checkout and office',
+          PLANS.map((plan) => planPanel(plan, plan.title, stateOf(final.upgrades, true))),
+          wide,
+          0.24,
+        ),
+      );
+      for (const plan of [PLAN_B2, PLAN_D])
+        writeFileSync(
+          `${dir}/plan-${plan.id}-stages.svg`,
+          svgPanels(
+            `${plan.title}: floor by stage`,
+            REFINED_STAGES.map((stage) =>
+              planPanel(plan, stage.title, stateOf(stage.upgrades, stage.office)),
+            ),
+            wide,
+            0.2,
+          ),
+        );
     }
-  });
+  }, 600_000);
 });
 
-/** The proposal state that stands for a set of layout-8 purchases. */
-function proposalStateOf(
-  upgrades: Partial<Record<UpgradeId, number>>,
-  office: boolean,
-): ProposalState {
-  return { upgrades, listed: layout8State(upgrades).unlockedProducts, office };
+/** AP4G-A2 stages: the bot's purchase order, with the bakery and the second checkout apart. */
+const STAGE_E1 = { eggPlots: 1, corn: 1, cashier: 1, expansion: 1, pasteMachine: 1 };
+const STAGE_E2 = { ...STAGE_E1, expansion: 2, coffeeMachine: 1, strawberryBeds: 1, jamKettle: 1 };
+const STAGE_E3 = { ...STAGE_E2, expansion: 3, juicePress: 1, grillMachine: 1 };
+const STAGE_BAKERY = { ...STAGE_E3, wheatPlots: 1, breadOven: 1 };
+const STAGE_E4 = { ...STAGE_BAKERY, expansion: 4, dairyMachine: 1 };
+const STAGE_CHECKOUT = { ...STAGE_E4, secondCashier: 1 };
+export const REFINED_STAGES: Array<{
+  short: string;
+  title: string;
+  upgrades: Partial<Record<UpgradeId, number>>;
+  office: boolean;
+}> = [
+  { short: 'Start', title: 'Start: tomatoes', upgrades: {}, office: false },
+  { short: 'Eggs', title: 'Eggs listed', upgrades: { eggPlots: 1 }, office: false },
+  { short: 'Exp 1', title: 'Corn, cashier, expansion 1, cans', upgrades: STAGE_E1, office: false },
+  { short: 'Exp 2', title: 'Expansion 2: coffee, berries, jam', upgrades: STAGE_E2, office: false },
+  {
+    short: 'Exp 3',
+    title: 'Expansion 3: carrots, juice, grill',
+    upgrades: STAGE_E3,
+    office: false,
+  },
+  { short: 'Bakery', title: 'Bakery: wheat, bread', upgrades: STAGE_BAKERY, office: false },
+  { short: 'Exp 4', title: 'Expansion 4: dairy', upgrades: STAGE_E4, office: false },
+  { short: '2nd checkout', title: 'Second checkout', upgrades: STAGE_CHECKOUT, office: false },
+  { short: 'Office', title: 'Office annex', upgrades: STAGE_CHECKOUT, office: true },
+];
+/** The purchases one by one, in the order of the stages above. */
+const PURCHASES: UpgradeId[] = [
+  'eggPlots',
+  'corn',
+  'cashier',
+  'expansion',
+  'pasteMachine',
+  'expansion',
+  'coffeeMachine',
+  'strawberryBeds',
+  'jamKettle',
+  'expansion',
+  'juicePress',
+  'grillMachine',
+  'wheatPlots',
+  'breadOven',
+  'expansion',
+  'dairyMachine',
+  'secondCashier',
+];
+function purchaseSteps(
+  floor: (upgrades: Partial<Record<UpgradeId, number>>, office: boolean) => number,
+  officeFromStart = false,
+) {
+  const upgrades: Partial<Record<UpgradeId, number>> = {};
+  let previous = floor({}, officeFromStart);
+  const steps: string[] = [];
+  let largest = 0;
+  let expansion3 = 0;
+  for (const id of [...PURCHASES, null]) {
+    if (id) upgrades[id] = (upgrades[id] ?? 0) + 1;
+    const now = floor({ ...upgrades }, officeFromStart || id === null);
+    const step = now - previous;
+    if (step > 0) {
+      const name =
+        id === null ? 'office' : id === 'expansion' ? `expansion ${upgrades.expansion}` : id;
+      steps.push(`${name} +${k(step)}`);
+      largest = Math.max(largest, step);
+      if (id === 'expansion' && upgrades.expansion === 3) expansion3 = step;
+    }
+    previous = now;
+  }
+  return { text: steps.join(', '), largest, expansion3, final: previous };
 }
+const stateOf = (upgrades: Partial<Record<UpgradeId, number>>, office: boolean): ProposalState => ({
+  upgrades,
+  listed: layout8State(upgrades).unlockedProducts,
+  office,
+});
+const staffSpotOf = (plan: Plan, id: ProductId): Vec2 => ({
+  x: plan.stands[id].x,
+  y: plan.stands[id].y + halfOf(plan, id).y + 6,
+});
+
+/** The plan state that stands for a set of layout-8 purchases. */
+const proposalStateOf = (upgrades: Partial<Record<UpgradeId, number>>, office: boolean) =>
+  stateOf(upgrades, office);
 
 const DEPARTMENT_COLOURS: Record<string, string> = {
   tomato: '#e8705e',
@@ -466,22 +737,37 @@ function layout8Panel(title: string, state: GameState): Panel {
   };
 }
 
-function proposalPanel(title: string, state: ProposalState): Panel {
-  const stage = proposalStage(state);
-  const audit = proposalAudit(state);
+function planPanel(plan: Plan, title: string, state: ProposalState): Panel {
+  const stage = planStage(plan, state);
+  const audit = planAudit(plan, state);
+  const kindOf = (module: Plan['modules'][number]) =>
+    module.kind === 'hall' ? ('floor' as const) : module.kind;
   const shapes: Shape[] = [
-    ...PROPOSAL.modules.map((module) => ({ kind: 'future' as const, rect: module.rect })),
-    ...stage.modules.map((module) => ({
-      kind: module.id === 'office' ? ('office' as const) : ('floor' as const),
-      rect: module.rect,
-    })),
-    ...stage.modules
-      .filter((module) => module.receiving)
-      .map((module) => ({ kind: 'receiving' as const, rect: module.receiving! })),
-    ...(state.office ? [{ kind: 'vault' as const, rect: PROPOSAL.office.vault }] : []),
-    { kind: 'rack', rect: stage.racks },
+    ...plan.modules.flatMap((module) =>
+      module.rects.map((rect) => ({ kind: 'future' as const, rect })),
+    ),
+    ...stage.modules.flatMap((module) =>
+      module.rects.map((rect) => ({ kind: kindOf(module), rect })),
+    ),
+    ...stage.racks.map((rect) => ({ kind: 'rack' as const, rect })),
     ...stage.walls.map((rect) => ({ kind: 'wall' as const, rect })),
-    ...stage.stands.map((id) => standShape(id, PROPOSAL.stands[id])),
+    ...stage.stands.map((id) => ({
+      ...standShape(id, plan.stands[id]),
+      rect: standSolid(plan, id),
+    })),
+    ...(stage.stands.includes('bread')
+      ? [
+          {
+            kind: 'bake' as const,
+            rect: {
+              left: plan.stands.bread.x + plan.oven.left,
+              right: plan.stands.bread.x + plan.oven.right,
+              top: plan.stands.bread.y + plan.oven.top,
+              bottom: plan.stands.bread.y + plan.oven.bottom,
+            },
+          },
+        ]
+      : []),
     ...stage.counters.map((counter) => ({
       kind: 'counter' as const,
       rect: {
@@ -494,12 +780,10 @@ function proposalPanel(title: string, state: ProposalState): Panel {
   ];
   return {
     title,
-    subtitle: `hall ${k(audit.hall)} units²${audit.office ? ` + office ${k(audit.office)}` : ', no office'}; ${audit.listed} stands; supply ${Math.round(audit.supply)}, shopping ${Math.round(audit.shopping)}`,
+    subtitle: `hall ${k(audit.hall)}${audit.office ? ` + office ${k(audit.office)}` : ''}; ${audit.listed} stands; supply ${Math.round(audit.supply)}, shopping ${Math.round(audit.shopping)}`,
     shapes,
     dots: stage.queueSlots,
-    picks: stage.stands.map((id) => proposalPick(id)),
-    doors: PROPOSAL.doors
-      .filter((door) => stage.modules.some((module) => module.opens === door.opens))
-      .map(doorLine),
+    picks: stage.stands.map((id) => plan.picks[id]),
+    doors: stage.doors.map(doorLine),
   };
 }

@@ -714,11 +714,13 @@
 <text x="405" y="736" font-size="10" fill="#333">wall</text>
 <rect x="514" y="727" width="12" height="10" fill="#2f3b4a" stroke="#999" stroke-width="0.5"/>
 <text x="530" y="736" font-size="10" fill="#333">checkout counter</text>
-<rect x="639" y="727" width="12" height="10" fill="#3b6fb6" stroke="#999" stroke-width="0.5"/>
-<text x="655" y="736" font-size="10" fill="#333">snake slots</text>
-<rect x="764" y="727" width="12" height="10" fill="#8a5a2b" stroke="#999" stroke-width="0.5"/>
-<text x="780" y="736" font-size="10" fill="#333">pallet places</text>
-<rect x="889" y="727" width="12" height="10" fill="#2e9e4f" stroke="#999" stroke-width="0.5"/>
-<text x="905" y="736" font-size="10" fill="#333">doors</text>
+<rect x="639" y="727" width="12" height="10" fill="#7a4b2a" stroke="#999" stroke-width="0.5"/>
+<text x="655" y="736" font-size="10" fill="#333">bake station / oven</text>
+<rect x="764" y="727" width="12" height="10" fill="#3b6fb6" stroke="#999" stroke-width="0.5"/>
+<text x="780" y="736" font-size="10" fill="#333">snake slots</text>
+<rect x="889" y="727" width="12" height="10" fill="#8a5a2b" stroke="#999" stroke-width="0.5"/>
+<text x="905" y="736" font-size="10" fill="#333">pallet places</text>
+<rect x="1014" y="727" width="12" height="10" fill="#2e9e4f" stroke="#999" stroke-width="0.5"/>
+<text x="1030" y="736" font-size="10" fill="#333">doors</text>
 <text x="14" y="752" font-size="10" fill="#333">Dashed outline: floor of a later stage. Stands are coloured by department; 1 world unit = 0.2 px.</text>
 </svg>

@@ -4,19 +4,23 @@
  * candidates and automation-progression candidates. Short, deterministic runs; no campaign.
  *
  * `AP4GA_ECONOMY=docs/ap4ga-economy.md npx vitest run tests/ap4ga-economy.test.ts` writes the
- * report; format it with Prettier afterwards. `AP4GA_ONLY=baseline|density|automation` runs one
- * part. Without AP4GA_ECONOMY every test is skipped. Variants change the exported curve objects
+ * report; format it with Prettier afterwards. `AP4GA_ONLY=baseline|density|automation|staged`
+ * runs one part; the AP4G-A2 part (`staged`: the D5 combination staged by expansion with the A5
+ * gates, price corrections and an office price proxy) was written to a scratch file and appended
+ * to the report. Without AP4GA_ECONOMY every test is skipped. Variants change the exported curve objects
  * for one run and restore them (tests/ap4ga/economy.ts); nothing in src/ is changed. The bot is
  * not a human player: its timings show where an average player waits, not how the game feels.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ap4ZoneOpen } from '../src/game/data/ap4Layout';
-import { playerLevel } from '../src/game/data/upgrades';
+import { incomeScale } from '../src/game/data/demandEconomy';
+import { UPGRADES, playerLevel } from '../src/game/data/upgrades';
 import { importAp2Market } from '../src/game/systems/Ap4Import';
 import { GameEngine } from '../src/game/systems/GameEngine';
 import { createInitialState } from '../src/game/systems/SaveSystem';
 import {
+  applyStage,
   patchPerStand,
   play,
   purchaseRhythm,
@@ -66,6 +70,7 @@ const MARKS: Array<[string, string]> = [
   ['First stock worker', 'helpers:1'],
   ['Second stock worker', 'helpers:2'],
   ['Third stock worker', 'helpers:3'],
+  ['Office (price proxy)', 'office:1'],
   ['Accountant', 'accountant:1'],
   ['Marketing director', 'customers:1'],
   ['First extra bay (cart)', 'carts:1'],
@@ -99,11 +104,48 @@ function newMarket(
     if (variant.perStand) patchPerStand(engine, variant.perStand);
     const zones: Record<string, number> = {};
     const update = engine.update.bind(engine);
+    const accountant = UPGRADES.find((entry) => entry.id === 'accountant')! as unknown as {
+      playerLevels?: Record<number, number>;
+    };
+    const proxy = variant.officeProxy;
+    if (proxy) accountant.playerLevels = { 1: 999 };
+    // The bot spends at once; a player saves for the office. From the gate until the proxy
+    // price is paid, the bot buys nothing else.
+    const saving = () =>
+      proxy !== undefined &&
+      zones['office:1'] === undefined &&
+      playerLevel(engine.state.xp) >= proxy.level &&
+      engine.state.upgrades.expansion >= proxy.expansion;
+    if (proxy) {
+      const upgrade = engine.purchaseUpgrade.bind(engine);
+      engine.purchaseUpgrade = (...args) => !saving() && upgrade(...args);
+      const department = engine.purchaseDepartmentUpgrade.bind(engine);
+      engine.purchaseDepartmentUpgrade = (...args) =>
+        saving() ? ({ ok: false } as ReturnType<typeof department>) : department(...args);
+      const lane = engine.purchaseCheckoutLane.bind(engine);
+      engine.purchaseCheckoutLane = () =>
+        saving() ? ({ ok: false } as ReturnType<typeof lane>) : lane();
+    }
+    let stagedAt = -1;
     engine.update = (step, input) => {
+      if (engine.state.upgrades.expansion !== stagedAt) {
+        stagedAt = engine.state.upgrades.expansion;
+        applyStage(variant, stagedAt);
+      }
       update(step, input);
       for (const zone of ['market', 'east', 'back'] as const)
         if (zones[`zone:${zone}`] === undefined && ap4ZoneOpen(engine.state, zone))
           zones[`zone:${zone}`] = engine.state.elapsed;
+      const state = engine.state;
+      if (saving()) {
+        const price = Math.round(proxy!.minutes * incomeScale(playerLevel(state.xp)));
+        if (state.money >= price) {
+          state.money -= price;
+          zones['office:price'] = price;
+          zones['office:1'] = state.elapsed;
+          accountant.playerLevels = { 1: proxy!.level };
+        }
+      }
     };
     const { probe, report } = play(engine, minutes * 60_000, { mode, windowMs: 5 * 60_000 });
     Object.assign(report.timeline, zones);
@@ -250,6 +292,59 @@ export const AUTOMATION: Array<GateVariant & DensityVariant> = [
     },
   },
 ];
+/**
+ * AP4G-A2: the full density combination with A5's later automation (A5 was measured with D4,
+ * not D5), from the start and staged by store expansion, and with moderate price corrections.
+ * D5 contains D1–D4: its effect is the combination's, not that of the arrivals alone.
+ */
+const A5_GATES: GateVariant & DensityVariant = {
+  name: 'A5 gates',
+  upgrades: { ...LATE_CASHIER, ...LATE_CHECKOUT, ...LATE_ACCOUNTANT },
+  staff: { cashierHire: 800, hireFactor: 48 },
+  stockWorkers: { first: 900 },
+  laneMinutes: 3,
+  perStand: 5,
+};
+const D5_VALUES = {
+  basket: { firstStandBase: 1, firstStandMax: 4, secondItems: 1 },
+  bays: { start: 12, perExpansion: 4 },
+  checkout: { orderMs: 1000, assistOrderMs: 400 },
+};
+const S2: GateVariant & DensityVariant = {
+  ...A5_GATES,
+  name: 'S2 = A5 gates + D5 staged',
+  stages: [
+    { expansion: 1, ...D5_VALUES, demandBase: 25 },
+    { expansion: 2, demandBase: 30 },
+  ],
+};
+export const STAGED: Array<GateVariant & DensityVariant> = [
+  { name: 'E0 = engine values (today)' },
+  { ...AUTOMATION[5]!, name: 'S0 = A5 (D4 from the start)' },
+  { ...A5_GATES, ...D5_VALUES, demandBase: 30, name: 'S1 = A5 gates + D5 from the start' },
+  S2,
+  { ...S2, name: 'S3 = S2 + prices +10 %', priceFactor: 1.1 },
+  { ...S2, name: 'S4 = S2 + prices +20 %', priceFactor: 1.2 },
+  {
+    ...S2,
+    name: 'S5 = S3 + office price proxy (2.5 income minutes, level 15, expansion 3)',
+    priceFactor: 1.1,
+    officeProxy: { minutes: 2.5, level: 15, expansion: 3 },
+  },
+  {
+    ...S2,
+    name: 'S6 = S3 + first stock worker at the engine price ($450)',
+    priceFactor: 1.1,
+    stockWorkers: {},
+  },
+  {
+    ...S2,
+    name: 'S7 = S3 without the cashier gate (cashier at $800 from the start)',
+    priceFactor: 1.1,
+    upgrades: { ...LATE_CHECKOUT, ...LATE_ACCOUNTANT },
+  },
+];
+
 /** `AP4GA_PICK=A4,A5` runs only the candidates whose names start with these. */
 const PICK = process.env.AP4GA_PICK?.split(',');
 const picked = <T extends { name: string }>(list: T[]) =>
@@ -356,6 +451,79 @@ describe.skipIf(!REPORT)('AP4G-A economy measurements (opt-in)', () => {
         timelineTable(runs);
         out();
         progressTable(runs, 45);
+        out();
+      }
+    },
+    1_800_000,
+  );
+
+  it.runIf(part('staged'))(
+    'AP4G-A2 staged combination: new market and prepared markets',
+    () => {
+      out('## AP4G-A2: staged density with A5 automation');
+      out();
+      out(
+        "S2–S7: engine values until expansion 1; from expansion 1 smaller baskets (first stand 1 + expansions, at most 4; second stand 1), bays 12 + 4 per expansion, payment 1.0 s and 25 arrivals/min; from expansion 2, 30 arrivals/min. 5 shoppers per stand and the A5 gates from the start (cashier after expansion 1 at $800, checkout 2 after expansion 4 and level 25 at 3 lane minutes, accountant at level 15, seller hires ×2, first stock worker $900). Prices: base sale prices ×1.1 or ×1.2; department upgrade costs follow base prices in the engine. Office proxy (S5): once level 15 and expansion 3 are reached, the bot saves (buys nothing else) until it can pay 2.5 income minutes at its level; only then is the accountant unlocked (no office exists in the engine). S6 and S7 test the early phase: the first stock worker at the engine price, or the cashier without its expansion gate. E0 is today's engine for reference.",
+      );
+      out();
+      out(
+        'Line wait and visit are mean seconds per paid order by Little\'s law (shoppers in lines, or in the market, divided by paid orders per second). "Seconds with a shopper at an empty stand" is the share of sampled seconds in which at least one shopper waits at a stand with no stock. Staffed lanes scanning counts lanes with a cashier; before the first cashier the player serves lane 1 in person.',
+      );
+      out();
+      const extra = (runs: Run[]) => {
+        out(
+          `| Checkout line wait (s) | ${runs.map((run) => f1(summarize(run.probe).lineSeconds)).join(' | ')} |`,
+        );
+        out(
+          `| Visit per paid order (s) | ${runs.map((run) => f1(summarize(run.probe).visitSeconds)).join(' | ')} |`,
+        );
+        out(
+          `| Drive-pasts/min (no bay) | ${runs.map((run) => f1(summarize(run.probe).missedParkingPerMin)).join(' | ')} |`,
+        );
+        out(`| Snake max | ${runs.map((run) => `${summarize(run.probe).snakeMax}`).join(' | ')} |`);
+      };
+      for (const mode of ['active', 'automation'] as const) {
+        out(`### New market, ${mode}, 45 minutes`);
+        out();
+        const runs = picked(STAGED).map((variant) => newMarket(variant.name, variant, mode, 45));
+        timelineTable(runs);
+        out(
+          `| Office proxy price paid | ${runs.map((run) => (run.report.timeline['office:price'] ? usd(run.report.timeline['office:price']) : '—')).join(' | ')} |`,
+        );
+        out();
+        progressTable(runs, 45);
+        extra(runs);
+        out();
+        out(`### Early phase by 5-minute window, ${mode}`);
+        out();
+        out(
+          '| Candidate | Minutes | Shoppers in hall | Arrivals/min | Drive-pasts/min (no bay) | Paid orders/min | Items per order | Revenue/min | Seconds with a shopper at an empty stand | Staffed lanes scanning | Line wait (s) | Snake max |',
+        );
+        out('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+        for (const run of runs)
+          for (const index of [0, 1, 2]) {
+            const w = summarize(run.probe, index, index + 1);
+            out(
+              `| ${run.label.split(' ')[0]} | ${index * 5}–${index * 5 + 5} | ${f1(w.inHall)} | ${f1(w.arrivedPerMin)} | ${f1(w.missedParkingPerMin)} | ${f1(w.ordersPerMin)} | ${w.itemsPerOrder.toFixed(2)} | ${usd(w.revenuePerMin)} | ${pct(w.windowWaitEmpty)} | ${Number.isNaN(w.windowScanning) ? '— (no cashier)' : pct(w.windowScanning)} | ${f1(w.lineSeconds)} | ${w.snakeMax} |`,
+            );
+          }
+        out();
+      }
+      for (const name of ['ap3c-20', 'ap3c-60']) {
+        out(`### ${name.replace('ap3c-', '')}-minute market, frozen (1 + 4 minutes)`);
+        out();
+        densityHeader('Candidate');
+        for (const variant of picked(STAGED).filter((entry) => !entry.officeProxy)) {
+          const summary = withVariant(variant, () => {
+            const engine = new GameEngine(importAp2Market(fixture(name))!, { economy: 'ap4' });
+            if (variant.perStand) patchPerStand(engine, variant.perStand);
+            applyStage(variant, engine.state.upgrades.expansion);
+            return summarize(
+              play(engine, 4 * 60_000, { invest: false, mode: 'help', warmupMs: 60_000 }).probe,
+            );
+          });
+          densityRow(variant.name, summary);
+        }
         out();
       }
     },
