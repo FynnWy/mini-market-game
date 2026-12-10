@@ -50,10 +50,13 @@ import { DepartmentSystem } from './DepartmentSystem';
 import type {
   DepartmentCommandResult,
   DepartmentId,
+  DepartmentOfferPreview,
+  DepartmentOfferQuote,
   DepartmentUpgrade,
   DepartmentView,
 } from '../data/departments';
 import type { BulkMode } from '../data/departmentEconomy';
+import type { PatienceView } from '../data/ap4Economy';
 import type { IncomeRateView } from './IncomeMeter';
 import {
   canStand,
@@ -173,8 +176,12 @@ export class GameEngine {
     this.career = new CareerSystem(state, this.economy, emit);
     this.inventory = new InventorySystem(state);
     this.rush = new RushHourSystem(state, emit);
-    this.patience = new PatienceSystem(state, this.inventory, emit, () =>
-      this.departments.servedShoppers(),
+    this.patience = new PatienceSystem(
+      state,
+      this.inventory,
+      emit,
+      () => this.departments.servedShoppers(),
+      () => this.checkout.scanned(),
     );
     this.farming = new FarmingSystem(state);
     this.customers = new CustomerSystem(state, this.inventory);
@@ -245,14 +252,29 @@ export class GameEngine {
   }
   /**
    * Validates fresh state and books through the ledger; rejected while the gate is off. `mode`
-   * 10 and 'max' need the AP2 economy; AP1 sells one level at a time.
+   * 10 and 'max' need the AP2 economy; AP1 sells one level at a time. AP4E BAL-05: with the
+   * `quote` of a preview, buys exactly that offer or refuses with 'The offer changed'.
    */
   purchaseDepartmentUpgrade(
     id: DepartmentId,
     kind: DepartmentUpgrade,
     mode: BulkMode = 1,
+    quote?: DepartmentOfferQuote,
   ): DepartmentCommandResult {
-    return this.departments.purchase(id, kind, mode);
+    return this.departments.purchase(id, kind, mode, quote);
+  }
+  /**
+   * AP4E BAL-05: what one purchase button (x1, x10 or MAX) of a department upgrade would buy and
+   * change, computed from the current state: cost, levels, limits, milestones, prices of every
+   * product of the department, service time, sellers and stand space, before and after. Null
+   * outside AP2 and AP4 markets. Read-only; the UI shows it and never computes these values.
+   */
+  previewDepartmentUpgrade(
+    id: DepartmentId,
+    kind: DepartmentUpgrade,
+    mode: BulkMode = 1,
+  ): DepartmentOfferPreview | null {
+    return this.departments.preview(id, kind, mode);
   }
   /**
    * AP2 (AP3C): the next checkout lane for sale, or null. The game offers lanes 3 and 4 once
@@ -309,6 +331,13 @@ export class GameEngine {
   /** AP4: the delivery stream; null outside AP4 markets. */
   getDeliveryView(): DeliveryView | null {
     return this.state.supply ? this.supply.deliveryView() : null;
+  }
+  /**
+   * AP4E BAL-01: every shopper's patience (budget, use, warning) for a small cue in the world;
+   * null outside AP4 markets. Read-only.
+   */
+  getPatienceView(): PatienceView | null {
+    return this.patience.view();
   }
   /** Income per minute of booked sales (IncomeMeter.ts); read-only, every economy. */
   getIncomeRate(): IncomeRateView {

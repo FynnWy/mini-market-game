@@ -90,6 +90,10 @@ export function t(value: string | null | undefined): string {
     if (exact !== undefined) return exact;
     const short = /^Need (\$[\d.,]+[KMBT]?) more$/i.exec(value);
     if (short) return `Es fehlen ${short[1]}`;
+    const hireQuality = /^Reach quality (\d+) to hire more sellers$/.exec(value);
+    if (hireQuality) return `Weitere Verkäufer ab Produktstufe ${hireQuality[1]}`;
+    const speedQuality = /^Reach quality (\d+) for faster service$/.exec(value);
+    if (speedQuality) return `Schnellere Bedienung ab Produktstufe ${speedQuality[1]}`;
     const uncollected = /^Uncollected: (\$[\d.,]+[KMBT]?)$/i.exec(value);
     if (uncollected) return `Offen: ${uncollected[1]}`;
     const collected = /^Collected (\$[\d.,]+[KMBT]?)( from vault)?$/i.exec(value);

@@ -1,15 +1,23 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { InstancedMesh } from 'three';
+import { AP4_ECONOMY } from '../src/game/data/ap4Economy';
 import { cashPosition } from '../src/game/data/cashPoints';
+import type { DepartmentUpgrade } from '../src/game/data/departments';
+import type { BulkMode } from '../src/game/data/departmentEconomy';
+import { shopperSpot } from '../src/game/data/layout';
+import { emptyItems } from '../src/game/data/products';
+import { upgradeCost } from '../src/game/data/upgrades';
 import { AP4_SAVE_KEY, createInitialState } from '../src/game/systems/SaveSystem';
-import type { ProductId, Vec2 } from '../src/game/types';
+import type { CustomerData, GameState, ProductId, Vec2 } from '../src/game/types';
 
 const base = process.env.AP4D_URL;
-const start = async (page: Page, prepared = false) => {
+const start = async (page: Page, prepared: boolean | GameState = false) => {
   if (prepared) {
-    const state = createInitialState('ap4');
-    state.cashStacks.store.amount = 2_500;
-    state.upgrades.eggPlots = 1;
+    const state = prepared === true ? createInitialState('ap4') : prepared;
+    if (prepared === true) {
+      state.cashStacks.store.amount = 2_500;
+      state.upgrades.eggPlots = 1;
+    }
     await page.addInitScript(
       ({ key, state }) => {
         if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(state));
@@ -237,4 +245,241 @@ test('AP4 pads show the specific purpose and authoritative locked requirement', 
   expect(pad.price).toMatch(/^\$/);
   expect(pad.gate).toMatch(/^Level \d+$/);
   expect(pad.hint).toBe(pad.gate!.replace('Level', 'Stufe'));
+});
+
+const moneyLabel = new Intl.NumberFormat('de', {
+  style: 'currency',
+  currency: 'USD',
+  currencyDisplay: 'narrowSymbol',
+  maximumFractionDigits: 0,
+});
+
+async function openTomato(page: Page) {
+  await relocate(page, { x: 1140, y: 995 });
+  await page.waitForTimeout(600);
+  const at = await center(page, 'tomato');
+  await page.touchscreen.tap(at.x, at.y);
+  const dialog = page.locator('.ap4-department-panel');
+  await expect(dialog.locator('h2')).toHaveText('Tomate');
+  return dialog;
+}
+
+const preview = (page: Page, kind: DepartmentUpgrade, mode: BulkMode) =>
+  page.evaluate(
+    ({ kind, mode }) => window.__MARKET__.engine.previewDepartmentUpgrade('tomato', kind, mode)!,
+    { kind, mode },
+  );
+
+test('books the displayed live offer across ×1, ×10 and MAX even when its balance grows', async ({
+  page,
+}) => {
+  test.skip(!base, 'Requires a portable AP4 build');
+  const state = createInitialState('ap4');
+  state.money = 10_000;
+  state.ap2!.departments.tomato.quality = 9;
+  await start(page, state);
+  const dialog = await openTomato(page);
+  const quality = dialog.locator('[data-department-upgrade="quality"]');
+  const row = dialog
+    .locator('li')
+    .filter({ has: page.locator('[data-department-upgrade="quality"]') });
+  const staff = await preview(page, 'staff', 1);
+  const speed = await preview(page, 'speed', 1);
+  await expect(dialog.locator('[data-department-upgrade="staff"]')).toHaveText(
+    `×1 · ${moneyLabel.format(staff.cost)}`,
+  );
+  await expect(dialog.locator('li').nth(1).locator('.ap4-offer-effect')).toContainText(
+    `${staff.sellers.from} → ${staff.sellers.to}`,
+  );
+  await expect(dialog.locator('li').nth(2).locator('.ap4-offer-effect')).toContainText(
+    [speed.itemServiceMs.from, speed.itemServiceMs.to]
+      .map((ms) => `${(ms / 1000).toFixed(2).replace('.', ',')} s`)
+      .join(' → '),
+  );
+  for (const offer of [staff, speed]) {
+    const before = await page.evaluate(() => window.__MARKET__.engine.state.money);
+    await dialog.locator(`[data-department-upgrade="${offer.kind}"]`).tap();
+    expect(await page.evaluate(() => window.__MARKET__.engine.state.money)).toBe(
+      before - offer.cost,
+    );
+    expect((await preview(page, offer.kind, 1)).level.from).toBe(offer.level.to);
+  }
+  for (const [mode, button] of [
+    [10, '×10'],
+    [1, '×1'],
+    ['max', 'MAX'],
+  ] as const) {
+    await dialog.getByRole('button', { name: button, exact: true }).tap();
+    const offer = await preview(page, 'quality', mode);
+    await expect(quality).toHaveText(`×${offer.levels} · ${moneyLabel.format(offer.cost)}`);
+    await expect(row).toContainText(`Stufe ${offer.level.from} → ${offer.level.to}`);
+    if (offer.milestones.length)
+      await expect(row).toContainText(`Meilensteine ${offer.milestones.join(' · ')}`);
+    for (const product of offer.products) {
+      await expect(row).toContainText(
+        `${moneyLabel.format(product.price.from)} → ${moneyLabel.format(product.price.to)}`,
+      );
+    }
+    await expect(row).toContainText('Noch geschlossen');
+    if (mode === 'max') {
+      await page.evaluate(() => {
+        window.__MARKET__.engine.state.money += 20_000;
+      });
+      expect((await preview(page, 'quality', mode)).levels).toBeGreaterThan(offer.levels);
+    }
+    const before = await page.evaluate(() => window.__MARKET__.engine.state.money);
+    await quality.tap();
+    await expect(dialog.getByRole('status')).toHaveText('Upgrade gekauft');
+    expect(await page.evaluate(() => window.__MARKET__.engine.state.money)).toBe(
+      before - offer.cost,
+    );
+    expect((await preview(page, 'quality', 1)).level.from).toBe(offer.level.to);
+  }
+});
+
+test('rejects a stale live quote without charging again and displays actual money and quality gates', async ({
+  page,
+}) => {
+  test.skip(!base, 'Requires a portable AP4 build');
+  const state = createInitialState('ap4');
+  state.money = 500;
+  state.ap2!.departments.tomato.staff = 2;
+  await start(page, state);
+  const dialog = await openTomato(page);
+  const quality = dialog.locator('[data-department-upgrade="quality"]');
+  const staff = dialog.locator('[data-department-upgrade="staff"]');
+  const staffOffer = await preview(page, 'staff', 1);
+  expect(staffOffer.blocked?.reason).toBe('limit');
+  await expect(staff).toBeDisabled();
+  await expect(dialog).toContainText(/Weitere Verkäufer ab Produktstufe \d+/);
+
+  const before = await page.evaluate(() => {
+    const { engine } = window.__MARKET__;
+    const changed = engine.purchaseDepartmentUpgrade('tomato', 'quality');
+    return { ok: changed.ok, money: engine.state.money };
+  });
+  expect(before.ok).toBe(true);
+  const refreshed = await preview(page, 'quality', 1);
+  await quality.tap();
+  await expect(dialog.getByRole('status')).toHaveText(/Angebot geändert/);
+  expect(await page.evaluate(() => window.__MARKET__.engine.state.money)).toBe(before.money);
+  expect((await preview(page, 'quality', 1)).level.from).toBe(refreshed.level.from);
+  await expect(quality).toHaveText(`×1 · ${moneyLabel.format(refreshed.cost)}`);
+
+  await page.evaluate(() => {
+    window.__MARKET__.engine.state.money = 0;
+  });
+  await dialog.getByRole('button', { name: 'MAX', exact: true }).tap();
+  const unaffordable = await preview(page, 'quality', 'max');
+  expect(unaffordable.blocked).toEqual({ reason: 'money', shortfall: refreshed.cost });
+  await expect(quality).toBeDisabled();
+  await expect(
+    dialog.locator('li').filter({ has: page.locator('[data-department-upgrade="quality"]') }),
+  ).toContainText(`Es fehlen $${refreshed.cost}`);
+});
+
+test('marks only the warning shopper, hides the cue during service and marks a real departure', async ({
+  page,
+}) => {
+  test.skip(!base, 'Requires a portable AP4 build');
+  await start(page);
+  const state = createInitialState('ap4');
+  const budget = AP4_ECONOMY.patience.standMs;
+  const waiting = (id: number, waited: number): CustomerData => ({
+    id,
+    ...shopperSpot(state, 'tomato', id - 901),
+    state: 'WAITING_FOR_PRODUCT',
+    targetProduct: 'tomato',
+    targetQuantity: 4,
+    basketCapacity: 4,
+    basket: emptyItems(),
+    color: 0xe7be55,
+    waitTime: 0,
+    path: [],
+    waited: { stand: waited, checkout: 0 },
+  });
+  await page.evaluate(
+    (customers) => {
+      const { state } = window.__MARKET__.engine;
+      state.customers = customers;
+      state.shelves.tomato = 0;
+    },
+    [waiting(901, budget * 0.8), waiting(902, 0)],
+  );
+  const customer = (id: number) =>
+    page.evaluate((id) => {
+      const { engine, world } = window.__MARKET__;
+      const index = engine.state.customers.findIndex((person) => person.id === id);
+      if (index < 0) return null;
+      const person = engine.state.customers[index];
+      const label = world.scene.getObjectByName(`label:customer:${index}:patience`);
+      return {
+        warning:
+          engine.getPatienceView()!.customers.find((entry) => entry.customerId === id)?.warning ??
+          false,
+        badge: label?.visible ? (label.userData.worldLabel.text as string) : '',
+        state: person.state,
+        x: person.x,
+        y: person.y,
+      };
+    }, id);
+  await expect.poll(async () => await customer(901)).toMatchObject({ warning: true, badge: '!' });
+  expect(await customer(902)).toMatchObject({ warning: false, badge: '' });
+
+  await page.evaluate(() => {
+    const { state } = window.__MARKET__.engine;
+    state.shelves.tomato = 8;
+    state.ap2!.departments.tomato.staff = 1;
+  });
+  await expect
+    .poll(async () => await customer(901))
+    .toMatchObject({ warning: false, badge: '', state: 'WAITING_FOR_PRODUCT' });
+
+  await page.evaluate((budget) => {
+    const { state } = window.__MARKET__.engine;
+    state.shelves.tomato = 0;
+    const shopper = state.customers.find(({ id }) => id === 902)!;
+    shopper.waited!.stand = budget - 1_000;
+  }, budget);
+  const walkouts = await page.evaluate(() => window.__MARKET__.engine.state.totalWalkouts);
+  await expect.poll(async () => await customer(902)).toMatchObject({ warning: true, badge: '!' });
+  await expect
+    .poll(async () => await customer(902))
+    .toMatchObject({ warning: false, badge: '↪', state: 'LEAVING' });
+  const origin = await customer(902);
+  await expect
+    .poll(async () => {
+      const next = await customer(902);
+      return next && origin ? Math.hypot(next.x - origin.x, next.y - origin.y) : 0;
+    })
+    .toBeGreaterThan(10);
+  expect(await page.evaluate(() => window.__MARKET__.engine.state.totalWalkouts)).toBe(
+    walkouts + 1,
+  );
+});
+
+test('staff cards and pads use AP4E prices and retain legacy teams above the regular limit', async ({
+  page,
+}) => {
+  test.skip(!base, 'Requires a portable AP4 build');
+  const state = createInitialState('ap4');
+  state.upgrades.helpers = AP4_ECONOMY.stockWorkers.cap + 3;
+  state.money = 10_000;
+  await start(page, state);
+  const workerCount = state.upgrades.helpers;
+  const cap = AP4_ECONOMY.stockWorkers.cap;
+  await expect
+    .poll(() => page.evaluate(() => window.__MARKET__.engine.state.workers.length))
+    .toBe(workerCount);
+  const cashier = await page.evaluate(
+    () => window.__MARKET__.engine.pads.views().find(({ id }) => id === 'cashier')?.cost,
+  );
+  expect(cashier).toBe(upgradeCost(state, 'cashier'));
+  await page.locator('#manage-button').tap();
+  await page.locator('#management-tab-staff').tap();
+  const card = page.locator('[data-upgrade="helpers"]');
+  await expect(card).toContainText(`${workerCount} / ${cap}`);
+  await expect(card).toContainText(`${workerCount} Lagerkräfte · Bestandsteam`);
+  await expect(card.locator('#buy-helpers')).toBeDisabled();
+  await expect(page.locator('[data-upgrade="cashier"] .upgrade-cost')).toContainText(`$${cashier}`);
 });

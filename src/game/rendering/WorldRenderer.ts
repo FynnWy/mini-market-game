@@ -2,6 +2,7 @@ import { orderedQueue } from '../systems/CustomerSystem';
 import { OfficeDisplays } from './world/OfficeDisplays';
 import { officeAt, officePoint } from '../data/office';
 import type { Ap4LayoutView } from '../data/ap4Layout';
+import type { PatienceView } from '../data/ap4Economy';
 import type { DeliveryView, PalletView } from '../systems/SupplySystem';
 import { ReceivingDisplays } from './world/ReceivingDisplays';
 import { Ap4Parking } from './world/Ap4Parking';
@@ -194,6 +195,7 @@ export class WorldRenderer {
   };
   private readonly scanCues = new Map<LaneId, string>();
   private readonly customers: CustomerVisual[] = [];
+  private readonly walkouts = new Set<number>();
   private readonly previousDepartmentStops = new Map<
     number,
     { product: ProductId; count: number }
@@ -587,6 +589,7 @@ export class WorldRenderer {
     deltaMs: number,
     trashProgress = 0,
     pads: readonly PurchasePadView[] = purchasePadViews(state),
+    patience: PatienceView | null = null,
   ): void {
     this.lastState = state;
     const prototype = ap1Enabled(state);
@@ -704,6 +707,12 @@ export class WorldRenderer {
       if (!state.customers.some((c) => c.id === id)) this.regularGreetings.delete(id);
     for (const id of this.previousDepartmentStops.keys())
       if (!state.customers.some((c) => c.id === id)) this.previousDepartmentStops.delete(id);
+    for (const id of this.walkouts)
+      if (!state.customers.some((c) => c.id === id)) this.walkouts.delete(id);
+    const warnings = new Set<number>();
+    for (const customer of patience?.customers ?? []) {
+      if (customer.warning) warnings.add(customer.customerId);
+    }
     this.customers.forEach((visual, index) => {
       const customer = state.customers[index];
       visual.model.group.visible = Boolean(customer);
@@ -782,12 +791,26 @@ export class WorldRenderer {
           visual.introduction.object.visible = true;
         }
       }
-      const emoji = customerEmoji(state, customer);
+      const warning = warnings.has(customer.id);
+      const leaving = customer.state === 'LEAVING' && this.walkouts.has(customer.id);
+      const notice = warning || leaving;
+      const emoji = warning
+        ? '!'
+        : leaving
+          ? '↪'
+          : !patience || customer.state === 'LEAVING'
+            ? customerEmoji(state, customer)
+            : '';
       visual.mood.object.visible = Boolean(emoji);
       visual.mood.object.position.copy(toWorld(position, 0.91));
-      visual.mood.object.scale.set(0.14, 0.14, 1);
-      visual.mood.setText(emoji);
+      const badgeSize = notice ? 0.22 : 0.14;
+      visual.mood.object.scale.set(badgeSize, badgeSize, 1);
+      if (warning) visual.mood.setText(emoji, '#42260d', '#ffd669');
+      else if (leaving) visual.mood.setText(emoji, '#ffffff', '#9c3e30');
+      else visual.mood.setText(emoji);
+      if (notice && visual.introduction) visual.introduction.object.visible = false;
       if (
+        !notice &&
         !atStand &&
         (!this.ap4Parking || visual.cart.group.visible) &&
         ['ENTERING', 'MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(customer.state)
@@ -1010,6 +1033,7 @@ export class WorldRenderer {
 
   showEvent(event: GameEvent, time: number, lowPower: boolean, reducedMotion: boolean): boolean {
     if (!this.lastState) return false;
+    if (event.walkout) this.walkouts.add(event.walkout.customerId);
     if (event.walkHarvest) {
       const harvest = event.walkHarvest;
       const room = (lowPower ? 4 : 8) - this.transfers.length;

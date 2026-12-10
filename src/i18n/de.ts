@@ -1,5 +1,12 @@
 // AP4-specific copy. Shared UI with no German entry falls back to English.
 export const german: Record<string, string> = {
+  'Existing team': 'Bestandsteam',
+  'Open the department first': 'Zuerst die Abteilung öffnen',
+  'Maximum quality': 'Höchste Produktqualität erreicht',
+  'Every seller place is filled': 'Alle Verkäuferplätze besetzt',
+  'Maximum service speed': 'Höchstes Arbeitstempo erreicht',
+  'A customer left unhappy. Restock shelves and keep checkout moving.':
+    'Ein Kunde ist unzufrieden gegangen. Fülle die Auslagen nach und halte die Kasse in Bewegung.',
   'Start your AP4 market': 'Deinen AP4-Markt starten',
   'Open a new supermarket or continue from a copy of an AP2 market.':
     'Beginne einen neuen Supermarkt oder spiele mit einer Kopie deines AP2-Markts weiter.',

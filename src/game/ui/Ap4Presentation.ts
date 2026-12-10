@@ -1,4 +1,5 @@
 import { t } from '../../i18n';
+import { AP4_ECONOMY } from '../data/ap4Economy';
 import { PRODUCTS } from '../data/products';
 import { ap4UpgradeCategory, deliveryRate } from '../data/supplyEconomy';
 import { upgradeLimit } from '../data/upgrades';
@@ -80,6 +81,19 @@ export function ap4UpgradeDisplay(state: GameState, upgrade: UpgradeDefinition) 
       next: `${rate(next).toLocaleString(undefined, { maximumFractionDigits: 1 })} / min`,
       detail: 'Each level increases the shared rate for refilling listed pallets.',
       level: status,
+    };
+  }
+  if (id === 'helpers') {
+    const cap = AP4_ECONOMY.stockWorkers.cap;
+    const workers = (count: number) =>
+      `${count} ${t(count === 1 ? AP4_LABELS.worker : AP4_LABELS.workers)}`;
+    return {
+      current: level > cap ? `${workers(level)} · ${t('Existing team')}` : workers(level),
+      next: level < limit ? workers(next) : '—',
+      detail: t(
+        'Each stock worker carries goods from receiving to the stands and returns leftovers.',
+      ),
+      level: `${level} / ${cap}`,
     };
   }
   if (id === 'expansion')

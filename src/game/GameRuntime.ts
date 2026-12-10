@@ -126,8 +126,8 @@ export class GameRuntime {
       this.ap2Views = engine.getDepartmentViews();
       const panel = new DepartmentUpgradePanel(
         overlay,
-        (id, kind, mode) => {
-          const result = engine.purchaseDepartmentUpgrade(id, kind, mode);
+        (id, kind, mode, quote) => {
+          const result = engine.purchaseDepartmentUpgrade(id, kind, mode, quote);
           if (result.ok) {
             const local = this.activeDepartment;
             if (local?.family.id === id)
@@ -146,7 +146,9 @@ export class GameRuntime {
         },
         engine.state.supply && getLanguage() === 'de' ? 'de' : 'en',
         (id) => t(productById(id)?.name ?? id),
-        Boolean(this.ap4Layout),
+        this.ap4Layout
+          ? (id, kind, mode) => engine.previewDepartmentUpgrade(id, kind, mode)
+          : undefined,
       );
       panel.element.addEventListener(
         'close',
@@ -462,7 +464,8 @@ export class GameRuntime {
         this.departmentPanel.update(engine.getDepartmentViews().find(({ id }) => id === 'tomato'));
       if (this.ap2Panel) {
         this.ap2Views = engine.getDepartmentViews();
-        if (this.ap2Panel.element.open)
+        // AP4 quotes stay on their buttons until the player changes quantity or submits one.
+        if (this.ap2Panel.element.open && !this.ap4Layout)
           this.ap2Panel.update(
             this.ap2Views.find(({ id }) => id === this.activeDepartment?.family.id),
           );
@@ -484,6 +487,8 @@ export class GameRuntime {
   }
 
   private showFloatingText(event: GameEvent): boolean {
+    if (event.walkout) return false;
+    if (this.ap4Layout && this.ap2Panel?.element.open && event.type === 'notice') return false;
     if (!this.departmentPanel && !this.ap2Panel) return true;
     if (event.handoff?.kind && event.handoff.actor !== 'player') return false;
     if (
@@ -556,6 +561,7 @@ export class GameRuntime {
         .map((pad) =>
           engine.state.supply ? { ...pad, title: ap4UpgradeName(upgradeById(pad.upgrade)) } : pad,
         ),
+      this.ap4Layout ? engine.getPatienceView() : null,
     );
     const tomato = this.departmentPanel ? views.find(({ id }) => id === 'tomato') : undefined;
     this.updateGuide(views.flatMap(({ stands }) => stands));

@@ -165,6 +165,11 @@
 }
 
 .ap4-department-panel li > div > span {
-  white-space: pre-line;
   font-variant-numeric: tabular-nums;
+}
+
+.ap4-offer-effect {
+  color: #15583f;
+  font-size: 13px;
+  font-weight: 750;
 }

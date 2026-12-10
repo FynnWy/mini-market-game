@@ -13,6 +13,7 @@
  * (office.ts) read it without an import cycle.
  */
 import { productById } from './products';
+import { AP4_ECONOMY } from './ap4Economy';
 import type { DepartmentId, DepartmentUpgrade } from './departments';
 import type { GameState, ProductId } from '../types';
 
@@ -266,11 +267,29 @@ const hireStep = (sellers: number): number => {
   return sellers <= last ? steps[sellers] : steps[last] * 25 ** (sellers - last);
 };
 
+/**
+ * The department prices of a market. AP2 and AP4 differ only in the seller price factor
+ * (AP4E BAL-02); quality and speed cost the same in both.
+ */
+export interface DepartmentPricing {
+  hireFactor: number;
+}
+export const AP2_PRICING: DepartmentPricing = { hireFactor: AP2_CURVES.hireCost.factor };
+export const AP4_PRICING: DepartmentPricing = {
+  get hireFactor() {
+    return AP4_ECONOMY.staff.hireFactor;
+  },
+};
+/** The department prices of this market: AP4 markets (`state.supply`) hire at AP4 prices. */
+export const departmentPricing = (state: Pick<GameState, 'supply'>): DepartmentPricing =>
+  state.supply ? AP4_PRICING : AP2_PRICING;
+
 /** Cost of the level after `level`. Whole dollars. */
 export function levelCost(
   definition: DepartmentDefinition,
   kind: DepartmentUpgrade,
   level: number,
+  pricing: DepartmentPricing = AP2_PRICING,
 ): number {
   const base = primaryPrice(definition);
   const raw =
@@ -280,7 +299,7 @@ export function levelCost(
         qualityFactor(level) *
         AP2_CURVES.qualityCost.growth ** (level - 1)
       : kind === 'staff'
-        ? AP2_CURVES.hireCost.factor * base * hireStep(level)
+        ? pricing.hireFactor * base * hireStep(level)
         : AP2_CURVES.speedCost.factor * base * AP2_CURVES.speedCost.growth ** (level - 1);
   return Math.ceil(raw);
 }
@@ -307,16 +326,41 @@ export function planBulk(
   kind: DepartmentUpgrade,
   mode: BulkMode,
   money: number,
+  pricing: DepartmentPricing = AP2_PRICING,
+): BulkPlan {
+  return mode === 'max'
+    ? plan(definition, levels, kind, Infinity, money, pricing)
+    : plan(definition, levels, kind, mode, Infinity, pricing);
+}
+
+/**
+ * Exact cost of the next `count` levels, fewer when the gate comes first; money aside (AP4E
+ * BAL-05: a quote buys exactly the levels it shows).
+ */
+export const planLevels = (
+  definition: DepartmentDefinition,
+  levels: DepartmentLevels,
+  kind: DepartmentUpgrade,
+  count: number,
+  pricing: DepartmentPricing = AP2_PRICING,
+): BulkPlan => plan(definition, levels, kind, count, Infinity, pricing);
+
+function plan(
+  definition: DepartmentDefinition,
+  levels: DepartmentLevels,
+  kind: DepartmentUpgrade,
+  wanted: number,
+  budget: number,
+  pricing: DepartmentPricing,
 ): BulkPlan {
   const gate = upgradeGate(levels, kind);
-  const wanted = mode === 'max' ? Infinity : mode;
   let level = levels[kind];
   let cost = 0;
   let bought = 0;
   while (bought < wanted && level < gate) {
-    const next = levelCost(definition, kind, level);
+    const next = levelCost(definition, kind, level, pricing);
     if (!Number.isSafeInteger(cost + next)) break;
-    if (mode === 'max' && cost + next > money) break;
+    if (cost + next > budget) break;
     cost += next;
     level += 1;
     bought += 1;

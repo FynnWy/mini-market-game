@@ -6,6 +6,7 @@ import type {
   EngineFeatures,
 } from './data/departments';
 import type { Ap2State, BulkMode } from './data/departmentEconomy';
+import type { PatiencePhase, WaitCause } from './data/ap4Economy';
 export type ProductId =
   | 'tomato'
   | 'egg'
@@ -224,6 +225,11 @@ export interface CustomerData {
   patienceElapsed?: number;
   /** Stationary checkout waiting only; shelf waits do not trigger the queue reaction. */
   checkoutWaitElapsed?: number;
+  /**
+   * AP4E (AP4 markets only): patience used this visit, in ms, per budget (`AP4_ECONOMY.patience`).
+   * AP4 markets use these instead of `patienceElapsed`.
+   */
+  waited?: { stand: number; checkout: number };
   unhappy?: boolean;
   basketCapacity?: number;
   regularId?: string;
@@ -423,6 +429,12 @@ export interface GameEvent {
     newStage: number;
     milestones: readonly number[];
   };
+  /**
+   * AP4E: on the notice of a shopper who walked out of an AP4 market: who, which budget ran out,
+   * why it waited at that moment and how long it waited in that phase (ms). Its goods went back to
+   * the stands; nothing was booked.
+   */
+  walkout?: { customerId: number; phase: PatiencePhase; cause: WaitCause; waitedMs: number };
   cashPickup?:
     | { amount: number; source: 'register'; cashPoint: CashPointId }
     | { amount: number; source: 'vault' };

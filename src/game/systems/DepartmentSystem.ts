@@ -14,6 +14,9 @@ import {
   type BulkPlanView,
   type DepartmentCommandResult,
   type DepartmentId,
+  type DepartmentOfferBlock,
+  type DepartmentOfferPreview,
+  type DepartmentOfferQuote,
   type DepartmentService,
   type DepartmentStandView,
   type StandSlotView,
@@ -26,10 +29,13 @@ import {
   AP2_CURVES,
   BULK_MODES,
   DEPARTMENTS,
+  ap2ExtraStock,
+  ap2SalePrice,
   bulkAvailable,
   departmentDefinition,
   departmentOpen,
   departmentItemMs,
+  departmentPricing,
   isDepartmentId,
   keptStaff,
   levelCost,
@@ -38,6 +44,7 @@ import {
   milestonesCrossed,
   nextMilestone,
   planBulk,
+  planLevels,
   stageOf,
   upgradeGate,
   type Ap2DepartmentState,
@@ -57,6 +64,8 @@ import { InventorySystem } from './InventorySystem';
 import { applyUpgradeEffects } from './UpgradeSystem';
 
 const KINDS: readonly DepartmentUpgrade[] = ['quality', 'staff', 'speed'];
+/** AP4E BAL-05: a quoted offer no longer matches the market. */
+const OFFER_CHANGED = 'The offer changed';
 const LABELS: Record<DepartmentUpgrade, string> = {
   quality: 'quality',
   staff: 'sellers',
@@ -619,23 +628,114 @@ export class DepartmentSystem {
     department: Ap2DepartmentState,
     kind: DepartmentUpgrade,
   ): string | undefined {
-    if (!departmentOpen(this.state, definition)) return 'Open the department first';
+    return this.ap2Block(definition, department, kind)?.text;
+  }
+
+  private ap2Block(
+    definition: DepartmentDefinition,
+    department: Ap2DepartmentState,
+    kind: DepartmentUpgrade,
+  ): { block: DepartmentOfferBlock; text: string } | undefined {
+    if (!departmentOpen(this.state, definition))
+      return { block: { reason: 'closed' }, text: 'Open the department first' };
     if (department[kind] < upgradeGate(department, kind)) return undefined;
     const milestone = nextMilestone(department.quality);
-    if (kind === 'quality') return 'Maximum quality';
+    if (kind === 'quality')
+      return { block: { reason: 'limit', unlockQuality: null }, text: 'Maximum quality' };
     if (kind === 'staff') {
       // AP3C: seller places open at their own milestones (AP2_CURVES.staffSlots); a save that
       // kept more sellers waits for the milestone that adds a place beyond them.
-      const place = AP2_CURVES.staffSlots.find(
-        (quality) => quality > department.quality && maxStaff(quality) > department.staff,
-      );
-      return place === undefined
-        ? 'Every seller place is filled'
-        : `Reach quality ${place} to hire more sellers`;
+      const place =
+        AP2_CURVES.staffSlots.find(
+          (quality) => quality > department.quality && maxStaff(quality) > department.staff,
+        ) ?? null;
+      return {
+        block: { reason: 'limit', unlockQuality: place },
+        text:
+          place === null
+            ? 'Every seller place is filled'
+            : `Reach quality ${place} to hire more sellers`,
+      };
     }
-    return milestone === null
-      ? 'Maximum service speed'
-      : `Reach quality ${milestone} for faster service`;
+    return {
+      block: { reason: 'limit', unlockQuality: milestone },
+      text:
+        milestone === null
+          ? 'Maximum service speed'
+          : `Reach quality ${milestone} for faster service`,
+    };
+  }
+
+  /**
+   * AP4E BAL-05: the authoritative result of one purchase button, from the current state (see
+   * DepartmentOfferPreview). Null outside AP2 and AP4 markets and for unknown ids. Read-only.
+   */
+  preview(
+    id: DepartmentId,
+    kind: DepartmentUpgrade,
+    mode: BulkMode,
+  ): DepartmentOfferPreview | null {
+    const market = this.state.ap2;
+    if (!market || !isDepartmentId(id) || !KINDS.includes(kind) || !BULK_MODES.includes(mode))
+      return null;
+    const definition = departmentDefinition(id);
+    const department = market.departments[id];
+    const pricing = departmentPricing(this.state);
+    const money = this.state.money;
+    const gate = this.ap2Block(definition, department, kind);
+    let plan = gate ? null : planBulk(definition, department, kind, mode, money, pricing);
+    // MAX that the money does not cover shows the next level and what is missing.
+    if (plan && plan.levels === 0) plan = planLevels(definition, department, kind, 1, pricing);
+    const levels = plan?.levels ?? 0;
+    const cost = plan?.cost ?? 0;
+    const after: Ap2DepartmentState = { ...department, [kind]: department[kind] + levels };
+    const afterMarket: Ap2State = {
+      ...market,
+      departments: { ...market.departments, [id]: after },
+    };
+    const change = <T>(read: (levels: Ap2DepartmentState) => T) => ({
+      from: read(department),
+      to: read(after),
+    });
+    const affordable = levels > 0 && Number.isSafeInteger(cost) && cost <= money;
+    const blocked: DepartmentOfferBlock | null =
+      gate?.block ??
+      (affordable ? null : { reason: 'money', shortfall: Math.max(1, cost - money) });
+    const reason =
+      gate?.text ?? (blocked?.reason === 'money' ? `Need $${blocked.shortfall} more` : undefined);
+    return {
+      id,
+      kind,
+      mode,
+      levels,
+      cost,
+      available: blocked === null,
+      blocked,
+      ...(reason ? { reason } : {}),
+      quote: levels > 0 ? { id, kind, fromLevel: department[kind], levels, cost } : null,
+      level: change((levels) => levels[kind]),
+      limit: change((levels) => upgradeGate(levels, kind)),
+      endsAtLimit: plan?.gated ?? true,
+      stage: change(({ quality }) => stageOf(quality)),
+      milestones: kind === 'quality' ? milestonesCrossed(department.quality, after.quality) : [],
+      nextMilestone: change(({ quality }) => nextMilestone(quality)),
+      products: definition.products.map((productId) => ({
+        productId,
+        open: this.state.unlockedProducts.includes(productId),
+        price: {
+          from: salePrice(this.state, productById(productId)!),
+          to: ap2SalePrice({ ap2: afterMarket }, productId)!,
+        },
+      })),
+      itemServiceMs: change(({ speed }) => departmentItemMs(id, speed)),
+      sellers: change(({ staff }) => staff),
+      sellerPlaces: change(({ quality }) => maxStaff(quality)),
+      speedLevels: change(({ quality }) => maxSpeed(quality)),
+      extraStock: {
+        from: ap2ExtraStock(this.state, definition.products[0])!,
+        to: ap2ExtraStock({ ap2: afterMarket }, definition.products[0])!,
+      },
+    };
   }
 
   private ap2UpgradeView(
@@ -646,14 +746,15 @@ export class DepartmentSystem {
     const money = this.state.money;
     const gate = upgradeGate(department, kind);
     const current = department[kind];
-    const cost = current < gate ? levelCost(definition, kind, current) : null;
+    const pricing = departmentPricing(this.state);
+    const cost = current < gate ? levelCost(definition, kind, current, pricing) : null;
     const blocked = this.ap2Gate(definition, department, kind);
     const reason =
       blocked ?? (cost !== null && money < cost ? `Need $${cost - money} more` : undefined);
     const bulk = Object.fromEntries(
       BULK_MODES.map((mode) => {
         if (blocked) return [`${mode}`, NO_BULK];
-        const plan = planBulk(definition, department, kind, mode, money);
+        const plan = planBulk(definition, department, kind, mode, money, pricing);
         return [
           `${mode}`,
           { levels: plan.levels, cost: plan.cost, available: bulkAvailable(plan, money) },
@@ -677,11 +778,22 @@ export class DepartmentSystem {
    * whole sum is debited in one ledger step before any level changes. x1 and x10 are all or
    * nothing; MAX buys what the money covers. A purchase may cross milestones; every milestone
    * crossed develops the department once.
+   *
+   * AP4E BAL-05: with a `quote` from `preview`, the purchase buys exactly the quoted levels at
+   * the quoted cost (also for MAX), or nothing: it is refused with 'The offer changed' when the
+   * upgrade's level or the cost of those levels is no longer the quoted one. Quotes belong to
+   * AP2 and AP4 markets.
    */
-  purchase(id: DepartmentId, kind: DepartmentUpgrade, mode: BulkMode = 1): DepartmentCommandResult {
+  purchase(
+    id: DepartmentId,
+    kind: DepartmentUpgrade,
+    mode: BulkMode = 1,
+    quote?: DepartmentOfferQuote,
+  ): DepartmentCommandResult {
     if (!KINDS.includes(kind)) return { ok: false, reason: 'Unknown upgrade' };
     if (!BULK_MODES.includes(mode)) return { ok: false, reason: 'Unknown purchase amount' };
-    if (this.state.ap2) return this.purchaseAp2(this.state.ap2, id, kind, mode);
+    if (this.state.ap2) return this.purchaseAp2(this.state.ap2, id, kind, mode, quote);
+    if (quote) return { ok: false, reason: OFFER_CHANGED };
     if (!ap1Enabled(this.state)) return { ok: false, reason: 'The department prototype is off' };
     if (!AP1_DEPARTMENT_IDS.includes(id as Ap1DepartmentId))
       return { ok: false, reason: 'Unknown department' };
@@ -718,18 +830,34 @@ export class DepartmentSystem {
     id: DepartmentId,
     kind: DepartmentUpgrade,
     mode: BulkMode,
+    quote?: DepartmentOfferQuote,
   ): DepartmentCommandResult {
     if (!isDepartmentId(id)) return { ok: false, reason: 'Unknown department' };
     const definition = departmentDefinition(id);
     const department = market.departments[id];
     const position = shelfPosition(this.state, definition.products[0]);
     const money = this.state.money;
-    const plan = planBulk(definition, department, kind, mode, money);
+    const pricing = departmentPricing(this.state);
+    const plan = quote
+      ? planLevels(definition, department, kind, quote.levels, pricing)
+      : planBulk(definition, department, kind, mode, money, pricing);
+    if (
+      quote &&
+      (quote.id !== id ||
+        quote.kind !== kind ||
+        quote.fromLevel !== department[kind] ||
+        quote.levels < 1 ||
+        plan.levels !== quote.levels ||
+        plan.cost !== quote.cost)
+    ) {
+      this.emit({ type: 'notice', text: OFFER_CHANGED, ...position });
+      return { ok: false, reason: OFFER_CHANGED };
+    }
     const blocked = this.ap2Gate(definition, department, kind);
     if (blocked || !bulkAvailable(plan, money) || !this.economy.spend(plan.cost)) {
       const shortfall = plan.levels
         ? plan.cost - money
-        : levelCost(definition, kind, department[kind]) - money;
+        : levelCost(definition, kind, department[kind], pricing) - money;
       const reason = blocked ?? `Need $${Math.max(1, shortfall)} more`;
       this.emit({ type: 'notice', text: reason, ...position });
       return { ok: false, reason };

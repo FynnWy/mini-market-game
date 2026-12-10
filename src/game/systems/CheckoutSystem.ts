@@ -528,6 +528,20 @@ export class CheckoutSystem {
     };
   }
 
+  /**
+   * AP4E: shoppers whose order a lane scans now (its progress has started and it is on the
+   * belt). They are being served and use no patience. Empty outside AP2 and AP4 markets.
+   */
+  scanned(): Set<number> {
+    const ids = new Set<number>();
+    if (!this.state.ap2) return ids;
+    for (const lane of openCheckoutLanes(this.state)) {
+      const id = this.laneCustomer.get(lane.id);
+      if (id !== undefined && this.progressOf(lane.id) > 0) ids.add(id);
+    }
+    return ids;
+  }
+
   /** Ids of the shoppers in a lane's line now, every lane (see `CheckoutLaneView.inLine`). */
   shoppersInLine(): Set<number> {
     const ids = new Set<number>();
