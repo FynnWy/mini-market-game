@@ -54,6 +54,7 @@ export class GameRuntime {
   private readonly departmentTrigger?: DepartmentTrigger;
   private readonly ap2Panel?: DepartmentUpgradePanel;
   private readonly ap2Trigger?: DepartmentTrigger<LocalDepartment>;
+  private readonly standButtons = new Map<ProductId, HTMLButtonElement>();
   private readonly income?: IncomeRate;
   private readonly laneButton?: HTMLButtonElement;
   private activeDepartment?: LocalDepartment;
@@ -102,6 +103,16 @@ export class GameRuntime {
       document.querySelector('#joystick')!,
       host,
       () => !this.inputBlocked,
+      this.ap4Layout
+        ? (x, y) => {
+            if (document.querySelector('dialog[open]')) return;
+            const product = this.world.departmentAt(x, y);
+            if (!product) return;
+            return (endX, endY) => {
+              if (this.world.departmentAt(endX, endY) === product) this.openAp4Stand(product);
+            };
+          }
+        : undefined,
     );
     this.floating = new FloatingText(host, (x, y, elevation) =>
       this.world.screenPosition(x, y, elevation),
@@ -115,8 +126,8 @@ export class GameRuntime {
       this.ap2Views = engine.getDepartmentViews();
       const panel = new DepartmentUpgradePanel(
         overlay,
-        (id, kind, mode) => {
-          const result = engine.purchaseDepartmentUpgrade(id, kind, mode);
+        (id, kind, mode, quote) => {
+          const result = engine.purchaseDepartmentUpgrade(id, kind, mode, quote);
           if (result.ok) {
             const local = this.activeDepartment;
             if (local?.family.id === id)
@@ -135,22 +146,33 @@ export class GameRuntime {
         },
         engine.state.supply && getLanguage() === 'de' ? 'de' : 'en',
         (id) => t(productById(id)?.name ?? id),
+        this.ap4Layout
+          ? (id, kind, mode) => engine.previewDepartmentUpgrade(id, kind, mode)
+          : undefined,
       );
-      panel.element.addEventListener('close', departmentDialog.closed, options);
-      this.ap2Panel = panel;
-      this.ap2Trigger = new DepartmentTrigger<LocalDepartment>(
-        overlay,
-        {
-          show: (local, opener) => {
-            this.activeDepartment = local;
-            if (!panel.openForStand(engine.getDepartmentViews(), local.stand.productId, opener))
-              departmentDialog.closed();
-          },
+      panel.element.addEventListener(
+        'close',
+        () => {
+          departmentDialog.closed();
+          if (this.ap4Layout) this.updateAp4StandControls(engine.getDepartmentViews());
         },
-        engine.state.supply && getLanguage() === 'de' ? 'de' : 'en',
-        departmentDialog.opened,
-        ({ stand }) => `Upgrade · ${productById(stand.productId)?.name ?? stand.productId}`,
+        options,
       );
+      this.ap2Panel = panel;
+      if (!this.ap4Layout)
+        this.ap2Trigger = new DepartmentTrigger<LocalDepartment>(
+          overlay,
+          {
+            show: (local, opener) => {
+              this.activeDepartment = local;
+              if (!panel.openForStand(engine.getDepartmentViews(), local.stand.productId, opener))
+                departmentDialog.closed();
+            },
+          },
+          engine.state.supply && getLanguage() === 'de' ? 'de' : 'en',
+          departmentDialog.opened,
+          ({ stand }) => `Upgrade · ${productById(stand.productId)?.name ?? stand.productId}`,
+        );
       const amount = document.querySelector<HTMLElement>('#money-value')!;
       const balance = document.createElement('div');
       amount.replaceWith(balance);
@@ -442,7 +464,8 @@ export class GameRuntime {
         this.departmentPanel.update(engine.getDepartmentViews().find(({ id }) => id === 'tomato'));
       if (this.ap2Panel) {
         this.ap2Views = engine.getDepartmentViews();
-        if (this.ap2Panel.element.open)
+        // AP4 quotes stay on their buttons until the player changes quantity or submits one.
+        if (this.ap2Panel.element.open && !this.ap4Layout)
           this.ap2Panel.update(
             this.ap2Views.find(({ id }) => id === this.activeDepartment?.family.id),
           );
@@ -464,6 +487,8 @@ export class GameRuntime {
   }
 
   private showFloatingText(event: GameEvent): boolean {
+    if (event.walkout) return false;
+    if (this.ap4Layout && this.ap2Panel?.element.open && event.type === 'notice') return false;
     if (!this.departmentPanel && !this.ap2Panel) return true;
     if (event.handoff?.kind && event.handoff.actor !== 'player') return false;
     if (
@@ -536,10 +561,12 @@ export class GameRuntime {
         .map((pad) =>
           engine.state.supply ? { ...pad, title: ap4UpgradeName(upgradeById(pad.upgrade)) } : pad,
         ),
+      this.ap4Layout ? engine.getPatienceView() : null,
     );
     const tomato = this.departmentPanel ? views.find(({ id }) => id === 'tomato') : undefined;
     this.updateGuide(views.flatMap(({ stands }) => stands));
-    if (this.ap2Trigger) this.updateAp2Trigger(views);
+    if (this.ap4Layout) this.updateAp4StandControls(views);
+    else if (this.ap2Trigger) this.updateAp2Trigger(views);
     else this.updateDepartmentTrigger(tomato);
     this.updateLaneButton();
   }
@@ -569,7 +596,11 @@ export class GameRuntime {
     if (!offer || !anchor?.visible) return;
     button.disabled = !offer.available;
     button.dataset.lane = String(offer.lane);
-    const title = offer.reason ?? `${t('Checkout')} ${offer.lane} · ${formatMoney(offer.cost)}`;
+    const purchase = `${t('Checkout')} ${offer.lane} · ${formatMoney(offer.cost)}`;
+    const title =
+      this.ap4Layout && offer.reason
+        ? `${purchase} · ${t(offer.reason)}`
+        : (offer.reason ?? purchase);
     if (button.textContent !== title) button.textContent = title;
     button.style.transform = `translate(${Math.round(anchor.x)}px, ${Math.round(anchor.y)}px) translate(-50%, 0)`;
   }
@@ -587,6 +618,65 @@ export class GameRuntime {
       return;
     }
     trigger.update(view, this.departmentAnchor(view.position));
+  }
+
+  private openAp4Stand(product: ProductId, opener?: HTMLButtonElement): void {
+    const { engine, departmentDialog } = this.services;
+    if (
+      this.inputBlocked ||
+      !this.ap2Panel ||
+      !departmentDialog ||
+      document.querySelector('dialog[open]')
+    )
+      return;
+    const views = engine.getDepartmentViews();
+    const family = views.find(({ stands }) =>
+      stands.some(({ productId }) => productId === product),
+    );
+    const stand = family?.stands.find(({ productId }) => productId === product);
+    if (!family || !stand || !departmentDialog.opened()) return;
+    this.activeDepartment = { family, stand };
+    if (!this.ap2Panel.openForStand(views, product)) {
+      departmentDialog.closed();
+    } else if (opener) {
+      this.ap2Panel.element.addEventListener('close', () => opener.focus({ preventScroll: true }), {
+        once: true,
+        signal: this.events.signal,
+      });
+    }
+  }
+
+  private updateAp4StandControls(views: readonly DepartmentView[]): void {
+    if (this.ap2Panel?.element.open) return;
+    const active = new Set<ProductId>();
+    const frame = this.guide.parentElement!;
+    for (const { stands } of views) {
+      for (const { productId, position } of stands) {
+        const projected = this.world.screenPosition(position.x, position.y, 0.63);
+        if (!projected.visible) continue;
+        active.add(productId);
+        let button = this.standButtons.get(productId);
+        if (!button) {
+          button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'department-trigger ap4-stand-keyboard';
+          button.textContent = '↑';
+          button.setAttribute('aria-haspopup', 'dialog');
+          button.setAttribute(
+            'aria-label',
+            `${t('Upgrade stand')} · ${t(productById(productId)!.name)}`,
+          );
+          const control = button;
+          button.onclick = () => this.openAp4Stand(productId, control);
+          this.standButtons.set(productId, button);
+          frame.append(button);
+        }
+        button.hidden = this.inputBlocked;
+        button.style.transform = `translate(${Math.round(projected.x)}px, ${Math.round(projected.y)}px) translate(-50%, -50%)`;
+      }
+    }
+    for (const [product, button] of this.standButtons)
+      if (!active.has(product)) button.hidden = true;
   }
 
   private updateAp2Trigger(views: readonly DepartmentView[]): void {
@@ -690,6 +780,7 @@ export class GameRuntime {
     this.departmentTrigger?.dispose();
     this.departmentPanel?.dispose();
     this.ap2Trigger?.dispose();
+    this.standButtons.forEach((button) => button.remove());
     this.laneButton?.remove();
     this.ap2Panel?.element.remove();
     this.income?.element.remove();

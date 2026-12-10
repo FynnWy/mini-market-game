@@ -179,13 +179,13 @@ export class PurchasePadDisplays {
         continue;
       }
       if (!visual) {
-        visual = this.createPad(pad.id, arcade);
+        visual = this.createPad(pad.id, arcade, Boolean(state.supply));
         this.pads.set(pad.id, visual);
       }
       visual.level = level;
       visual.position = view.position;
       visual.root.visible = true;
-      this.updatePad(visual, view, state.money, arcade, nearby === view);
+      this.updatePad(visual, view, state.money, arcade, nearby === view, Boolean(state.supply));
     }
     for (const barrier of this.barriers)
       this.updateBarrier(barrier, state, views, step, arcade && reducedMotion);
@@ -209,8 +209,27 @@ export class PurchasePadDisplays {
     money: number,
     arcade: boolean,
     local: boolean,
+    ap4: boolean,
   ): void {
     visual.root.position.set((view.position.x - 640) / 100, 0, (view.position.y - 390) / 100);
+    if (ap4) {
+      const hint =
+        view.hold === 0 && (view.status === 'locked' || local)
+          ? purchasePadStatus(view, money)
+          : '';
+      const signature = `${view.title}|${view.status}|${view.cost}|${hint}`;
+      if (signature !== visual.signature) {
+        visual.signature = signature;
+        visual.tile.material = material(ARCADE_TILE[view.status]);
+        visual.title.setText(view.title, ARCADE_PRICE[view.status], '');
+        visual.price.setText(formatMoney(view.cost), ARCADE_PRICE[view.status], '');
+        visual.status.setText(hint, ARCADE_PRICE[view.status], '#fffdf0');
+      }
+      visual.status.object.visible = Boolean(hint);
+      visual.hold.visible = view.hold > 0;
+      visual.hold.geometry.setDrawRange(0, Math.floor(view.hold * 64) * 6);
+      return;
+    }
     if (arcade) {
       const signature = `${view.title}|${view.status}|${view.cost}`;
       if (signature !== visual.signature) {
@@ -284,7 +303,7 @@ export class PurchasePadDisplays {
     (barrier.reveal.material as MeshBasicMaterial).opacity = 0.5 * (1 - progress);
   }
 
-  private createPad(id: PurchasePadId, arcade: boolean): PadVisual {
+  private createPad(id: PurchasePadId, arcade: boolean, ap4: boolean): PadVisual {
     const width = arcade ? 0.91 : id === 'expansion' ? 1.5 : 1.0;
     const root = new Group();
     root.name = `purchase-pad-${id}`;
@@ -305,24 +324,30 @@ export class PurchasePadDisplays {
       return sign;
     };
     const title = flat(
-      label(root, '', arcade ? 0.44 : width - 0.08, arcade ? 0.44 : 0.2, {
-        id: `pad:${id}:title`,
-        kind: 'object',
-        mount: 'surface',
-        foreground: '#ffffff',
-        background: '#168a65',
-        border: false,
-      }),
-      arcade ? -0.19 : -0.52,
+      label(
+        root,
+        '',
+        ap4 ? width - 0.09 : arcade ? 0.44 : width - 0.08,
+        ap4 ? 0.22 : arcade ? 0.44 : 0.2,
+        {
+          id: `pad:${id}:title`,
+          kind: 'object',
+          mount: 'surface',
+          foreground: '#ffffff',
+          background: '#168a65',
+          border: false,
+        },
+      ),
+      ap4 ? -0.24 : arcade ? -0.19 : -0.52,
     );
     const price = flat(
-      label(root, '', 0.7, 0.3, {
+      label(root, '', ap4 ? width - 0.09 : 0.7, 0.3, {
         id: `pad:${id}:price`,
         kind: 'status',
         mount: 'surface',
         foreground: '#117054',
       }),
-      arcade ? 0.23 : 0,
+      ap4 ? 0.035 : arcade ? 0.23 : 0,
     );
     const status = flat(
       label(root, '', width - 0.08, 0.18, {
@@ -331,7 +356,7 @@ export class PurchasePadDisplays {
         mount: 'surface',
         foreground: '#4b6b58',
       }),
-      arcade ? 0.55 : 0.5,
+      ap4 ? 0.31 : arcade ? 0.55 : 0.5,
     );
     return { root, tile, circle, title, price, status, hold, signature: '' };
   }

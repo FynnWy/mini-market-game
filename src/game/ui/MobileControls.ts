@@ -1,5 +1,8 @@
 import type { Vec2 } from '../types';
 
+const TAP_SLOP = 9;
+const TAP_MS = 450;
+
 /** Fixed thumbstick on touch screens, or a floating stick when dragging the world. */
 export class MobileControls {
   readonly vector: Vec2 = { x: 0, y: 0 };
@@ -8,21 +11,33 @@ export class MobileControls {
   private readonly knob: HTMLElement;
   private readonly events = new AbortController();
   private floating = false;
+  private tap?: { x: number; y: number; at: number; release(x: number, y: number): void };
   private captureTarget: HTMLElement | null = null;
 
   constructor(
     private readonly element: HTMLElement,
     surface: HTMLElement,
     canMove: () => boolean,
+    prepareTap?: (x: number, y: number) => ((x: number, y: number) => void) | undefined,
   ) {
     this.knob = element.querySelector('.joystick-knob')!;
     const options = { signal: this.events.signal };
+    if (prepareTap)
+      window.addEventListener(
+        'pointerdown',
+        (event) => {
+          if (this.pointer !== null && event.pointerId !== this.pointer) this.tap = undefined;
+        },
+        { ...options, capture: true },
+      );
     const start = (event: PointerEvent, floating: boolean) => {
       if (this.pointer !== null || event.button !== 0 || !canMove()) return;
       event.preventDefault();
       surface.focus({ preventScroll: true });
       this.pointer = event.pointerId;
       this.floating = floating;
+      const release = floating && event.isPrimary && prepareTap?.(event.clientX, event.clientY);
+      if (release) this.tap = { x: event.clientX, y: event.clientY, at: event.timeStamp, release };
       this.captureTarget = event.currentTarget as HTMLElement;
       this.captureTarget.setPointerCapture(event.pointerId);
       if (floating) {
@@ -44,7 +59,22 @@ export class MobileControls {
     const release = (event: PointerEvent) => {
       if (event.pointerId === this.pointer) this.reset();
     };
-    window.addEventListener('pointerup', release, options);
+    window.addEventListener(
+      'pointerup',
+      (event) => {
+        if (event.pointerId !== this.pointer) return;
+        const tap = this.tap;
+        this.reset();
+        if (
+          tap &&
+          canMove() &&
+          event.timeStamp - tap.at <= TAP_MS &&
+          Math.hypot(event.clientX - tap.x, event.clientY - tap.y) <= TAP_SLOP
+        )
+          tap.release(event.clientX, event.clientY);
+      },
+      options,
+    );
     window.addEventListener('pointercancel', release, options);
     element.addEventListener('lostpointercapture', release, options);
     surface.addEventListener('lostpointercapture', release, options);
@@ -53,6 +83,7 @@ export class MobileControls {
   reset(): void {
     const pointer = this.pointer;
     this.pointer = null;
+    this.tap = undefined;
     if (pointer !== null && this.captureTarget?.hasPointerCapture(pointer))
       this.captureTarget.releasePointerCapture(pointer);
     this.captureTarget = null;
@@ -81,6 +112,8 @@ export class MobileControls {
     const dy = event.clientY - this.center.y;
     const radius = this.element.clientWidth * 0.3;
     const distance = Math.hypot(dx, dy);
+    if (this.tap && distance <= TAP_SLOP) return;
+    this.tap = undefined;
     const scale = Math.min(1, radius / (distance || 1));
     const magnitude = Math.max(0, (Math.min(1, distance / radius) - 0.12) / 0.88);
     this.vector.x = distance ? (dx / distance) * magnitude : 0;

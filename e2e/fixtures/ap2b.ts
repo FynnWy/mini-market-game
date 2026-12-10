@@ -56,13 +56,13 @@ dairyQuality.bulk = {
   10: { levels: 0, cost: 0, available: false },
   max: { levels: 0, cost: 0, available: false },
 };
+const params = new URLSearchParams(location.search);
 const panel = new DepartmentUpgradePanel(document.body, (id, kind, mode) => {
   document.body.dataset.purchase = `${id}:${kind}:${mode}`;
   if (kind === 'speed') return { ok: false, reason: 'Quote changed. Try again.' };
   return { ok: true };
 });
 const income = new IncomeRate(document.querySelector('#account')!.parentElement!);
-const params = new URLSearchParams(location.search);
 income.update(
   params.has('income')
     ? { perMinute: 1250, measuredMs: params.has('partial') ? 25000 : 60000, windowMs: 60000 }

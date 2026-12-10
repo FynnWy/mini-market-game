@@ -154,3 +154,22 @@
   max-width: 154px;
   overflow-wrap: anywhere;
 }
+
+/* The stand itself receives pointer taps. Keep a separate keyboard/screen-reader control. */
+.ap4-stand-keyboard {
+  pointer-events: none;
+  opacity: 0;
+}
+.ap4-stand-keyboard:focus-visible {
+  opacity: 1;
+}
+
+.ap4-department-panel li > div > span {
+  font-variant-numeric: tabular-nums;
+}
+
+.ap4-offer-effect {
+  color: #15583f;
+  font-size: 13px;
+  font-weight: 750;
+}

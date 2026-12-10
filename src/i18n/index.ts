@@ -85,7 +85,31 @@ const phrasePatterns = {
 export function t(value: string | null | undefined): string {
   if (value == null) return '';
   if (language === 'en' || !value) return value;
-  if (language === 'de') return dictionaries.de.get(normalize(value)) ?? value;
+  if (language === 'de') {
+    const exact = dictionaries.de.get(normalize(value));
+    if (exact !== undefined) return exact;
+    const short = /^Need (\$[\d.,]+[KMBT]?) more$/i.exec(value);
+    if (short) return `Es fehlen ${short[1]}`;
+    const hireQuality = /^Reach quality (\d+) to hire more sellers$/.exec(value);
+    if (hireQuality) return `Weitere Verkäufer ab Produktstufe ${hireQuality[1]}`;
+    const speedQuality = /^Reach quality (\d+) for faster service$/.exec(value);
+    if (speedQuality) return `Schnellere Bedienung ab Produktstufe ${speedQuality[1]}`;
+    const uncollected = /^Uncollected: (\$[\d.,]+[KMBT]?)$/i.exec(value);
+    if (uncollected) return `Offen: ${uncollected[1]}`;
+    const collected = /^Collected (\$[\d.,]+[KMBT]?)( from vault)?$/i.exec(value);
+    if (collected) return `${collected[1]} ${collected[2] ? 'aus dem Tresor' : 'eingesammelt'}`;
+    const carts = /^Carts (\d+\/\d+)$/i.exec(value);
+    if (carts) return `Wagen ${carts[1]}`;
+    const level = /^(?:Player )?Level (\d+)$/i.exec(value);
+    if (level) return `Stufe ${level[1]}`;
+    const laneLevel = /^Reach player level (\d+)$/i.exec(value);
+    if (laneLevel) return `Stufe ${laneLevel[1]} erreichen`;
+    const orders = /^(\d+\/\d+) orders$/i.exec(value);
+    if (orders) return `${orders[1]} Einkäufe`;
+    const waiting = /^(\d+) waiting$/i.exec(value);
+    if (waiting) return `${waiting[1]} warten`;
+    return value;
+  }
   const locale = language;
   const dictionary = dictionaries[locale];
   const patterns = phrasePatterns[locale];

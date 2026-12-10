@@ -1,4 +1,7 @@
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
+import { cashPosition } from '../src/game/data/cashPoints';
+import { openCheckoutLanes } from '../src/game/data/layout';
+import { officeAt } from '../src/game/data/office';
 import { playAp2Market } from './sim/ap2/ap2Bot';
 import { upgradeCost } from '../src/game/data/upgrades';
 import { describe, expect, it } from 'vitest';
@@ -14,6 +17,39 @@ import { AP4_PICKS } from '../src/game/data/ap4Layout';
 import { guidanceTarget } from '../src/game/systems/BusinessInsights';
 
 describe('AP4 live presentation contract', () => {
+  it('guides AP4 players to actual open lane cash points, drive-through and vault', () => {
+    const state = createInitialState('ap4');
+    state.tutorialStep = 5;
+    const second = state.cashStacks.second;
+    second.amount = 25;
+    expect(guidanceTarget(state)?.position).not.toEqual(cashPosition('second'));
+    state.upgrades.secondCashier = 1;
+    state.ap2!.checkoutLanes = 2;
+    expect(openCheckoutLanes(state).map(({ cash }) => cash)).toEqual([
+      'store',
+      'second',
+      'second',
+      'store',
+    ]);
+    expect(guidanceTarget(state)).toEqual({
+      position: cashPosition('second'),
+      label: 'Collect cash',
+    });
+    second.amount = 0;
+    state.cashStacks.store.amount = 40;
+    expect(guidanceTarget(state)?.position).toEqual(cashPosition('store'));
+    state.cashStacks.store.amount = 0;
+    state.upgrades.driveThrough = 1;
+    state.cashStacks.drive.amount = 20;
+    expect(guidanceTarget(state)?.position).toEqual(cashPosition('drive'));
+    state.cashStacks.drive.amount = 0;
+    state.office.vault = 90;
+    expect(guidanceTarget(state)).toEqual({
+      position: officeAt(state).vaultCollect,
+      label: 'Collect vault cash',
+    });
+  });
+
   it('uses the same handoff event for real pick, player stock and return', () => {
     const engine = new GameEngine(createInitialState('ap4'), { economy: 'ap4' });
     const { state } = engine;
