@@ -36,15 +36,16 @@ export const AP4_ECONOMY = {
   },
   /**
    * BAL-02/03: stock workers (the `helpers` upgrade).
-   * - Prices: worker n costs `first × growth^(n−1)`, at least half a minute of the income scale
-   *   at its player level (as store capacity, AP3C_CURVES.capacityPrice), and never less than
-   *   its AP2 price.
+   * - Prices: worker n costs `first × growth^(n−1)`, at least `incomeMinutes` of the income
+   *   scale at its player level (like store capacity, AP3C_CURVES.capacityPrice), and never
+   *   less than its AP2 price.
    * - `cap`: the most workers an AP4 market can hire. A save that already has more keeps them,
    *   but cannot hire beyond them.
    */
   stockWorkers: {
     first: 450,
     growth: 1.9,
+    incomeMinutes: 0.5,
     cap: 8,
   },
 } as const;

@@ -46,7 +46,7 @@ interface Variant {
   name: string;
   hireFactor: number;
   cashierHire: number;
-  worker: { first: number; growth: number; cap: number };
+  worker: { first: number; growth: number; incomeMinutes: number; cap: number };
   patience: { standMs: number; checkoutMs: number };
 }
 const CANDIDATE: Variant = {
@@ -57,7 +57,7 @@ const CANDIDATE: Variant = {
   patience: { standMs: AP4_ECONOMY.patience.standMs, checkoutMs: AP4_ECONOMY.patience.checkoutMs },
 };
 /**
- * The AP4D values of main: AP2 prices (a worker price of 0 and a cashier hire of 0 leave the AP2
+ * The AP4D values of main: AP2 prices (worker prices of 0 and a cashier hire of 0 leave the AP2
  * price in place), 20 workers, 120 s patience. Main has one 120-s budget for the whole visit;
  * 120 s per phase is the closest setting of the new rule.
  */
@@ -65,7 +65,7 @@ const BEFORE: Variant = {
   name: 'AP4D (before)',
   hireFactor: 12,
   cashierHire: 0,
-  worker: { first: 0, growth: 1, cap: 20 },
+  worker: { first: 0, growth: 1, incomeMinutes: 0, cap: 20 },
   patience: { standMs: 120_000, checkoutMs: 120_000 },
 };
 
