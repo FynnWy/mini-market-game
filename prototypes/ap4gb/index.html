@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#9eb887" />
+    <title>Mini Market · AP4G Designprototyp</title>
+  </head>
+  <body>
+    <main id="market" aria-label="Interaktiver Mini-Market-Designprototyp">
+      <canvas
+        id="view"
+        aria-label="3D-Supermarkt. Bewege die Spielfigur mit den Pfeiltasten oder dem Joystick."
+        tabindex="0"
+      ></canvas>
+      <header class="hud">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true"><i></i></div>
+          <div><strong>Mini Market</strong><small>Prototyp · Testdaten</small></div>
+        </div>
+        <div class="wallet" aria-label="Guthaben">
+          <span aria-hidden="true">$</span><strong id="wallet">1.690 $</strong>
+        </div>
+      </header>
+      <div id="affordances">
+        <button
+          class="stand-upgrade"
+          type="button"
+          data-stand="tomato"
+          aria-label="Tomatenstand verbessern"
+          title="Tomatenstand verbessern"
+        >
+          ↑
+        </button>
+        <button
+          class="stand-upgrade"
+          type="button"
+          data-stand="bakery"
+          aria-label="Bäckerei verbessern"
+          title="Bäckerei verbessern"
+        >
+          ↑
+        </button>
+      </div>
+      <p class="hint" id="hint" aria-live="off" hidden></p>
+      <div class="controls">
+        <div id="joystick" role="img" aria-label="Joystick"><i></i></div>
+        <div class="view-picker" role="group" aria-label="Prototypansicht">
+          <button type="button" data-stage="early" aria-pressed="true">Kompakt</button>
+          <button type="button" data-stage="grown" aria-pressed="false">Ausgebaut</button>
+        </div>
+      </div>
+      <p id="startup" role="status">Markt wird aufgebaut …</p>
+    </main>
+    <dialog id="upgrade" aria-labelledby="department-title">
+      <header class="panel-title">
+        <div class="badge" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div>
+          <small>Abteilung</small>
+          <h1 id="department-title">Tomaten</h1>
+        </div>
+        <button class="close" type="button" aria-label="Schließen" autofocus>×</button>
+      </header>
+      <div class="modes" role="group" aria-label="Kaufmenge">
+        <button type="button" data-mode="1" aria-pressed="true">×1</button>
+        <button type="button" data-mode="10" aria-pressed="false">×10</button>
+        <button type="button" data-mode="max" aria-pressed="false">MAX</button>
+      </div>
+      <ul class="offers">
+        <li data-kind="quality">
+          <i class="quality-icon" aria-hidden="true">◇</i>
+          <div class="detail">
+            <strong>Qualität</strong>
+            <div class="effect"><span></span><i>→</i><b></b></div>
+          </div>
+          <button type="button" data-buy="quality"><strong></strong><small></small></button>
+        </li>
+        <li data-kind="staff">
+          <i class="staff-icon" aria-hidden="true">●</i>
+          <div class="detail">
+            <strong>Verkäufer</strong>
+            <div class="effect"><span></span><i>→</i><b></b></div>
+          </div>
+          <button type="button" data-buy="staff"><strong></strong><small></small></button>
+        </li>
+        <li data-kind="speed">
+          <i class="speed-icon" aria-hidden="true">↗</i>
+          <div class="detail">
+            <strong>Tempo</strong>
+            <div class="effect"><span></span><i>→</i><b></b></div>
+          </div>
+          <button type="button" data-buy="speed"><strong></strong><small></small></button>
+        </li>
+      </ul>
+      <p id="purchase-status" role="status" aria-live="polite"></p>
+    </dialog>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
