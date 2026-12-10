@@ -17,20 +17,85 @@ This work package produces evidence and a proposed contract only:
 
 Deliverables in this PR:
 
-| File                               | What                                                                                                     |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `docs/AP4GA_LAYOUT_ECONOMY.md`     | This document: analysis, proposals, contract drafts                                                      |
-| `docs/ap4ga-measurements.md`       | Generated layout report: layout 8, plan A by stage, and the AP4G-A2 plan variants                        |
-| `docs/ap4ga-economy.md`            | Generated economy report: baseline, density, automation, and the AP4G-A2 staged combination             |
-| `docs/ap4ga/*.svg`                 | To-scale floor plans: layout 8, plan A, all six plans in full, plans D and B2 by stage                   |
-| `tests/ap4ga-measure.test.ts`      | Opt-in layout audit (`AP4GA_MEASURE=<file>`, `AP4GA_SVG=<dir>`), with consistency checks of every plan   |
+| File                               | What                                                                                                   |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `docs/AP4GA_LAYOUT_ECONOMY.md`     | This document: analysis, proposals, contract drafts                                                    |
+| `docs/ap4ga-measurements.md`       | Generated layout report: layout 8, plan A by stage, and the AP4G-A2 plan variants                      |
+| `docs/ap4ga-economy.md`            | Generated economy report: baseline, density, automation, and the AP4G-A2 staged combination            |
+| `docs/ap4ga/*.svg`                 | To-scale floor plans: layout 8, plan A, all six plans in full, plans D and B2 by stage                 |
+| `tests/ap4ga-measure.test.ts`      | Opt-in layout audit (`AP4GA_MEASURE=<file>`, `AP4GA_SVG=<dir>`), with consistency checks of every plan |
 | `tests/ap4ga-economy.test.ts`      | Opt-in economy runs (`AP4GA_ECONOMY=<file>`, `AP4GA_ONLY=baseline\|density\|automation\|staged`)       |
-| `tests/ap4ga/proposal.ts`          | The plans A–D as isolated data, with the engine's wall rule, route search and clearance checks           |
-| `tests/ap4ga/economy.ts`, `svg.ts` | Measurement probe and candidate switches (restored after each run); SVG plan writer                      |
+| `tests/ap4ga/proposal.ts`          | The plans A–D as isolated data, with the engine's wall rule, route search and clearance checks         |
+| `tests/ap4ga/economy.ts`, `svg.ts` | Measurement probe and candidate switches (restored after each run); SVG plan writer                    |
 
 Without their environment variables, the new tests are skipped. The default test run is unchanged.
 
 ## 0. Summary
+
+### 0.1 AP4G-A2 (this revision)
+
+**Layout: plan D, with B2 as the fallback** (§3.7–3.10). Six plans were measured with the same
+purchases, route search and new clearance rules. A figure is 50 wide; front aisles need 100.
+
+- **Plan A (the AP4G-A draft) fails clearance.** Its aisles are 82, its receiving doors 40, and 27
+  measured routes pass a gap of 12. Its expansion 3 opens 256k (+40 %) with four empty places.
+- **Plan D** combines:
+  - AP4G-B department counters (two sections of 135 × 150; bakery 140 × 180 with the oven inside);
+  - three product columns plus a back row for bakery and dairy;
+  - a 50-slot snake with figure clearance;
+  - a 45k office annex.
+
+  Every module opens with the listing of a product it holds. The largest step is 163k, and
+  expansion 3 adds 104k (+12 %). There are no prepared empty places from expansion 3 on, and no
+  clearance problem.
+
+- **Costs of D:**
+  - the hall ends 1.06× layout 8's (0.71× with the office);
+  - the free sales floor is 72 % instead of 79 %: the denser look comes from larger fixtures;
+  - the shopper walk is 1.17× layout 8's.
+- **Fallback B2** keeps engine stands: hall 0.96×, shopper walk 1.05×, the same snake and annex.
+- **Back row:** −14 % shopper walk against plan A. **Snake:** checkout block 349k instead of 406k
+  (−14 %), with 50 real slots.
+- **Bake station:** inside the bakery counter; no floor of its own.
+
+**Economy: the staged combination** (§5.3). The full D5 combination, introduced by expansion,
+with A5's later automation and +10 % prices (S3):
+
+- **Density.** In a new market (bot, active, 45 minutes): 23.3 shoppers in the hall instead of
+  19.4 today, and 38.5 paid orders/min instead of 34.0. In the prepared 60-minute market: +34 %
+  orders and +38 % shoppers, at −34 % revenue per order and −11 % revenue per minute.
+- **Opening.** Staging protects it: expansion 1 at 7:24, against 9:15 with D5 from the start.
+  Level 20 comes at 32:07 (today 33:29).
+- **Checkout.** One lane carries the market to minute 45: 79–84 % scanning, 13–20 s line wait, a
+  snake of at most 27, no checkout walkout.
+- **Weak point: empty stands in minutes 5–15.** A shopper waits at an empty stand in 62–90 % of
+  the seconds, against 44 % and 23 % today. The cause is the cashier's expansion gate, not D5.
+  - With the cashier gated by its $800 price only (S7; bot 7:05, today 2:44), minutes 10–15 fall
+    to 41 %.
+  - Level 20 then comes at 30:28.
+- **Parking** becomes the visible limit: 12–16 drive-pasts/min.
+- **Price +20 %** also raises department upgrade costs and slows a new market. +10 % is the best
+  measured correction.
+
+Recommendation: S2's staging, prices +10 %, and A5's gates with the cashier by price (S7). PO
+decision (§5.4).
+
+**Office** (§4.3):
+
+- The annex is a late, separate purchase: expansion 3, level 15, 2.5 income minutes. A price proxy
+  in the bot costs about half a minute of progression.
+- From its first hire, the accountant collects every lane's cash in the vault. The vault is one
+  stop for all lanes and is never robbed. Its round from the till is 911, against 3,383 in
+  layout 8.
+- Automatic credit to the balance is a later, separate "bank transfer" achievement that needs PO
+  approval.
+- Marketing is bought on a pad at the entrance; Manage is optional.
+- Exact-once ledger, robbery rules, income-based accountant prices and grandfathered ownership are
+  in the contract.
+- Before the layout migration, the original save is copied once to `.pre-layout9`. The migration
+  writes only after a ledger check, and a rollback path keeps every balance (§7.9).
+
+### 0.2 AP4G-A findings
 
 **Layout 8 grows in large steps that do not follow the goods on sale.**
 
@@ -518,7 +583,7 @@ Consistency checks for every stage are run by `proposalProblems`, with no proble
 | Cashier                | 1700, 960                                                  | 1560, 880: the cashier spot                                                                                                                                                   |
 | Second checkout        | 1830, 990                                                  | 1730, 990: east wall of the front block (its wing is still closed)                                                                                                            |
 | Stock workers (helper) | 1300, 690                                                  | 1300, 640: service gap of c0, below the receiving door                                                                                                                        |
-| Marketing              | in the office                                              | **out of the office**: a pad by the entrance (plan D: 1250, 1050); Manage optional (§4.3, O2)                                                                                          |
+| Marketing              | in the office                                              | **out of the office**: a pad by the entrance (plan D: 1250, 1050); Manage optional (§4.3, O2)                                                                                 |
 | Office annex           | —                                                          | 1540, 595: queue hall, at the annex's future door (the top snake row at y 611 passes it only with 30+ shoppers queuing)                                                       |
 | Accountant             | in the office                                              | in the annex, in front of the accountant desk (1540, 450)                                                                                                                     |
 
@@ -538,14 +603,14 @@ Six plans are measured with the same purchases, route search and checks. Source 
 `docs/ap4ga-measurements.md`, section "AP4G-A2: plan variants". Plans:
 `docs/ap4ga/plans-final.svg`, `plan-D-stages.svg`, `plan-B2-stages.svg`.
 
-| Plan | Idea                                                                                                                         | Stand footprint              | Snake slots 15–49                                       |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------- |
-| A    | AP4G-A draft (§3.1–3.6, PR #40 at `3e1cd05`): five columns; c3 and c4 open at expansion 3                                    | engine 156 × 88              | layout 8's `compactQueueSlot` (46 apart, rows 38 apart) |
-| A1   | A, with c4 opened by the bakery or dairy listing instead of expansion 3                                                      | engine                       | as A                                                    |
-| B    | back row: wheat, bread, milk, cheese above the queue hall with their own receiving strip; c4 dropped; annex east of the snake | engine                       | as A                                                    |
-| B2   | B with figure clearance; every column opens with the listing of a product it holds                                           | engine                       | three rows of 12, 38 apart, rows 56 apart               |
-| C    | AP4G-B department counters in four 360-wide columns, each opened in two halves by its departments                            | AP4G-B counters (see below)  | four rows of 9, 42 apart, rows 56 apart                 |
-| D    | C's counters in three columns, B's back row for bakery and dairy, B2's snake, small annex east of the queue hall             | AP4G-B counters              | as B2                                                   |
+| Plan | Idea                                                                                                                          | Stand footprint             | Snake slots 15–49                                       |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------- |
+| A    | AP4G-A draft (§3.1–3.6, PR #40 at `3e1cd05`): five columns; c3 and c4 open at expansion 3                                     | engine 156 × 88             | layout 8's `compactQueueSlot` (46 apart, rows 38 apart) |
+| A1   | A, with c4 opened by the bakery or dairy listing instead of expansion 3                                                       | engine                      | as A                                                    |
+| B    | back row: wheat, bread, milk, cheese above the queue hall with their own receiving strip; c4 dropped; annex east of the snake | engine                      | as A                                                    |
+| B2   | B with figure clearance; every column opens with the listing of a product it holds                                            | engine                      | three rows of 12, 38 apart, rows 56 apart               |
+| C    | AP4G-B department counters in four 360-wide columns, each opened in two halves by its departments                             | AP4G-B counters (see below) | four rows of 9, 42 apart, rows 56 apart                 |
+| D    | C's counters in three columns, B's back row for bakery and dairy, B2's snake, small annex east of the queue hall              | AP4G-B counters             | as B2                                                   |
 
 AP4G-B footprints used in C and D (1 m = 100 units, as `toWorld`):
 
@@ -567,15 +632,15 @@ AP4G-B footprints used in C and D (1 m = 100 units, as `toWorld`):
 
 **Floor added by each purchase** (hall, receiving and office; only purchases that add floor):
 
-| Plan     | Steps                                                                                                                             | Largest step | Expansion 3 step | Final with office |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------- | -----------: | ---------------: | ----------------: |
-| Layout 8 | eggs +475k, expansion 1 +177k, expansion 2 +156k (office 688k from the start)                                                     |         475k |                0 |             1955k |
-| A        | expansion 1 +198k, expansion 2 +128k, expansion 3 +256k, second checkout +177k, office +123k                                      |         256k |             256k |             1194k |
-| A1       | expansion 1 +198k, expansion 2 +128k, expansion 3 +128k, bread oven +128k, second checkout +177k, office +123k                    |         198k |             128k |             1194k |
-| B        | expansion 1 +198k, expansion 2 +128k, expansion 3 +128k, wheat +152k, expansion 4 +67k, second checkout +104k, office +46k        |         198k |             128k |             1136k |
-| B2       | expansion 1 +86k, cans +159k, coffee machine +159k, expansion 3 +159k, wheat +156k, expansion 4 +67k, second checkout +104k, office +45k |  159k |             159k |             1259k |
-| C        | corn +148k, expansion 1 +101k, expansion 2 +104k, berries +148k, expansion 3 +104k, wheat +148k, expansion 4 +104k, second checkout +104k, office +92k | 148k | 104k | 1464k |
-| D        | corn +148k, expansion 1 +86k, expansion 2 +104k, berries +148k, expansion 3 +104k, wheat +163k, expansion 4 +77k, second checkout +104k, office +45k | 163k | 104k | 1390k |
+| Plan     | Steps                                                                                                                                                  | Largest step | Expansion 3 step | Final with office |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -----------: | ---------------: | ----------------: |
+| Layout 8 | eggs +475k, expansion 1 +177k, expansion 2 +156k (office 688k from the start)                                                                          |         475k |                0 |             1955k |
+| A        | expansion 1 +198k, expansion 2 +128k, expansion 3 +256k, second checkout +177k, office +123k                                                           |         256k |             256k |             1194k |
+| A1       | expansion 1 +198k, expansion 2 +128k, expansion 3 +128k, bread oven +128k, second checkout +177k, office +123k                                         |         198k |             128k |             1194k |
+| B        | expansion 1 +198k, expansion 2 +128k, expansion 3 +128k, wheat +152k, expansion 4 +67k, second checkout +104k, office +46k                             |         198k |             128k |             1136k |
+| B2       | expansion 1 +86k, cans +159k, coffee machine +159k, expansion 3 +159k, wheat +156k, expansion 4 +67k, second checkout +104k, office +45k               |         159k |             159k |             1259k |
+| C        | corn +148k, expansion 1 +101k, expansion 2 +104k, berries +148k, expansion 3 +104k, wheat +148k, expansion 4 +104k, second checkout +104k, office +92k |         148k |             104k |             1464k |
+| D        | corn +148k, expansion 1 +86k, expansion 2 +104k, berries +148k, expansion 3 +104k, wheat +163k, expansion 4 +77k, second checkout +104k, office +45k   |         163k |             104k |             1390k |
 
 Expansions 2–4 add floor in B2, C and D only through the products they list (coffee, carrots,
 milk): every module opens with the listing of a product it holds, and the queue hall with
@@ -583,38 +648,39 @@ expansion 1.
 
 **Hall by stage** (prepared empty stand places in brackets):
 
-| Plan     | Start    | Eggs     | Exp 1     | Exp 2     | Exp 3     | Bakery    | Exp 4     | 2nd checkout | Office    |
-| -------- | -------: | -------: | --------: | --------: | --------: | --------: | --------: | -----------: | --------: |
-| Layout 8 |     459k |     934k |     1111k |     1267k |     1267k |     1267k |     1267k |        1267k |     1267k |
-| A        | 312k (2) | 312k (1) |  510k (2) |  638k (1) |  894k (4) |  894k (2) |  894k (0) |    1071k (0) | 1071k (0) |
-| B2       | 324k (2) | 324k (1) |  569k (2) |  728k (1) |  887k (0) | 1042k (0) | 1109k (0) |    1214k (0) | 1214k (0) |
-| D        | 410k (2) | 410k (1) |  644k (1) |  896k (1) | 1001k (0) | 1164k (0) | 1241k (0) |    1345k (0) | 1345k (0) |
+| Plan     |    Start |     Eggs |    Exp 1 |    Exp 2 |     Exp 3 |    Bakery |     Exp 4 | 2nd checkout |    Office |
+| -------- | -------: | -------: | -------: | -------: | --------: | --------: | --------: | -----------: | --------: |
+| Layout 8 |     459k |     934k |    1111k |    1267k |     1267k |     1267k |     1267k |        1267k |     1267k |
+| A        | 312k (2) | 312k (1) | 510k (2) | 638k (1) |  894k (4) |  894k (2) |  894k (0) |    1071k (0) | 1071k (0) |
+| B2       | 324k (2) | 324k (1) | 569k (2) | 728k (1) |  887k (0) | 1042k (0) | 1109k (0) |    1214k (0) | 1214k (0) |
+| D        | 410k (2) | 410k (1) | 644k (1) | 896k (1) | 1001k (0) | 1164k (0) | 1241k (0) |    1345k (0) | 1345k (0) |
 
-From expansion 1 on, each purchase in D adds 7–20 % of the hall (corn's second column at the start adds 36 %); A's expansion 3 adds 40 %, with four empty places.
+From expansion 1 on, each purchase in D adds 7–20 % of the hall (corn's second column at the start
+adds 36 %). A's expansion 3 adds 40 %, with four empty places.
 
 **Walks by stage** (shopper: inside the entrance → stand pocket → snake head; supply: pallet →
 staff spot; means over listed stands):
 
-| Walk     | Plan     | Start | Eggs | Exp 1 | Exp 2 | Exp 3 | Bakery | Exp 4 |
-| -------- | -------- | ----: | ---: | ----: | ----: | ----: | -----: | ----: |
-| Shopper  | Layout 8 |   488 |  569 |   677 |  1006 |  1040 |   1042 |  1111 |
-| Shopper  | A        |   473 |  454 |   624 |   855 |   994 |   1138 |  1245 |
-| Shopper  | B2       |   532 |  481 |   681 |   944 |  1104 |   1105 |  1165 |
-| Shopper  | D        |   716 |  574 |   802 |  1157 |  1298 |   1263 |  1295 |
-| Supply   | Layout 8 |   467 |  559 |   606 |   480 |   478 |    476 |   527 |
-| Supply   | A        |   415 |  529 |   451 |   475 |   456 |    433 |   445 |
-| Supply   | B2       |   429 |  552 |   469 |   493 |   476 |    456 |   441 |
-| Supply   | D        |   300 |  518 |   457 |   534 |   564 |    543 |   523 |
+| Walk    | Plan     | Start | Eggs | Exp 1 | Exp 2 | Exp 3 | Bakery | Exp 4 |
+| ------- | -------- | ----: | ---: | ----: | ----: | ----: | -----: | ----: |
+| Shopper | Layout 8 |   488 |  569 |   677 |  1006 |  1040 |   1042 |  1111 |
+| Shopper | A        |   473 |  454 |   624 |   855 |   994 |   1138 |  1245 |
+| Shopper | B2       |   532 |  481 |   681 |   944 |  1104 |   1105 |  1165 |
+| Shopper | D        |   716 |  574 |   802 |  1157 |  1298 |   1263 |  1295 |
+| Supply  | Layout 8 |   467 |  559 |   606 |   480 |   478 |    476 |   527 |
+| Supply  | A        |   415 |  529 |   451 |   475 |   456 |    433 |   445 |
+| Supply  | B2       |   429 |  552 |   469 |   493 |   476 |    456 |   441 |
+| Supply  | D        |   300 |  518 |   457 |   534 |   564 |    543 |   523 |
 
 **Full store** (15 products, second checkout, office):
 
 | Plan | Hall / office | Free sales floor | Supply mean / max | Shopping mean / max | Opening loop | Vault walk | Checkout block | Snake pairs too close | Front aisle min | Narrow routes |
 | ---- | ------------: | ---------------: | ----------------: | ------------------: | -----------: | ---------: | -------------: | --------------------: | --------------: | ------------: |
-| A    |   1071k / 123k |            77 % |         445 / 643 |         1245 / 2137 |         1618 |        585 |           406k |                    25 |              82 |   27 (gap 12) |
-| B    |    1089k / 46k |            76 % |         430 / 643 |         1076 / 1734 |         1618 |        550 |           333k |                    25 |              72 |   24 (gap 12) |
-| B2   |    1214k / 45k |            79 % |         441 / 675 |         1165 / 1760 |         1703 |        545 |           349k |                     0 |             100 |             0 |
-| C    |    1372k / 92k |            73 % |         566 / 923 |         1642 / 2781 |         1610 |        563 |           364k |                     0 |             100 |             0 |
-| D    |    1345k / 45k |            72 % |         523 / 923 |         1295 / 2079 |         1610 |        545 |           349k |                     0 |             100 |             0 |
+| A    |  1071k / 123k |             77 % |         445 / 643 |         1245 / 2137 |         1618 |        585 |           406k |                    25 |              82 |   27 (gap 12) |
+| B    |   1089k / 46k |             76 % |         430 / 643 |         1076 / 1734 |         1618 |        550 |           333k |                    25 |              72 |   24 (gap 12) |
+| B2   |   1214k / 45k |             79 % |         441 / 675 |         1165 / 1760 |         1703 |        545 |           349k |                     0 |             100 |             0 |
+| C    |   1372k / 92k |             73 % |         566 / 923 |         1642 / 2781 |         1610 |        563 |           364k |                     0 |             100 |             0 |
+| D    |   1345k / 45k |             72 % |         523 / 923 |         1295 / 2079 |         1610 |        545 |           349k |                     0 |             100 |             0 |
 
 Layout 8 for reference: hall 1267k plus the 688k office, free sales floor 79 %, supply 527 / 1068,
 shopping 1111, opening loop 1690, vault walk 1734.
@@ -640,8 +706,8 @@ Readings:
    56 between rows (B2, D): checkout block 349k instead of 406k (−14 %), with no slot pair too
    close. Layout 8's overflow (46 apart, rows 38 apart) has 25 pairs closer than a figure.
 4. **Product-linked steps remove the jump.** Largest step 159k (B2) and 163k (D) against 256k;
-   expansion 3 adds 104k in D (+12 % of the hall) against 256k in A (+40 %). From expansion 3 on, B2,
-   C and D have no prepared empty places.
+   expansion 3 adds 104k in D (+12 % of the hall) against 256k in A (+40 %). From expansion 3 on,
+   B2, C and D have no prepared empty places.
 5. **AP4G-B counters cost floor and walking.** D's counters take 48 % more floor per product than
    an engine stand (135 × 150 against 156 × 88, with service gaps sized for figures). The full hall
    is 1.06× layout 8's (0.71× with the office), the free sales floor falls to 72 %, and the shopper
@@ -661,20 +727,20 @@ bottom + 6; shopper pockets: section bottom + 31 (as `tests/ap4ga/proposal.ts`).
 
 **Modules:**
 
-| Module                     | Rect (left, right × top, bottom)            | Area | Opens with                       |
-| -------------------------- | ------------------------------------------- | ---: | -------------------------------- |
-| `k0r` receiving            | 960, 1320 × 400, 500                        |  36k | start                            |
-| `k0b`, `k0f`               | 960, 1320 × 500, 810 and 810, 1100          | 216k | start                            |
-| `front` checkouts          | 1320, 1760 × 740, 1100                      | 158k | start                            |
-| `k1r` + `k1b`              | 600, 960 × 400, 810                         | 148k | corn or coffee listed            |
-| `k1f`                      | 600, 960 × 810, 1100                        | 104k | coffee listed (expansion 2)      |
-| `queue` hall               | 1320, 1800 × 560, 740                       |  86k | expansion 1 (snake slots 15–49)  |
-| `k2r` + `k2b`              | 240, 600 × 400, 810                         | 148k | strawberry or carrot listed      |
-| `k2f`                      | 240, 600 × 810, 1100                        | 104k | carrot listed (expansion 3)      |
-| `rBack` receiving + bakery | 1320, 1960 × 185, 285 and 1320, 1680 × 285, 560 | 163k | wheat or milk listed       |
-| `dairy`                    | 1680, 1960 × 285, 560                       |  77k | milk listed (expansion 4)        |
-| `checkouts` (east)         | 1760, 2050 × 740, 1100                      | 104k | second checkout                  |
-| `office` annex             | 1800, 2050 × 560, 740 (vault 1960, 2050)    |  45k | office purchase (§4.3)           |
+| Module                     | Rect (left, right × top, bottom)                | Area | Opens with                      |
+| -------------------------- | ----------------------------------------------- | ---: | ------------------------------- |
+| `k0r` receiving            | 960, 1320 × 400, 500                            |  36k | start                           |
+| `k0b`, `k0f`               | 960, 1320 × 500, 810 and 810, 1100              | 216k | start                           |
+| `front` checkouts          | 1320, 1760 × 740, 1100                          | 158k | start                           |
+| `k1r` + `k1b`              | 600, 960 × 400, 810                             | 148k | corn or coffee listed           |
+| `k1f`                      | 600, 960 × 810, 1100                            | 104k | coffee listed (expansion 2)     |
+| `queue` hall               | 1320, 1800 × 560, 740                           |  86k | expansion 1 (snake slots 15–49) |
+| `k2r` + `k2b`              | 240, 600 × 400, 810                             | 148k | strawberry or carrot listed     |
+| `k2f`                      | 240, 600 × 810, 1100                            | 104k | carrot listed (expansion 3)     |
+| `rBack` receiving + bakery | 1320, 1960 × 185, 285 and 1320, 1680 × 285, 560 | 163k | wheat or milk listed            |
+| `dairy`                    | 1680, 1960 × 285, 560                           |  77k | milk listed (expansion 4)       |
+| `checkouts` (east)         | 1760, 2050 × 740, 1100                          | 104k | second checkout                 |
+| `office` annex             | 1800, 2050 × 560, 740 (vault 1960, 2050)        |  45k | office purchase (§4.3)          |
 
 A module that must open with whichever of two products comes first lists both (the bot's order
 varies). Receiving strips are staff only, racks 10 inside their walls, pick line 30 above the
@@ -683,16 +749,16 @@ to `right − 10`); the back row's door is at y 285, x 1615–1675.
 
 **Stands and pallets:**
 
-| Department | Products (east section, west section) | Section centres            | Pallet picks (y 470; back row y 255) |
-| ---------- | ------------------------------------- | -------------------------- | ------------------------------------ |
-| tomato     | tomato, tomato cans                   | (1172.5, 595), (1037.5, 595) | 1240, 1180                         |
-| egg        | egg (one section)                     | (1105, 905)                | 1120                                 |
-| corn       | corn, grilled corn                    | (812.5, 595), (677.5, 595) | 880, 820                             |
-| coffee     | coffee, ground coffee                 | (812.5, 905), (677.5, 905) | 760, 700                             |
-| berry      | strawberry, jam                       | (452.5, 595), (317.5, 595) | 520, 460                             |
-| garden     | carrot, carrot juice                  | (452.5, 905), (317.5, 905) | 400, 340                             |
-| bakery     | bread, wheat (oven inside bread)      | (1540, 385), (1400, 385)   | 1605, 1545                           |
-| dairy      | milk, cheese                          | (1747.5, 370), (1882.5, 370) | 1685, 1745                         |
+| Department | Products (east section, west section) | Section centres              | Pallet picks (y 470; back row y 255) |
+| ---------- | ------------------------------------- | ---------------------------- | ------------------------------------ |
+| tomato     | tomato, tomato cans                   | (1172.5, 595), (1037.5, 595) | 1240, 1180                           |
+| egg        | egg (one section)                     | (1105, 905)                  | 1120                                 |
+| corn       | corn, grilled corn                    | (812.5, 595), (677.5, 595)   | 880, 820                             |
+| coffee     | coffee, ground coffee                 | (812.5, 905), (677.5, 905)   | 760, 700                             |
+| berry      | strawberry, jam                       | (452.5, 595), (317.5, 595)   | 520, 460                             |
+| garden     | carrot, carrot juice                  | (452.5, 905), (317.5, 905)   | 400, 340                             |
+| bakery     | bread, wheat (oven inside bread)      | (1540, 385), (1400, 385)     | 1605, 1545                           |
+| dairy      | milk, cheese                          | (1747.5, 370), (1882.5, 370) | 1685, 1745                           |
 
 **Checkouts, doors and points:**
 
@@ -966,28 +1032,175 @@ Readings:
 4. In a new market, smaller baskets slow the opening. In D5, expansion 1 comes at 9:28 instead of
    5:24, because early receipts are smaller.
 
-### 5.3 Proposal (for acceptance; exact numbers deferred)
+### 5.3 AP4G-A2: the staged combination with A5 automation
 
-- **Baskets:** first-stand items 1 + stage, at most 4. Second-stand items 1. The second-stand
-  chance stays.
-- **Arrivals:** base about 1.5× (20 → 30/min), with the same marketing and expansion multipliers.
-- **Bays** follow arrivals: start 10–12, +4 per expansion. The cap stays 50, and carts keep their
-  role above that.
-  - Parking becomes the visible limit in older markets: shoppers drive past a full lot. That is
-    honest and needs no waiting rule.
-- **Shoppers per stand:** 4–5, so that busy stands show small crowds (in prepared markets this does
-  not change throughput).
-- **Payment:** 1.0 s per order. It matters only while lanes are the limit, which they are in new
-  markets.
-- **Prices:**
-  - Variant 1: unchanged. −20 % income per minute in old markets, with slower progression unless
-    upgrade prices follow; capacity prices already follow the income scale.
-  - Variant 2: product prices +20–25 %. About neutral income, while revenue per visit stays 25–30 %
-    lower than today.
-  - PO decision.
-- **Early phase protection:** keep the start basket (1–2 items) and the start arrivals as today
-  until expansion 1, so that the first minutes do not slow down (D5 delayed expansion 1 by 4
-  minutes).
+A5 (§6) was measured with D4, not D5. The coordinator asked for the whole combination, staged
+rather than applied from minute 0:
+
+- higher arrivals;
+- smaller baskets;
+- parking that follows;
+- A5's later automation;
+- the demand changes introduced step by step;
+- a moderate price correction.
+
+Every S candidate has A5's gates and five shoppers per stand:
+
+- cashier after expansion 1 at $800;
+- second checkout after expansion 4 and level 25, at 3 lane minutes;
+- accountant at level 15;
+- seller hires ×2;
+- first stock worker $900.
+
+| Id  | Demand and baskets                                                                                                                                                   | Prices | Other                                                                |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -----: | -------------------------------------------------------------------- |
+| E0  | today's engine, no gates (reference)                                                                                                                                 |      — | —                                                                    |
+| S0  | D4 from the start (= A5 of §6)                                                                                                                                       |      — | —                                                                    |
+| S1  | D5 from the start                                                                                                                                                    |      — | —                                                                    |
+| S2  | **staged:** engine values until expansion 1; from expansion 1 D5's baskets, bays (12 + 4 per expansion), 1.0 s payment and 25 arrivals/min; from expansion 2, 30/min |      — | —                                                                    |
+| S3  | S2                                                                                                                                                                   |  +10 % | —                                                                    |
+| S4  | S2                                                                                                                                                                   |  +20 % | —                                                                    |
+| S5  | S2                                                                                                                                                                   |  +10 % | office price proxy (§4.4)                                            |
+| S6  | S2                                                                                                                                                                   |  +10 % | first stock worker at the engine price, $450                         |
+| S7  | S2                                                                                                                                                                   |  +10 % | cashier without the expansion gate, $800 from the start (diagnostic) |
+
+Prices are the products' base sale prices × the factor. In the engine, department upgrade costs
+(quality, hire, speed) follow the base price, so a price correction also raises them. Capacity,
+expansion and AP4 staff prices do not change.
+
+Full report: `docs/ap4ga-economy.md`, section "AP4G-A2". About 8 minutes of wall time; no
+campaign.
+
+**New market, 45 minutes (bot; active / automation):**
+
+| Measure                                  |               E0 |              S0 |              S1 |              S2 |              S3 |              S4 |              S6 |              S7 |
+| ---------------------------------------- | ---------------: | --------------: | --------------: | --------------: | --------------: | --------------: | --------------: | --------------: |
+| First cashier                            |      2:44 / 2:51 |   12:22 / 12:26 |   12:03 / 12:09 |   10:25 / 10:49 |     9:57 / 9:57 |   10:26 / 10:26 |     9:57 / 9:57 |     7:05 / 7:00 |
+| Expansion 1                              |      5:24 / 8:01 |     9:44 / 9:39 |     9:15 / 9:16 |     7:51 / 8:04 |     7:24 / 7:24 |     7:24 / 7:24 |     7:24 / 7:24 |     7:16 / 7:00 |
+| First stock worker                       |     7:37 / 12:47 |   16:23 / 16:08 |   16:05 / 16:00 |   15:04 / 14:53 |   15:06 / 15:06 |   15:27 / 15:27 |   13:11 / 13:11 |   11:18 / 10:52 |
+| Expansion 4                              |    18:16 / 22:55 |   23:14 / 23:40 |   22:56 / 23:12 |   22:33 / 22:56 |   21:49 / 21:56 |   22:51 / 22:43 |   21:33 / 21:37 |   19:33 / 19:23 |
+| Accountant                               |    10:31 / 15:53 |   28:38 / 29:02 |   28:12 / 28:28 |   27:09 / 28:23 |   26:27 / 27:22 |   27:22 / 27:32 |   26:40 / 26:37 |   24:33 / 24:45 |
+| Player level 20                          |    33:29 / 37:39 |   34:59 / 35:39 |   34:28 / 35:08 |   32:51 / 34:42 |   32:07 / 33:42 |   33:02 / 33:42 |   33:30 / 32:27 |   30:28 / 30:59 |
+| Paid orders/min                          |      34.0 / 28.8 |     34.6 / 33.0 |     35.7 / 33.8 |     37.9 / 33.8 |     38.5 / 35.1 |     36.6 / 35.0 |     36.4 / 37.1 |     40.1 / 37.1 |
+| Items per order                          |      3.76 / 3.45 |     2.61 / 2.56 |     2.60 / 2.57 |     2.73 / 2.67 |     2.72 / 2.69 |     2.72 / 2.70 |     2.70 / 2.70 |     2.79 / 2.78 |
+| Revenue per order                        | $12,517 / $5,923 | $3,887 / $3,053 | $4,278 / $3,287 | $5,447 / $3,515 | $5,978 / $4,236 | $5,386 / $4,601 | $4,517 / $4,930 | $7,273 / $5,141 |
+| Shoppers in the hall                     |      19.4 / 18.0 |     18.2 / 18.3 |     19.7 / 19.5 |     23.2 / 18.1 |     23.3 / 20.0 |     19.9 / 19.7 |     19.7 / 23.1 |     21.7 / 19.9 |
+| Seconds with a shopper at an empty stand |      11 % / 19 % |     24 % / 24 % |     27 % / 28 % |     24 % / 26 % |     25 % / 24 % |     25 % / 24 % |     21 % / 23 % |     16 % / 15 % |
+| Staffed lanes scanning                   |      81 % / 79 % |     79 % / 79 % |     81 % / 79 % |     83 % / 80 % |     83 % / 79 % |     82 % / 81 % |     80 % / 84 % |     81 % / 80 % |
+| Checkout line wait (s)                   |      15.6 / 17.1 |     13.9 / 15.1 |     13.9 / 14.6 |     18.8 / 12.9 |     18.2 / 15.7 |     13.9 / 14.8 |     15.2 / 19.5 |     16.0 / 15.1 |
+| Snake max                                |          18 / 19 |         18 / 19 |         23 / 22 |         25 / 18 |         24 / 23 |         23 / 26 |         20 / 24 |         25 / 25 |
+| Drive-pasts/min (no bay)                 |        4.2 / 7.3 |       2.0 / 3.1 |       8.1 / 6.6 |      12.8 / 4.6 |     12.3 / 15.6 |     14.5 / 16.2 |     15.5 / 11.6 |      14.6 / 6.3 |
+| Walkouts (all causes; none at checkout)  |            0 / 2 |           0 / 1 |           0 / 3 |           3 / 4 |           2 / 2 |           2 / 2 |           1 / 1 |           0 / 2 |
+| Revenue in 45 minutes                    |   $19.2M / $7.7M |   $6.0M / $4.5M |   $6.9M / $5.0M |   $9.3M / $5.3M |  $10.4M / $6.7M |   $8.9M / $7.2M |   $7.4M / $8.2M |  $13.1M / $8.6M |
+
+**Early phase, active (minutes 0–5 / 5–10 / 10–15):**
+
+| Candidate |            Revenue/min |    Items per order | Seconds with a shopper at an empty stand | Drive-pasts/min (no bay) |    Line wait (s) |
+| --------- | ---------------------: | -----------------: | ---------------------------------------: | -----------------------: | ---------------: |
+| E0        | $279 / $1,749 / $3,635 | 1.58 / 2.21 / 2.89 |                       30 % / 44 % / 23 % |          2.0 / 3.0 / 2.4 | 7.3 / 8.5 / 10.1 |
+| S0        |   $146 / $182 / $1,303 | 1.00 / 1.00 / 1.49 |                       32 % / 66 % / 80 % |          0.4 / 1.8 / 3.2 | 6.3 / 10.7 / 8.5 |
+| S1        |   $158 / $206 / $1,327 | 1.00 / 1.01 / 1.51 |                       39 % / 70 % / 91 % |        5.8 / 11.8 / 13.8 | 6.6 / 10.5 / 9.1 |
+| S2        |   $177 / $270 / $2,101 | 1.49 / 1.50 / 1.69 |                       39 % / 61 % / 87 % |         3.4 / 7.4 / 10.0 | 6.7 / 10.4 / 9.2 |
+| S3        |   $190 / $344 / $2,034 | 1.49 / 1.51 / 1.58 |                       44 % / 62 % / 90 % |          4.6 / 8.0 / 7.6 | 6.8 / 10.9 / 7.0 |
+| S6        |   $190 / $344 / $2,019 | 1.49 / 1.51 / 1.66 |                       44 % / 62 % / 75 % |          4.6 / 8.0 / 5.0 | 6.8 / 10.9 / 7.2 |
+| S7        | $362 / $1,536 / $5,736 | 1.57 / 1.57 / 2.35 |                       35 % / 66 % / 41 % |          3.4 / 6.6 / 8.0 | 6.0 / 9.7 / 10.0 |
+
+**20-minute market, frozen (1 + 4 minutes):**
+
+| Candidate | Shoppers in hall | Paid orders/min | Items per order | Revenue per order | Revenue/min | Drive-pasts/min (no bay) | Snake max | Limiting stage             |
+| --------- | ---------------: | --------------: | --------------: | ----------------: | ----------: | -----------------------: | --------: | -------------------------- |
+| E0        |             14.0 |            36.8 |            3.35 |              $174 |      $6,397 |                      0.0 |        10 | demand 88 %, checkout 12 % |
+| S0        |             12.5 |            36.8 |            2.84 |              $143 |      $5,269 |                      0.0 |         8 | demand 91 %, checkout 9 %  |
+| S1, S2    |             24.8 |            51.0 |            2.85 |              $145 |      $7,419 |                      2.3 |        22 | checkout 100 %             |
+| S3        |             24.8 |            51.0 |            2.85 |              $162 |      $8,284 |                      2.3 |        22 | checkout 100 %             |
+| S4        |             24.8 |            51.0 |            2.85 |              $174 |      $8,876 |                      2.3 |        22 | checkout 100 %             |
+
+**60-minute market, frozen (1 + 4 minutes):**
+
+| Candidate | Shoppers in hall | Paid orders/min | Items per order | Revenue per order | Revenue/min | Drive-pasts/min (no bay) | Snake max | Limiting stage                       |
+| --------- | ---------------: | --------------: | --------------: | ----------------: | ----------: | -----------------------: | --------: | ------------------------------------ |
+| E0        |             24.2 |            53.0 |            4.87 |           $65,079 |  $3,449,204 |                      0.0 |         9 | demand 79 %, none 18 %, checkout 3 % |
+| S0        |             19.8 |            53.5 |            3.13 |           $39,157 |  $2,094,911 |                      0.0 |         8 | demand 100 %                         |
+| S1, S2    |             33.5 |            70.8 |            3.12 |           $39,127 |  $2,768,227 |                      9.3 |        18 | parking 100 %                        |
+| S3        |             33.5 |            70.8 |            3.12 |           $43,179 |  $3,054,929 |                      9.3 |        18 | parking 100 %                        |
+| S4        |             33.5 |            70.8 |            3.12 |           $46,929 |  $3,320,214 |                      9.3 |        18 | parking 100 %                        |
+
+Readings:
+
+1. **Staging protects the opening without giving up density** (S2 against S1). Active /
+   automation:
+   - expansion 1 at 7:51 / 8:04 instead of 9:15 / 9:16;
+   - level 20 at 32:51 / 34:42 instead of 34:28 / 35:08;
+   - 23.2 shoppers in the hall instead of 19.7, and 37.9 paid orders/min instead of 35.7
+     (active).
+
+   Prepared markets are identical for S1 and S2: from expansion 2 the staged values are D5's.
+
+2. **One checkout lane carries every S candidate to minute 45.**
+   - Staffed lanes scan 79–84 % of the time; line wait 13–20 s; snake at most 27 of 50; no
+     checkout walkout.
+   - With large baskets, a lane alone scanned 87–93 % (A2, §6.1). The later second checkout
+     needs the smaller baskets.
+3. **Empty stands are the early weak point, and the cause is the cashier's expansion gate, not
+   D5.**
+   - In minutes 5–10 and 10–15, a shopper waits at an empty stand in 61–70 % and 86–91 % of the
+     seconds for S0–S4, against 44 % and 23 % today (E0, active). S0, with smaller baskets and no
+     extra arrivals, shows the same.
+   - Until the gated cashier comes (≈ 10 minutes), the player is tied to the till. The first
+     stock worker follows at ≈ 15 minutes.
+   - A cheaper first stock worker (S6, $450) helps only from minute 10: 75 % in minutes 10–15,
+     with the worker at 13:11.
+   - **Without the cashier's expansion gate** (S7, still $800):
+     - the bot hires the cashier at 7:05 (today 2:44) and the first stock worker at 11:18;
+     - minutes 10–15 fall to 41 % (S3: 90 %);
+     - expansion 4 comes at 19:33 and level 20 at 30:28, the fastest of all runs, today
+       included;
+     - over 45 minutes the empty-stand share is 16 % (S3 25 %, today 11 %).
+4. **Parking becomes the visible limit.**
+   - Drive-pasts for want of a bay over 45 minutes: 12–16/min in S2–S7 in active play (5–16 in
+     automation play), against 4.2 today.
+   - In the prepared 60-minute market: 9.3/min, and parking limits 100 % of the time.
+   - Bays grow with expansions (12 + 4 per expansion), carts later. That is honest feedback, but
+     it is lost demand. +5 bays per expansion would follow arrivals more closely (not measured).
+5. **Prices: +10 % is the best measured correction.**
+   - S3 reaches expansion 4 at 21:49 / 21:56 and level 20 at 32:07 / 33:42 (active /
+     automation), the earliest of S0–S4 (S4 ties level 20 in automation play).
+   - +20 % (S4) slows a new market, because department upgrades cost 20 % more: expansion 4 at
+     22:51, level 20 at 33:02.
+   - In prepared markets, against today, at 60 / 20 minutes:
+
+     | Candidate | Revenue per minute | Revenue per order (60 min) |
+     | --------- | -----------------: | -------------------------: |
+     | S2        |      −20 % / +16 % |                      −40 % |
+     | S3        |      −11 % / +29 % |                      −34 % |
+     | S4        |       −4 % / +39 % |                      −28 % |
+
+     Paid orders are +34 % and shoppers in the hall +38 % at 60 minutes in all three.
+6. **New-market revenue at minute 45 falls with every gate**: $6.0–10.4M for S0–S6 and $13.1M for
+   S7, against $19.2M today. As in §6.1, this is the income scale's answer to later milestones,
+   not a lasting loss: level 20 comes as early as today or earlier.
+
+### 5.4 Proposal (updated in AP4G-A2; for acceptance, exact numbers deferred)
+
+- **Staged introduction (S2's schedule):**
+  - until expansion 1, today's baskets, bays, payment and arrivals;
+  - from expansion 1:
+    - first-stand items 1 + stage, at most 4; second-stand items 1;
+    - bays 12 + 4 per expansion;
+    - payment 1.0 s;
+    - 25 arrivals/min;
+  - from expansion 2, 30 arrivals/min.
+- **Shoppers per stand:** 5, so that busy stands show small crowds.
+- **Prices: +10 %** on base sale prices (S3).
+  - +20 % only if department upgrade costs are decoupled from sale prices (AP4G-C). Otherwise it
+    slows a new market.
+- **Early supply: the cashier by price, not by expansion gate** (S7).
+  - The first cashier costs $800 and has no expansion gate. It still comes 4–5 minutes later than
+    today (bot: 7:05 against 2:44), and the player is free to restock sooner.
+  - Keeping the gate costs minutes 5–15: 62–90 % of the seconds with a shopper at an empty stand.
+  - PO decision; the A5-faithful variant is S3.
+- **Parking:** as measured (12 + 4); +5 per expansion is an option.
+- **The cap stays 50.** Carts keep their role above the bays.
 
 ## 6. Automation progression
 
@@ -1040,20 +1253,21 @@ Readings:
    gates, price corrections and an office price proxy, is in §5.3 (S candidates). Its result
    changes one gate: the first cashier by price, not by expansion (§5.4).
 
-### 6.2 Proposal
+### 6.2 Proposal (updated in AP4G-A2)
 
 Bot minutes are lower bounds; a person comes later. None of this raises a small regular quality
-upgrade: stand quality, speed, seller speed, carry and worker speed keep their prices.
+upgrade: stand quality, speed, seller speed, carry and worker speed keep their prices. Bot column:
+the recommended S7 and the A5-faithful S3 (§5.3), active / automation.
 
-| Step               | Today (bot) | Proposal                                                                     | Bot with proposal |
-| ------------------ | ----------- | ---------------------------------------------------------------------------- | ----------------- |
-| First seller       | 0:43        | hire factor ×2 (48): after the first rush, by hand first                     | ≈ 2:50            |
-| First cashier      | 2:44        | after expansion 1, hire $800 (or income-based)                               | ≈ 10–12 min       |
-| First stock worker | 7:37–12:47  | first $900, growth unchanged                                                 | ≈ 16 min          |
-| Office annex       | (start)     | after expansion 3, level 15, about 2–3 income minutes                        | ≈ 28–29 min       |
-| Accountant         | 10:31–15:53 | after the office, income-based price, central vault (§4.3)               | ≈ 29 min          |
-| Second checkout    | 38–43 min   | after expansion 4 and player level 22–25, 3 lane minutes; needs §5.3 baskets | ≥ 45 min          |
-| Lanes 3, 4         | level 40/60 | unchanged                                                                    | —                 |
+| Step               | Today (bot)   | Proposal                                                                    | Bot: S7 / S3                   |
+| ------------------ | ------------- | --------------------------------------------------------------------------- | ------------------------------ |
+| First seller       | 0:43          | hire factor ×2 (48): after the first rush, by hand first                    | 2:00                           |
+| First cashier      | 2:44 / 2:51   | hire $800; no expansion gate (S7), or after expansion 1 (S3)                | 7:05 / 7:00; 9:57 / 9:57       |
+| First stock worker | 7:37 / 12:47  | first $900, growth unchanged                                                | 11:18 / 10:52; 15:06 / 15:06   |
+| Office annex       | (start)       | after expansion 3 and level 15, 2.5 income minutes (§4.3, O1)               | proxy 27:45 / 28:54 (§4.4)     |
+| Accountant         | 10:31 / 15:53 | after the office, income-based price, central vault (§4.3)                  | right after the office         |
+| Second checkout    | 38:13 / 42:50 | after expansion 4 and player level 25, 3 lane minutes; needs §5.4's baskets | after minute 45 in every S run |
+| Lanes 3, 4         | level 40/60   | unchanged                                                                   | —                              |
 
 ## 7. Saves and migration
 
@@ -1217,46 +1431,74 @@ Presentation rules (proposal):
 
 ## 9. Open product decisions
 
-1. Accept the column grid and the stand order of §3.2 (tomatoes in the middle row of the start
-   column), or ask for the "back row" variant (§3.5) to shorten the full store's shopper walk.
-2. Expansion 4 adding no floor (dairy in prepared places), or a separate dairy module.
-3. Bake station: within the bread stand, or as wall equipment.
-4. Office annex: gate (expansion 3 + level 15?) and price (2–3 income minutes?).
-5. Accountant benefit: automatic banking at level 1, or only with a later "vault transfer" level.
-6. Marketing: Manage panel only, or also the entrance pad.
-7. Baskets: at most 4 first-stand items? Arrivals ×1.5? Price correction: none, or +20–25 %?
-8. Automation gates:
-   - first seller ×2;
-   - cashier after expansion 1 at $800 or income-based;
-   - second checkout after expansion 4 at level 22 or 25;
-   - first stock worker $900.
-9. Checkout block: keep the 50-slot snake geometry, or tighten it (§3.5).
-10. The offline-warning observation from the playtest is not part of AP4G-A. It needs its own check.
+1. **Layout 9 base:**
+   - plan D (AP4G-B department counters, back row for bakery and dairy);
+   - or B2 (engine stands, same back row, snake and annex).
+
+   Plan A is withdrawn (§3.10).
+
+2. **Stand footprint and product details for AP4G-C:**
+   - department counters of two 135 × 150 sections;
+   - the egg counter as one section;
+   - the bakery 2 × 140 × 180 with the oven in the bread section.
+3. **Checkout block:** the wide snake (three rows of 12, figure clearance, 50 real slots).
+4. **Office annex:** gate (expansion 3 and level 15) and price (2.5 income minutes; proxy measured
+   in §4.4).
+5. **Accountant:** income-based price (O3) and central vault collection from the first hire (O4).
+6. **Bank transfer** (automatic credit, O5): accept it as a later achievement, with its gate and
+   price. Nothing auto-credits without this approval.
+7. **Marketing:** a pad at the entrance (O2); Manage optional.
+8. **Economy:** the staged combination of §5.3 and its price correction (§5.4).
+9. **Early supply** (§5.3, reading 3): which protection, if any, before AP4G-C.
+10. **Automation gates (A5):**
+    - first seller ×2;
+    - cashier after expansion 1 at $800;
+    - second checkout after expansion 4 and level 25;
+    - first stock worker at $900 or $450.
+11. **Rollback (§7.9):**
+    - the pre-migration copy;
+    - a refund of the office price in a rollback build.
+12. The offline-warning observation from the playtest is not part of AP4G-A. It needs its own check.
 
 ## 10. Risks
 
-| Risk                                                                                          | Mitigation                                                                                                    |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| The income scale amplifies delays: a later cashier halves revenue at minute 45 in active play | Prefer income-based gate prices; judge by milestones (expansions, level 20), not by revenue at a fixed minute |
-| Smaller baskets slow the opening (expansion 1 at 9:28 instead of 5:24 in D5)                  | Keep start baskets and arrivals until expansion 1 (§5.3)                                                      |
-| More arrivals make parking the visible limit (9.3 drive-pasts/min at 60 minutes)              | Honest feedback with the cap of 50. A cap increase needs measured iPhone evidence (contract)                  |
-| More customers empty stands more often (32 % empty-stand waits in D5)                         | Worker timing and stock levels in AP4G-C; measure with prepared markets                                       |
-| A later second checkout overloads lane 1 with large baskets (93 % scanning in A2)             | Only together with §5.3 baskets; checkout patience (AP4E) watched by walkouts                                 |
-| Migration moves actors (accountant with money, shoppers in pockets)                           | §7 rules and tests; nothing is converted to money                                                             |
-| The full store's shopper walk is 12 % longer                                                  | "Back row" variant (§3.5), to be measured                                                                     |
-| Sim vs fun: bot minutes are lower bounds; achievement feel is untested                        | AP4G-E iPhone playtest with the prepared comparison markets                                                   |
-| Parallel visual slice diverges from these coordinates                                         | §8 interface; AP4G-C is the authority                                                                         |
+| Risk                                                                                                                      | Mitigation                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The income scale amplifies delays. The A5 gates halve a new market's revenue at minute 45 (S0 against E0)                 | Judge by milestones (expansions, level 20), not by revenue at a fixed minute. The staged combination recovers most of it (§5.3)                             |
+| Later automation leaves the player alone with till and restocking: stands run empty in minutes 5–15                       | §5.4 early-supply protection; physical playtest with the prepared markets (AP4G-E)                                                                          |
+| More arrivals make parking the visible limit: drive-pasts 12–16/min late in a new market, 9.3/min in the 60-minute market | Honest feedback with the cap of 50. Bays could follow arrivals more closely (+5 per expansion; not measured). A cap increase needs measured iPhone evidence |
+| A price correction also raises department upgrade costs: +20 % slows a new market                                         | +10 %, or decouple department costs from sale prices in AP4G-C                                                                                              |
+| AP4G-B counters make the full hall 6 % larger than layout 8's and the shopper walk 17 % longer (plan D)                   | Accepted as the price of larger fixtures, or plan B2 (5 % longer)                                                                                           |
+| In plan D, shoppers reach the back row along the queue hall's west edge and through the tomato column's back aisle        | Measured without narrow gaps (snake slots are not solids). AP4G-C checks the route with a full snake in the physical playtest                               |
+| The office price is a proxy, not a measured office                                                                        | AP4G-C measures the real annex with the bot (§11)                                                                                                           |
+| Migration moves actors (accountant with money, shoppers in pockets)                                                       | §7 rules and tests, the pre-migration copy and the ledger check before writing (§7.9)                                                                       |
+| Sim against fun: bot minutes are lower bounds, and the feel of an achievement is untested                                 | AP4G-E iPhone playtest with the prepared comparison markets                                                                                                 |
+| A parallel visual slice diverges from these coordinates                                                                   | §8 interface (plan D); AP4G-C is the authority                                                                                                              |
 
 ## 11. Acceptance criteria proposed for AP4G-C
 
-1. Floor per stage within ±5 % of §3.4. No purchase opens more than one module per three new stands,
-   except c3 + c4 at expansion 3.
-2. `proposalProblems`-style checks on the production geometry: 0 problems at every stage.
-3. Supply mean at most layout 8's at every stage. Vault walk at most 700. Player's opening loop at
-   most 1,650.
-4. Saves: every case of §7 tested, exact balances.
-5. Economy: run `tests/ap4ga-economy.test.ts` against the accepted candidate, and record it in the
-   report.
-   - new market: cashier after expansion 1, second checkout not before expansion 4;
-   - prepared 60-minute market: more paid orders per minute than today, revenue per order lower.
-6. No regression in Flight or AP2 layouts; the default test run is unchanged.
+1. **Floor:**
+   - floor per stage within ±5 % of §3.8 for the accepted plan;
+   - no single purchase adds more than 165k;
+   - no prepared empty stand place from expansion 3 on.
+2. **Clearance and consistency:**
+   - front aisles at least 100;
+   - no measured route through a gap under 50;
+   - snake pairs as §3.7;
+   - `planProblems`-style checks on the production geometry: 0 problems at every stage.
+3. **Walks:**
+   - supply mean at most 1.2× layout 8's at every stage;
+   - vault walk at most 600;
+   - player's opening loop at most 1,650;
+   - vault round at most 1.1× the two-pile round.
+4. **Saves:** every case of §7 tested, including §7.9 (copy once, ledger check, 8 → 9 → 8), with
+   exact balances.
+5. **Economy:** run `tests/ap4ga-economy.test.ts` against the accepted candidate with the real
+   office, and record it in the report.
+   - New market (bot): cashier after expansion 1; second checkout not before expansion 4; no
+     checkout walkouts; expansion 1 by minute 8; level 20 no later than today (33:29 active).
+   - Prepared 60-minute market: paid orders per minute at least +30 % and revenue per order lower
+     than today, revenue per minute within −15 %.
+6. **Ledger:** exact-once cash ledger over a run with accountant, thief, collection and save and
+   reload (O7).
+7. **No regression** in Flight or AP2 layouts. The default test run is unchanged.
