@@ -37,7 +37,7 @@ import type {
 } from '../types';
 import { applyUpgradeEffects } from './UpgradeSystem';
 import { RUSH } from './RushHourSystem';
-import { CUSTOMER_PATIENCE_MS } from './PatienceSystem';
+import { CUSTOMER_PATIENCE_MS, patienceLimit } from './PatienceSystem';
 import { LAYOUT_VERSION } from '../data/worldLayout';
 import {
   COMPACT_LAYOUT,
@@ -554,6 +554,15 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
         ...(customer.unhappy === true ? { unhappy: true } : {}),
         ...(customer.checkoutWaitElapsed !== undefined
           ? { checkoutWaitElapsed: number(customer.checkoutWaitElapsed, 0, CUSTOMER_PATIENCE_MS) }
+          : {}),
+        // AP4E: patience used per budget this visit, within today's budgets.
+        ...(ap4 && customer.waited !== undefined
+          ? {
+              waited: {
+                stand: number(object(customer.waited).stand, 0, patienceLimit('stand')),
+                checkout: number(object(customer.waited).checkout, 0, patienceLimit('checkout')),
+              },
+            }
           : {}),
         path: Array.isArray(customer.path)
           ? customer.path.slice(0, 64).map((entry) => point(entry, GAME_CONFIG.entrance, true))

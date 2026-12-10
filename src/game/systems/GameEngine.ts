@@ -56,6 +56,7 @@ import type {
   DepartmentView,
 } from '../data/departments';
 import type { BulkMode } from '../data/departmentEconomy';
+import type { PatienceView } from '../data/ap4Economy';
 import type { IncomeRateView } from './IncomeMeter';
 import {
   canStand,
@@ -175,8 +176,12 @@ export class GameEngine {
     this.career = new CareerSystem(state, this.economy, emit);
     this.inventory = new InventorySystem(state);
     this.rush = new RushHourSystem(state, emit);
-    this.patience = new PatienceSystem(state, this.inventory, emit, () =>
-      this.departments.servedShoppers(),
+    this.patience = new PatienceSystem(
+      state,
+      this.inventory,
+      emit,
+      () => this.departments.servedShoppers(),
+      () => this.checkout.scanned(),
     );
     this.farming = new FarmingSystem(state);
     this.customers = new CustomerSystem(state, this.inventory);
@@ -326,6 +331,13 @@ export class GameEngine {
   /** AP4: the delivery stream; null outside AP4 markets. */
   getDeliveryView(): DeliveryView | null {
     return this.state.supply ? this.supply.deliveryView() : null;
+  }
+  /**
+   * AP4E BAL-01: every shopper's patience (budget, use, warning) for a small cue in the world;
+   * null outside AP4 markets. Read-only.
+   */
+  getPatienceView(): PatienceView | null {
+    return this.patience.view();
   }
   /** Income per minute of booked sales (IncomeMeter.ts); read-only, every economy. */
   getIncomeRate(): IncomeRateView {

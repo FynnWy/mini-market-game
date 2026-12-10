@@ -46,3 +46,44 @@ export const AP4_ECONOMY = {
     cap: 8,
   },
 } as const;
+
+/**
+ * BAL-01: the budget a shopper uses. 'stand' while it still needs goods, 'checkout' once it has
+ * them (waiting to join a line, or standing in one).
+ */
+export type PatiencePhase = 'stand' | 'checkout';
+/**
+ * Why a shopper waits, and so why it would walk out: 'stock' (its stand is empty), 'seller'
+ * (the stand has goods, but no seller or player is free for it) or 'checkout' (no lane scans its
+ * order: the line is long, the lane is unstaffed or its cash pile is full).
+ */
+export type WaitCause = 'stock' | 'seller' | 'checkout';
+
+/** BAL-01: one shopper's patience, for a small cue in the world (read-only). */
+export interface CustomerPatienceView {
+  /** The shopper's id: its visit id (`ParkingView`) and its id in the state. */
+  customerId: number;
+  /** The budget that applies now (also while walking, served or paying). */
+  phase: PatiencePhase;
+  /** It uses patience right now: it stands and waits, unserved. */
+  waiting: boolean;
+  /** Why it waits; null while it does not. */
+  cause: WaitCause | null;
+  /** Patience used of this phase's budget this visit, in ms. */
+  waitedMs: number;
+  /** This phase's budget, in ms. */
+  limitMs: number;
+  /** Share of this phase's budget left, 0–1. */
+  remaining: number;
+  /** It waits now with at most `warningShare` of the budget left: a cue may show. */
+  warning: boolean;
+}
+
+/** BAL-01: every shopper's patience in an AP4 market (`GameEngine.getPatienceView`). */
+export interface PatienceView {
+  standLimitMs: number;
+  checkoutLimitMs: number;
+  warningShare: number;
+  /** Every shopper in the market that is not leaving, in state order. */
+  customers: readonly CustomerPatienceView[];
+}
