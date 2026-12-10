@@ -1,3 +1,9 @@
+# Current priority amendment — 2026-12-10
+
+AP4E/F merged at e228fc3a54d6616bcc1adead31e5dd529ed6578e (PR #37/#38). Second physical owner playtest confirms improvements but insufficient product quality. PO approved AP4G direction and first parallel packages. [AP4G Product Quality](AP4G_PRODUCT_QUALITY.md) supersedes the older priority order below: AP4G-A layout/economy audit (Claude) and AP4G-B isolated visual slice (ChatGPT) authorized now; visual/contract approval required before production changes; AP4G-C/D/E implementation, integration and repeat physical playtest precede AP5. Existing release remains unchanged; no publication authorized by this amendment. AP5–AP9 remain proposals.
+
+---
+
 # Development roadmap — current priority (2026-12-09)
 
 AP4D integrated in PR #35, baseline f1e075ae3650f447e66086410b77700024e5f07b. Initial owner physical playtest confirms positive core loop and identifies patience, staff prices, cash carry and tap-to-upgrade improvements. Development acceptance only; extended human playtest and measured device performance remain open. Existing editions and saves remain protected.
