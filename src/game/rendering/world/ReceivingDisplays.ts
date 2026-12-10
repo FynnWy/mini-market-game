@@ -164,7 +164,7 @@ export class ReceivingDisplays {
       y: (rack.top + rack.bottom) / 2,
     });
     art.box(center.x, 0.12, center.z, width, 0.15, depth, 0x729083);
-    art.box(center.x, 0.38, center.z, width, 0.08, depth, 0xc4995e);
+    art.box(center.x, 0.38, center.z, width, 0.08, depth, 0x879a8a);
     art.box(center.x, 0.56, center.z - depth * 0.44, width, 0.39, 0.035, 0x597369);
     for (let x = rack.left + 5; x < rack.right; x += 65) {
       const at = worldPosition({ x, y: (rack.top + rack.bottom) / 2 });

@@ -56,13 +56,61 @@ dairyQuality.bulk = {
   10: { levels: 0, cost: 0, available: false },
   max: { levels: 0, cost: 0, available: false },
 };
-const panel = new DepartmentUpgradePanel(document.body, (id, kind, mode) => {
-  document.body.dataset.purchase = `${id}:${kind}:${mode}`;
-  if (kind === 'speed') return { ok: false, reason: 'Quote changed. Try again.' };
-  return { ok: true };
-});
-const income = new IncomeRate(document.querySelector('#account')!.parentElement!);
 const params = new URLSearchParams(location.search);
+const effects = params.has('ap4-preview');
+const tomato = views[0];
+if (effects) {
+  tomato.upgrades[0].level = 9;
+  for (const [mode, price, pastePrice, level, stage, next] of [
+    [1, 13, 30, 10, 2, 20],
+    [10, 26, 61, 19, 2, 20],
+    ['max', 53, 147, 33, 3, 35],
+  ] as const) {
+    const quote = tomato.upgrades[0].bulk[mode];
+    quote.result = {
+      level,
+      developmentStage: stage,
+      nextStageQuality: next,
+      salePrices: [
+        { productId: 'tomato', salePrice: price },
+        { productId: 'tomatoPaste', salePrice: pastePrice },
+      ],
+      staffCount: 2,
+      maxStaff: 3,
+      itemServiceMs: 1800,
+    };
+  }
+  tomato.upgrades[1].bulk[1].result = {
+    level: 3,
+    developmentStage: 1,
+    nextStageQuality: 10,
+    salePrices: tomato.stands,
+    staffCount: 3,
+    maxStaff: 3,
+    itemServiceMs: 1800,
+  };
+  tomato.upgrades[2].bulk[1].result = {
+    level: 3,
+    developmentStage: 1,
+    nextStageQuality: 10,
+    salePrices: tomato.stands,
+    staffCount: 2,
+    maxStaff: 3,
+    itemServiceMs: 1667,
+  };
+}
+const panel = new DepartmentUpgradePanel(
+  document.body,
+  (id, kind, mode) => {
+    document.body.dataset.purchase = `${id}:${kind}:${mode}`;
+    if (kind === 'speed') return { ok: false, reason: 'Quote changed. Try again.' };
+    return { ok: true };
+  },
+  'en',
+  undefined,
+  effects,
+);
+const income = new IncomeRate(document.querySelector('#account')!.parentElement!);
 income.update(
   params.has('income')
     ? { perMinute: 1250, measuredMs: params.has('partial') ? 25000 : 60000, windowMs: 60000 }

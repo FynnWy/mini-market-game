@@ -1,17 +1,32 @@
+import { t } from '../../i18n';
 import { formatMoney } from '../data/currency';
 import { productById } from '../data/products';
 import type {
+  BulkPlanView,
   DepartmentId,
   DepartmentStandView,
   DepartmentUpgrade,
   DepartmentUpgradeView,
   DepartmentView,
 } from '../data/departments';
-import type { BulkMode } from '../data/departmentEconomy';
+import type { BulkKey, BulkMode } from '../data/departmentEconomy';
 import type { ProductId } from '../types';
 
 const KINDS = ['quality', 'staff', 'speed'] as const;
 const MODES = [1, 10, 'max'] as const;
+
+/** Presentation snapshot of an engine quote. Fixture data can implement it without economy code. */
+export interface DepartmentOfferResult {
+  level: number;
+  salePrices: readonly { productId: ProductId; salePrice: number }[];
+  itemServiceMs: number | null;
+  staffCount: number;
+  maxStaff: number;
+  developmentStage: number;
+  nextStageQuality: number | null;
+}
+
+type PanelOffer = BulkPlanView & { result?: DepartmentOfferResult; reason?: string };
 // The local panel uses part of the shared contract. Quotes still come from the engine.
 export type DepartmentPanelView = Pick<
   DepartmentView,
@@ -25,10 +40,9 @@ export type DepartmentPanelView = Pick<
   | 'nextStageQuality'
 > & {
   stands: readonly Pick<DepartmentStandView, 'productId' | 'salePrice'>[];
-  upgrades: readonly Pick<
-    DepartmentUpgradeView,
-    'kind' | 'level' | 'maxLevel' | 'reason' | 'bulk'
-  >[];
+  upgrades: readonly (Pick<DepartmentUpgradeView, 'kind' | 'level' | 'maxLevel' | 'reason'> & {
+    bulk: Readonly<Record<BulkKey, PanelOffer>>;
+  })[];
 };
 
 const COPY = {
@@ -98,9 +112,13 @@ export class DepartmentUpgradePanel {
     ) => { ok: true } | { ok: false; reason: string },
     locale: keyof typeof COPY = 'en',
     private readonly name: (id: ProductId) => string = (id) => productById(id)?.name ?? id,
+    private readonly showEffects = false,
   ) {
     this.copy = COPY[locale];
-    this.seconds = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+    this.seconds = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: showEffects ? 2 : 0,
+      maximumFractionDigits: 2,
+    });
     this.dollars = new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: 'USD',
@@ -108,6 +126,7 @@ export class DepartmentUpgradePanel {
       maximumFractionDigits: 0,
     });
     this.element.className = 'department-panel department-panel-v2';
+    if (showEffects) this.element.classList.add('ap4-department-panel');
     this.element.innerHTML =
       '<header><h2></h2><button class="department-close" type="button" autofocus>×</button></header><div class="ap2-overview"></div><div class="ap2-stage"><p></p><progress></progress></div><div class="ap2-modes" role="group"></div><ul></ul><p class="department-feedback" role="status"></p>';
     this.title = this.element.querySelector('h2')!;
@@ -145,7 +164,11 @@ export class DepartmentUpgradePanel {
         if (!view?.upgrades.find((upgrade) => upgrade.kind === kind)?.bulk[this.mode].available)
           return;
         const result = this.purchase(view.id, kind, this.mode);
-        this.message.textContent = result.ok ? this.copy.purchased : result.reason;
+        this.message.textContent = result.ok
+          ? this.copy.purchased
+          : this.showEffects
+            ? t(result.reason)
+            : result.reason;
       };
       this.element.querySelector('ul')!.append(row);
       return { level: row.querySelector('span')!, reason: row.querySelector('small')!, buy };
@@ -206,14 +229,60 @@ export class DepartmentUpgradePanel {
       const kind = KINDS[index];
       const upgrade = view.upgrades.find((entry) => entry.kind === kind);
       const plan = upgrade?.bulk[this.mode];
-      level.textContent = details[index];
+      level.textContent =
+        this.showEffects && plan?.result && upgrade && plan.levels
+          ? this.describeEffect(kind, upgrade.level, view, plan.result)
+          : details[index];
       buy.textContent = plan?.levels ? `×${plan.levels} · ${this.dollars.format(plan.cost)}` : '×0';
       buy.disabled = !plan?.available || !plan.levels;
       buy.setAttribute('aria-label', `${copy.kinds[kind]} · ${buy.textContent}`);
       reason.textContent = buy.disabled
-        ? ((this.mode === 1 ? upgrade?.reason : undefined) ??
-          (upgrade && upgrade.level >= upgrade.maxLevel ? copy.gate : copy.blocked))
+        ? (this.showEffects
+            ? t(plan?.reason ?? upgrade?.reason)
+            : this.mode === 1
+              ? upgrade?.reason
+              : undefined) ||
+          (upgrade && upgrade.level >= upgrade.maxLevel ? copy.gate : copy.blocked)
         : '';
     });
+  }
+
+  private describeEffect(
+    kind: DepartmentUpgrade,
+    level: number,
+    view: DepartmentPanelView,
+    after: DepartmentOfferResult,
+  ): string {
+    const { copy } = this;
+    const steps = `${copy.level} ${level} → ${after.level}`;
+    const seconds = (ms: number | null) =>
+      ms === null ? '—' : `${this.seconds.format(ms / 1000)} s`;
+    const stage =
+      after.developmentStage !== view.developmentStage
+        ? `${copy.stage} ${view.developmentStage} → ${after.developmentStage}`
+        : '';
+    const next =
+      after.nextStageQuality !== view.nextStageQuality
+        ? after.nextStageQuality === null
+          ? copy.complete
+          : `${copy.next} ${after.nextStageQuality}`
+        : '';
+    if (kind === 'staff') {
+      return [
+        `${view.staffCount} → ${after.staffCount} / ${after.maxStaff} · ${copy.staff}`,
+        steps,
+      ].join('\n');
+    }
+    if (kind === 'speed')
+      return `${seconds(view.itemServiceMs)} → ${seconds(after.itemServiceMs)} · ${copy.speed}\n${steps}`;
+    const prices = view.stands.flatMap(({ productId, salePrice }) => {
+      const updated = after.salePrices.find((item) => item.productId === productId);
+      return updated
+        ? [
+            `${this.name(productId)} ${this.dollars.format(salePrice)} → ${this.dollars.format(updated.salePrice)}`,
+          ]
+        : [];
+    });
+    return [...prices, steps, stage, next].filter(Boolean).join('\n');
   }
 }

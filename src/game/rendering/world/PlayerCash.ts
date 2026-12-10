@@ -1,6 +1,7 @@
 import { Group, type Object3D, type Vector3 } from 'three';
 import { moneyTier, type MoneyTier } from '../../data/currency';
 import { CashModels, noteHeight } from './CashVisuals';
+import { block } from './WorldKit';
 
 const MAX_NOTES = 8;
 const LOW_POWER_NOTES = 5;
@@ -39,7 +40,7 @@ export function playerCashShape(amount: number, lowPower: boolean): StackShape {
   return { height, count, tier };
 }
 
-/** A visual sample of the spendable balance, attached beside the produce tray. */
+/** A bounded visual sample of the spendable balance, in character-local coordinates. */
 export class PlayerCash {
   private readonly anchor = new Group();
   private readonly stack = new Group();
@@ -57,8 +58,13 @@ export class PlayerCash {
   constructor(
     parent: Object3D,
     private readonly displayScale = 1,
+    private readonly onBack = false,
   ) {
-    this.anchor.position.set(-0.36, 0.19, -0.035);
+    this.anchor.name = 'player-cash-anchor';
+    if (onBack) {
+      this.anchor.position.set(0, 0.29, -0.155);
+      block(this.anchor, 0, -0.016, 0.013, 0.265, 0.035, 0.16, 0x9e774e);
+    } else this.anchor.position.set(-0.36, 0.19, -0.035);
     this.stack.name = 'player-cash-stack';
     this.stack.scale.setScalar(displayScale);
     this.stack.visible = false;
@@ -73,8 +79,9 @@ export class PlayerCash {
       this.amount = amount;
       this.lowPower = lowPower;
       const shape = playerCashShape(amount, lowPower);
-      this.from = first ? shape.height : this.height;
-      this.to = shape.height;
+      const height = this.onBack ? Math.min(0.52, shape.height) : shape.height;
+      this.from = first ? height : this.height;
+      this.to = height;
       this.started = time;
       // Keep the existing notes during a full spend so the last stack can settle away.
       const count = shape.count || Math.min(this.count, lowPower ? LOW_POWER_NOTES : MAX_NOTES);

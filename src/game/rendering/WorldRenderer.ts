@@ -18,9 +18,11 @@ import {
   Mesh,
   MeshBasicMaterial,
   OrthographicCamera,
+  Raycaster,
   Scene,
   SRGBColorSpace,
   Vector3,
+  Vector2,
   WebGLRenderer,
 } from 'three';
 import type { BufferGeometry, Material, Texture } from 'three';
@@ -224,6 +226,8 @@ export class WorldRenderer {
   private readonly harvestTarget = new Vector3();
   private readonly carriedItems = emptyItems();
   private readonly cameraTarget = new Vector3();
+  private readonly standRay = new Raycaster();
+  private readonly tapNdc = new Vector2();
   private readonly followTarget = new Vector3();
   private readonly focusPoint = new Vector3();
   private readonly cameraRight = new Vector3(Math.cos(YAW), 0, -Math.sin(YAW));
@@ -457,6 +461,35 @@ export class WorldRenderer {
     };
   }
 
+  /** Resolve the actual front-most visible mesh. A stand behind a shopper or wall is not tapped. */
+  departmentAt(clientX: number, clientY: number): ProductId | undefined {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = (clientX - rect.left) / rect.width;
+    const y = (clientY - rect.top) / rect.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    this.standRay.setFromCamera(this.tapNdc.set(x * 2 - 1, 1 - y * 2), this.camera);
+    for (const { object } of this.standRay.intersectObjects(this.scene.children)) {
+      if (object.userData.worldLabel && !object.userData.standUpgrade) continue;
+      if (
+        object instanceof Mesh &&
+        (Array.isArray(object.material)
+          ? object.material.every((m) => m.transparent || !m.visible)
+          : object.material.transparent || !object.material.visible)
+      )
+        continue;
+      let visible = true;
+      let product: ProductId | undefined;
+      for (let node: typeof object | null = object; node; node = node.parent) {
+        if (!node.visible) {
+          visible = false;
+          break;
+        }
+        product ??= node.userData.departmentProduct as ProductId | undefined;
+      }
+      if (visible) return product;
+    }
+  }
+
   setDepartmentViews(views: readonly DepartmentView[], reducedMotion: boolean): void {
     this.departmentViews = views;
     this.departmentStands.clear();
@@ -579,6 +612,7 @@ export class WorldRenderer {
       lowPower: state.lowPower,
       reducedMotion: this.departmentReducedMotion,
       compact: compactLayout(state),
+      tapToUpgrade: Boolean(state.supply),
       atService,
     });
     this.updateLiveMarket(state, timeMs);
@@ -619,7 +653,11 @@ export class WorldRenderer {
       this.cashier.animate(timeMs, false);
     }
     const cash = prototype
-      ? (this.playerCash ??= new PlayerCash(this.player.group, state.ap2 ? 0.66 : 1))
+      ? (this.playerCash ??= new PlayerCash(
+          this.player.group,
+          state.ap2 ? 0.66 : 1,
+          Boolean(state.supply),
+        ))
       : undefined;
     if (cash) cash.target(this.cashTarget);
     else {

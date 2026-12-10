@@ -1,3 +1,4 @@
+import { getLanguage } from '../../../i18n';
 import { productById } from '../../data/products';
 import type { GameEvent, ProductId } from '../../types';
 import { DepartmentStageDisplay } from './DepartmentStageDisplay';
@@ -24,6 +25,7 @@ interface DisplayOptions {
   reducedMotion: boolean;
   atService?: boolean;
   compact?: boolean;
+  tapToUpgrade?: boolean;
 }
 
 interface Stand {
@@ -34,6 +36,7 @@ interface Stand {
   stockCount: WorldLabel;
   staff: CharacterModel[];
   heading: WorldLabel;
+  upgradeMarker?: WorldLabel;
   queue: WorldLabel;
   staffCount: WorldLabel;
   prompt: WorldLabel;
@@ -90,7 +93,7 @@ export class DepartmentDisplays {
     const ap2 = family.economy === 'ap2';
     let stand = this.stands.get(productId);
     if (!stand) {
-      stand = this.create(productId, family);
+      stand = this.create(productId, family, Boolean(options.tapToUpgrade));
       this.stands.set(productId, stand);
     }
     const view = {
@@ -110,7 +113,15 @@ export class DepartmentDisplays {
         stand.ap2Stage.develop(oldStage, newStage, time, options);
       }
       stand.ap2Stage.update(view.developmentStage, counter, time, options);
-      this.positionHeading(stand.heading.object, productId, view.developmentStage);
+      const heading = stand.heading.object;
+      this.positionHeading(heading, productId, view.developmentStage);
+      if (stand.upgradeMarker) {
+        const marker = stand.upgradeMarker.object;
+        marker.position.copy(heading.position);
+        marker.position.x += heading.scale.x / 2 + 0.09;
+        marker.position.y += 0.03;
+        marker.position.z += 0.025;
+      }
     } else if (stand.legacy) {
       if (stand.stage !== view.developmentStage) {
         if (view.developmentStage > stand.stage) stand.developedAt = time;
@@ -149,10 +160,11 @@ export class DepartmentDisplays {
     stand.heading.object.visible =
       ap2 || !stand.queue.object.visible || (!options.compact && condition === 'restock');
     if (stand.queue.object.visible) {
+      const copy = options.tapToUpgrade && getLanguage() === 'de' ? departmentCopy.de : this.copy;
       const queue = ap2
-        ? this.copy.waiting(view.waitingCustomers)
+        ? copy.waiting(view.waitingCustomers)
         : [
-            view.waitingCustomers ? this.copy.waiting(view.waitingCustomers) : '',
+            view.waitingCustomers ? copy.waiting(view.waitingCustomers) : '',
             view.activeServices ? this.copy.serving(view.activeServices) : '',
           ]
             .filter(Boolean)
@@ -240,6 +252,7 @@ export class DepartmentDisplays {
       stand.service.removeFromParent();
       for (const { object } of [
         stand.heading,
+        ...(stand.upgradeMarker ? [stand.upgradeMarker] : []),
         stand.queue,
         stand.staffCount,
         stand.stockCount,
@@ -255,12 +268,13 @@ export class DepartmentDisplays {
     this.stands.clear();
   }
 
-  private create(productId: ProductId, family: DepartmentView): Stand {
+  private create(productId: ProductId, family: DepartmentView, tapToUpgrade: boolean): Stand {
     const ap2 = family.economy === 'ap2';
     const reference = ap2 ? referenceStand(productId) : undefined;
     const root = new Group();
     const service = new Group();
     root.name = `department:${productId}`;
+    root.userData.departmentProduct = productId;
     service.name = `department:${productId}:service`;
     this.parent.add(root, service);
     const legacy = ap2 ? undefined : this.createLegacyCounter(root, productId);
@@ -321,6 +335,17 @@ export class DepartmentDisplays {
       foreground: '#234c3b',
     });
     staffCount.object.position.set(ap2 ? -0.54 : 0.66, ap2 ? 1.13 : 1.14, -0.32);
+    const upgradeMarker = tapToUpgrade
+      ? label(root, '↑', 0.15, 0.15, {
+          id: `department:${productId}:upgrade`,
+          kind: 'action',
+          mount: 'billboard',
+          background: '#27614c',
+          foreground: '#fffaf0',
+          border: false,
+        })
+      : undefined;
+    if (upgradeMarker) upgradeMarker.object.userData.standUpgrade = true;
     const serviceRing = ring(service, 0.31, C.gold);
     serviceRing.name = 'department-service-ring';
     return {
@@ -332,6 +357,7 @@ export class DepartmentDisplays {
       stockCount,
       staff: [],
       heading,
+      upgradeMarker,
       queue,
       staffCount,
       prompt,

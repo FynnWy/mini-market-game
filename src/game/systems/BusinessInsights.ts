@@ -1,5 +1,5 @@
 import { AP4_PICKS } from '../data/ap4Layout';
-import { CASH_POINTS } from '../data/cashPoints';
+import { cashPointOpen, cashPosition } from '../data/cashPoints';
 import { standBuilt, openCheckoutLanes } from '../data/layout';
 import { palletReserved } from './SupplySystem';
 import { ap1Enabled, departmentServicePosition } from '../data/departments';
@@ -88,8 +88,14 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
     state.supply &&
     (state.tutorialStep < 6 || (state.career.cashierStockLesson && !state.career.pinnedGoal))
   ) {
-    const cash = CASH_POINTS.find(({ id }) => state.cashStacks[id].amount > 0);
-    if (state.tutorialStep >= 5 && cash) return { position: cash.position, label: 'Collect cash' };
+    if (state.tutorialStep >= 5) {
+      // Additional checkouts share the cash points referenced by their lane definitions.
+      const points = new Set(openCheckoutLanes(state).map(({ cash }) => cash));
+      const cash = [...points].find((id) => state.cashStacks[id].amount > 0);
+      if (cash) return { position: cashPosition(cash), label: 'Collect cash' };
+      if (cashPointOpen(state, 'drive') && state.cashStacks.drive.amount)
+        return { position: cashPosition('drive'), label: 'Collect cash' };
+    }
     if (state.office.vault > 0)
       return { position: officeAt(state).vaultCollect, label: 'Collect vault cash' };
     const waiting = state.customers.find(({ state: phase }) =>
