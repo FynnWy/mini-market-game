@@ -540,15 +540,18 @@ const capacityMinutes = (id: UpgradeId): number =>
     : AP3C_CURVES.capacityPrice.minutes;
 /**
  * AP4E BAL-02: AP4 markets hire staff at higher prices, never below the AP2 price. The first
- * cashier costs `cashierHire` (later cashier levels are speed and keep their price); stock
- * worker n costs `first × growth^(n−1)`. Every other upgrade keeps its AP2 price.
+ * cashier costs `cashierHire` (later cashier levels are speed and keep their price). Stock
+ * worker n costs `first × growth^(n−1)`, and like store capacity at least `capacityPrice`
+ * minutes of the income scale at the player level that unlocks it, so later workers keep a
+ * price that matters. Every other upgrade keeps its AP2 price.
  */
 const ap4StaffCost = (state: GameState, id: UpgradeId, ap2: number): number => {
   const level = state.upgrades[id];
   if (id === 'cashier' && level === 0) return Math.max(ap2, AP4_ECONOMY.staff.cashierHire);
   if (id !== 'helpers') return ap2;
   const { first, growth } = AP4_ECONOMY.stockWorkers;
-  return Math.max(ap2, Math.ceil(first * growth ** level));
+  const income = Math.round(capacityMinutes(id) * incomeScale(requiredPlayerLevel(state, id)));
+  return Math.max(ap2, Math.ceil(first * growth ** level), income);
 };
 const flightUpgradeCost = (state: GameState, id: UpgradeId): number => {
   const upgrade = upgradeById(id);

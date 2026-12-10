@@ -88,10 +88,13 @@ describe('AP4E staff prices (BAL-02)', () => {
     expect(priceAt('flight', 'cashier', 0)).toBe(150);
   });
 
-  it('AP4 stock workers: $450 first, each next one 1.9 times dearer; AP2 and Flight unchanged', () => {
+  it('AP4 stock workers: $450, then 1.9 times dearer, later ones at half a minute of income', () => {
     expect([0, 1, 2, 3, 4, 5, 6, 7].map((level) => priceAt('ap4', 'helpers', level))).toEqual([
-      450, 855, 1_625, 3_087, 5_865, 11_143, 21_171, 40_225,
+      450, 855, 1_800, 23_108, 128_098, 575_636, 1_548_779, 2_960_214,
     ]);
+    // The income part follows store capacity: worker 5 opens at player level 20, like cashier
+    // level 6, and costs the same.
+    expect(priceAt('ap4', 'helpers', 4)).toBe(priceAt('ap4', 'cashier', 5));
     expect([0, 1, 2, 3].map((level) => priceAt('ap2', 'helpers', level))).toEqual([
       160, 288, 519, 934,
     ]);
