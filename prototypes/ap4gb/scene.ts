@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { MONEY_TIERS, moneyTier } from '../../src/game/data/currency';
+import { MarketCamera } from './camera';
 import {
   bakeryPoint,
   beltPoint,
@@ -14,7 +15,13 @@ import {
   shadow,
   tomato,
 } from './art';
-import type { FixtureMarket, MarketEvent, Point, Stand } from './fixture';
+import {
+  shopperLimit,
+  type FixtureMarket,
+  type MarketEvent,
+  type Point,
+  type Stand,
+} from './fixture';
 
 const v = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
 const shirts = [
@@ -29,9 +36,24 @@ function actor(parent: T.Object3D, index: number, role: 'player' | 'shopper' | '
   root.add(body);
   parent.add(root);
   shadow(root, 0, 0, 0.7, 0.6);
+  if (role === 'player') {
+    const ring = new T.Mesh(
+      new T.RingGeometry(0.302, 0.338, 32),
+      new T.MeshBasicMaterial({ color: 0xf7e4a5, polygonOffset: true, polygonOffsetFactor: -1 }),
+    );
+    ring.position.y = 0.022;
+    ring.rotation.x = -Math.PI / 2;
+    root.add(ring);
+  }
   const skin = skins[index % skins.length];
   const shirt =
-    role === 'staff' ? 0xf1dfbd : role === 'player' ? 0x267469 : shirts[index % shirts.length];
+    role === 'staff'
+      ? index === 3 || index === 6
+        ? 0xffe7c5
+        : 0xe5eddb
+      : role === 'player'
+        ? 0x267469
+        : shirts[index % shirts.length];
   const p = new Pieces();
   p.soft(shirt, 0, 0.47, 0, 0.4, 0.32, 0.27);
   p.soft(color.ink, 0, 0.3, -0.015, 0.34, 0.16, 0.25);
@@ -44,11 +66,26 @@ function actor(parent: T.Object3D, index: number, role: 'player' | 'shopper' | '
   for (const s of [-1, 1]) p.ball(0x41332c, s * 0.061, 0.821, 0.149, 0.03, 0.03, 0.02);
   p.ball(0xf3b995, 0, 0.776, 0.151, 0.074, 0.026, 0.016);
   if (role !== 'shopper') {
-    const cap = role === 'player' ? 0x256258 : 0xea9f52;
-    p.soft(cap, 0, 0.976, -0.015, 0.34, 0.128, 0.339);
-    p.soft(cap, 0, 0.938, 0.13, 0.31, 0.043, 0.18);
-    p.soft(role === 'player' ? 0xeac181 : 0x995936, 0, 0.53, 0.144, 0.23, 0.22, 0.025);
+    const cap =
+      role === 'player'
+        ? 0x287a68
+        : index === 4
+          ? 0x385956
+          : index === 3 || index === 6
+            ? 0x516a9f
+            : 0x308659;
+    p.ball(cap, 0, 0.975, -0.015, 0.359, 0.158, 0.36);
+    p.soft(cap, 0, 0.935, 0.139, 0.29, 0.041, 0.18);
+    p.soft(role === 'player' ? 0xeac181 : cap, 0, 0.51, 0.148, 0.265, 0.26, 0.028);
     p.box(color.chalk, 0, 0.579, 0.161, 0.093, 0.027, 0.02);
+    if (role === 'staff') {
+      p.box(cap, 0, 0.467, -0.143, 0.29, 0.042, 0.022);
+      for (const side of [-1, 1])
+        p.box(cap, side * 0.093, 0.589, -0.135, 0.043, 0.126, 0.022, side * 0.1);
+    }
+  } else if (index % 3 === 1) {
+    p.soft(shirts[index % shirts.length], 0, 0.965, -0.045, 0.34, 0.097, 0.335);
+    p.soft(shirts[index % shirts.length], 0, 0.95, 0.12, 0.28, 0.035, 0.178);
   }
   p.commit(body);
   const arms: T.Group[] = [];
@@ -73,13 +110,14 @@ function actor(parent: T.Object3D, index: number, role: 'player' | 'shopper' | '
     shoe.commit(leg);
   }
   const animate = (t: number, moving: boolean, work: number, carrying: boolean) => {
-    const swing = moving ? Math.sin(t * 13) * 0.5 : 0;
+    const swing = moving ? Math.sin(t * 13) * 0.58 : 0;
     body.position.y = moving ? Math.abs(Math.sin(t * 13)) * 0.024 : 0;
-    body.rotation.x = work * 0.11;
+    body.rotation.x = work * 0.16;
+    body.rotation.y = Math.sin(t * 5) * work * 0.145;
     legs[0].rotation.x = swing;
     legs[1].rotation.x = -swing;
-    arms[0].rotation.x = carrying ? -1.27 : -swing - work * 0.64;
-    arms[1].rotation.x = carrying ? -1.27 : swing - work * 1.04;
+    arms[0].rotation.x = carrying ? -1.27 : -swing - work * 0.82;
+    arms[1].rotation.x = carrying ? -1.27 : swing - work * 1.69;
     arms[0].rotation.z = 0.04;
     arms[1].rotation.z = -0.04;
   };
@@ -119,9 +157,9 @@ interface Flight {
   arc: number;
   pickup: number;
 }
-const vegetable = (p: Pieces) => tomato(p, 0, 0, 0, 0.24);
-const bill = (p: Pieces) => note(p, 0, 0, 0, 0.32, true);
-const baked = (p: Pieces) => loaf(p, 0, 0, 0, 0.26);
+const vegetable = (p: Pieces) => tomato(p, 0, 0, 0, 0.29);
+const bill = (p: Pieces) => note(p, 0, 0, 0, 0.37, true);
+const baked = (p: Pieces) => loaf(p, 0, 0, 0, 0.34);
 function spawn(parent: T.Object3D, draw: (p: Pieces) => void) {
   const p = new Pieces();
   draw(p);
@@ -132,7 +170,7 @@ function spawn(parent: T.Object3D, draw: (p: Pieces) => void) {
 
 export class MarketScene {
   readonly scene = new T.Scene();
-  readonly camera = new T.OrthographicCamera();
+  readonly camera: MarketCamera;
   readonly renderer: T.WebGLRenderer;
   private readonly surroundings = new Map<boolean, T.Group>();
   private stage: T.Group | undefined;
@@ -146,7 +184,7 @@ export class MarketScene {
   private readonly stock: Record<Stand, Display>;
   private readonly pallet: Display;
   private readonly till: Display;
-  private readonly beltItems: [T.Group, T.Group];
+  private readonly beltItems: Record<Stand, T.Group>;
   private readonly light: T.Group;
   private readonly flights: Flight[] = [];
   private readonly pools: Record<FlightType, T.Group[]>;
@@ -163,6 +201,7 @@ export class MarketScene {
     private readonly low: boolean,
     private readonly reduced: boolean,
   ) {
+    this.camera = new MarketCamera(reduced);
     this.renderer = new T.WebGLRenderer({
       canvas,
       antialias: !low,
@@ -183,7 +222,7 @@ export class MarketScene {
     this.renderer.toneMapping = T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.player = actor(this.scene, 1, 'player');
-    this.player.root.scale.setScalar(1.09);
+    this.player.root.scale.setScalar(1.19);
     this.staff = [
       actor(this.scene, 2, 'staff'),
       actor(this.scene, 5, 'staff'),
@@ -191,7 +230,12 @@ export class MarketScene {
       actor(this.scene, 6, 'staff'),
       actor(this.scene, 4, 'staff'),
     ];
-    this.customers = Array.from({ length: 9 }, (_, i) => actor(this.scene, i, 'shopper'));
+    this.staff.forEach(({ root }) => root.scale.setScalar(1.14));
+    this.customers = Array.from({ length: shopperLimit }, (_, i) => {
+      const visual = actor(this.scene, i, 'shopper');
+      visual.root.scale.setScalar(1.04 + (i % 3) * 0.035);
+      return visual;
+    });
     this.bags = this.customers.map((visual) =>
       spawn(visual.body, (p) => {
         p.soft(color.woodLight, 0.21, 0.23, 0.16, 0.2, 0.25, 0.19);
@@ -216,21 +260,28 @@ export class MarketScene {
       tomato: new Display(this.scene, (p, n, developed) => {
         for (let i = 0; i < n; i++) {
           const x = producePoint.x + ((i % 3) - 1) * 0.8;
-          if (developed && i >= 18)
-            tomato(p, x + (i >= 21 ? 0.14 : -0.14), 1.41, producePoint.z - 0.53, 0.235, i % 3);
-          else jumpTomato(p, x, producePoint.z, Math.floor(i / 3), i % 3);
+          if (developed && i >= 21)
+            tomato(
+              p,
+              x + (Math.floor((i - 21) / 3) - 1) * 0.235,
+              1.42,
+              producePoint.z - 0.54,
+              0.255,
+              i,
+            );
+          else jumpTomato(p, x, producePoint.z, Math.floor(i / 3), i + Math.floor(i / 3));
         }
       }),
       bakery: new Display(this.scene, (p, n, developed) => {
         for (let i = 0; i < n; i++) {
           const j = Math.floor(i / 3);
-          if (developed && i >= 13) {
-            const slot = i - 13;
-            if (slot < 5)
+          if (developed && i >= 15) {
+            const slot = i - 15;
+            if (slot < 9)
               loaf(
                 p,
-                bakeryPoint.x - 0.4 + (slot - 2) * 0.343,
-                1.55,
+                bakeryPoint.x - 0.4 + ((slot % 5) - 2) * 0.343,
+                slot < 5 ? 1.56 : 1.16,
                 bakeryPoint.z - 1.96,
                 0.38,
                 Math.PI / 2,
@@ -241,8 +292,8 @@ export class MarketScene {
                 p,
                 bakeryPoint.x + 1.42,
                 1.19,
-                bakeryPoint.z - 0.26 + (slot - 6) * 0.3,
-                0.39,
+                bakeryPoint.z - 0.23 + (slot - 10) * 0.28,
+                0.35,
                 Math.PI / 2,
                 i % 3,
               );
@@ -250,10 +301,10 @@ export class MarketScene {
           }
           loaf(
             p,
-            bakeryPoint.x + ((i % 3) - 1) * 0.82 + (j % 2 ? 0.15 : -0.15),
-            0.995,
-            bakeryPoint.z + 0.32 - Math.floor(j / 2) * 0.32,
-            0.29,
+            bakeryPoint.x + ((i % 3) - 1) * 0.82 + (j % 2 ? 0.156 : -0.156),
+            0.96 + Math.floor(j / 2) * 0.028,
+            bakeryPoint.z + 0.34 - Math.floor(j / 2) * 0.32,
+            0.36,
             0,
             i % 3,
           );
@@ -275,7 +326,10 @@ export class MarketScene {
       for (let i = 0; i < n; i++)
         note(p, cashPoint.x - 0.025, 0.98 + i * 0.045, cashPoint.z, 0.31, i >= 3);
     });
-    this.beltItems = [spawn(this.scene, vegetable), spawn(this.scene, baked)];
+    this.beltItems = {
+      tomato: spawn(this.scene, vegetable),
+      bakery: spawn(this.scene, baked),
+    };
     this.light = spawn(this.scene, (p) =>
       p.box(0x95e8a9, beltPoint.x, 0.941, beltPoint.z + 0.43, 0.78, 0.014, 0.15),
     );
@@ -319,20 +373,7 @@ export class MarketScene {
     const box = this.renderer.domElement.getBoundingClientRect();
     this.w = box.width;
     this.h = box.height;
-    const aspect = this.w / Math.max(1, this.h),
-      across = 12.1;
-    const halfHeight = Math.min(15, across / aspect / 2);
-    const halfWidth = halfHeight * aspect;
-    this.camera.left = -halfWidth;
-    this.camera.right = halfWidth;
-    this.camera.top = halfHeight;
-    this.camera.bottom = -halfHeight;
-    this.camera.near = 0.1;
-    this.camera.far = 85;
-    this.camera.position.set(9.2, 18.3, 18.4);
-    this.camera.lookAt(0, 0, 1.2);
-    this.camera.updateProjectionMatrix();
-    this.camera.updateMatrixWorld();
+    this.camera.resize(this.w, this.h);
     this.renderer.setSize(this.w, this.h, false);
   }
   project(x: number, y: number, z: number) {
@@ -369,7 +410,7 @@ export class MarketScene {
       target,
       age: -index * 0.075,
       duration: 0.45 + index * 0.014,
-      arc: type === 'money' ? 0.41 : 0.66,
+      arc: type === 'money' ? 0.41 : pickup ? 0.83 : 0.61,
       pickup,
     });
     return true;
@@ -477,11 +518,8 @@ export class MarketScene {
       market.money ? Math.min(5, 1 + Math.floor(Math.log10(market.money + 1))) : 0,
       Math.max(0, MONEY_TIERS.indexOf(moneyTier(market.money)) - 1),
     );
-    this.stock.tomato.update(Math.min(24, market.stock.tomato), Number(market.developed));
-    this.stock.bakery.update(
-      Math.min(market.developed ? 20 : 18, market.stock.bakery),
-      Number(market.developed),
-    );
+    this.stock.tomato.update(market.stock.tomato, Number(market.developed));
+    this.stock.bakery.update(market.stock.bakery, Number(market.developed));
     this.pallet.update(Math.min(12, market.pallet));
     this.till.update(market.cash ? Math.min(5, 1 + Math.floor(market.cash / 9)) : 0);
     this.staff.forEach((staff, i) => {
@@ -496,13 +534,14 @@ export class MarketScene {
       staff.root.visible = i === 4 || (i % 2) + 1 <= market.sellerCount(stand);
       staff.root.position.set(position[0], 0, position[1]);
       staff.root.rotation.y = i === 4 ? -Math.PI / 2 : 0;
-      const motion = i === 4 ? market.scan : i % 2 === 0 ? market.service[stand] : 0;
-      staff.animate(
-        t,
-        false,
-        this.reduced ? 0 : Math.min(1, motion * 1.2) * (0.54 + Math.sin(t * 5 + i) * 0.32),
-        false,
-      );
+      const progress = i === 4 ? market.scan : market.workProgress(stand);
+      const motion =
+        i === 4
+          ? Math.sin(progress * Math.PI) * (0.65 + 0.35 * Math.sin(progress * 15))
+          : i % 2 === 0
+            ? Math.sin(progress * Math.PI) * (0.65 + 0.35 * progress)
+            : Math.max(0, Math.sin(progress * Math.PI * 2)) * 0.66;
+      staff.animate(t, false, this.reduced ? 0 : motion, false);
     });
     this.customers.forEach((actor, i) => {
       const shopper = market.shoppers[i];
@@ -510,19 +549,22 @@ export class MarketScene {
       if (!shopper) return;
       actor.root.position.set(shopper.x, 0, shopper.z);
       actor.root.rotation.y = shopper.heading;
-      actor.animate(t + i * 0.12, shopper.moving && !this.reduced, 0, false);
+      const work =
+        !this.reduced &&
+        !shopper.moving &&
+        shopper.phase === 'checkout' &&
+        Math.abs(shopper.z - 2.79) < 0.16
+          ? Math.sin(market.scan * Math.PI) * 0.4
+          : 0;
+      actor.animate(t + i * 0.12, shopper.moving && !this.reduced, work, shopper.bag);
       this.bags[i].visible = shopper.bag;
     });
-    this.beltItems.forEach((item, i) => {
-      const phase = market.scan;
-      item.visible = phase > i * 0.17 && phase < 0.97;
-      item.position.set(
-        beltPoint.x + (i === 0 ? -0.22 : 0.19),
-        0.99,
-        beltPoint.z - 0.98 + T.MathUtils.clamp((phase - i * 0.17) * 1.6, 0, 1) * 1.68,
-      );
-      item.rotation.y = i * 0.38;
-    });
+    const scan = market.scan;
+    this.beltItems.tomato.visible = market.scanProduct === 'tomato' && scan > 0;
+    this.beltItems.bakery.visible = market.scanProduct === 'bakery' && scan > 0;
+    const beltItem = this.beltItems[market.scanProduct];
+    beltItem.position.set(beltPoint.x, 0.99, beltPoint.z - 0.98 + Math.min(1, scan * 1.18) * 1.9);
+    beltItem.rotation.y = 0.26;
     this.light.visible = (market.scan > 0.55 && market.scan < 0.78) || this.buzz > 0;
     this.renderer.render(this.scene, this.camera);
   }
@@ -532,14 +574,7 @@ export class MarketScene {
 }
 function jumpTomato(p: Pieces, x: number, z: number, slot: number, variant: number) {
   const row = Math.floor(slot / 3);
-  tomato(
-    p,
-    x + ((slot % 3) - 1) * 0.205,
-    0.926 + row * 0.079,
-    z + 0.35 - row * 0.34,
-    0.238,
-    variant,
-  );
+  tomato(p, x + ((slot % 3) - 1) * 0.205, 0.926 + row * 0.079, z + 0.4 - row * 0.28, 0.27, variant);
 }
 
 export const markPoint = (stand: Stand): Point => (stand === 'tomato' ? producePoint : bakeryPoint);

@@ -31,6 +31,7 @@ const geometry = {
   box: new T.BoxGeometry(1, 1, 1),
   soft: new RoundedBoxGeometry(1, 1, 1, 1, 0.12),
   ball: new T.SphereGeometry(0.5, 10, 7),
+  leaf: new T.OctahedronGeometry(0.5),
   cylinder: new T.CylinderGeometry(0.5, 0.5, 1, 12),
 };
 const painted = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
@@ -175,23 +176,39 @@ export function shadow(parent: T.Object3D, x: number, z: number, w: number, d: n
 
 export function tomato(p: Pieces, x: number, y: number, z: number, s: number, variant = 0) {
   p.ball([color.red, color.redDark, 0xe8422e][variant % 3], x, y, z, s, s * 0.83, s);
-  for (let i = 0; i < 3; i++)
-    p.soft(color.leaf, x, y + s * 0.4, z, s * 0.36, s * 0.05, s * 0.085, 0, (i * Math.PI) / 3);
+  for (let i = 0; i < 5; i++) {
+    const heading = (i * 2 * Math.PI) / 5 + variant * 0.5;
+    p.add(
+      'leaf',
+      color.leaf,
+      x + Math.sin(heading) * s * 0.09,
+      y + s * 0.398,
+      z + Math.cos(heading) * s * 0.09,
+      s * 0.13,
+      s * 0.07,
+      s * 0.25,
+      0.19,
+      heading,
+    );
+  }
+  p.box(0x567c38, x, y + s * 0.45, z, s * 0.07, s * 0.11, s * 0.07);
 }
 export function loaf(p: Pieces, x: number, y: number, z: number, s: number, ry = 0, toast = 0) {
-  const c = [0xda9748, 0xe6a652, 0xbc743c][toast % 3];
-  p.soft(c, x, y, z, s * 0.82, s * 0.43, s * 1.35, 0, ry);
+  const c = [0xcc833c, 0xe1a34b, 0xb46a32][toast % 3];
+  const width = toast % 3 === 0 ? 0.83 : 0.73;
+  const length = toast % 3 === 0 ? 1.17 : 1.35;
+  p.soft(c, x, y - s * 0.064, z, s * width, s * 0.29, s * length, 0, ry);
+  p.add('ball', c, x, y + s * 0.016, z, s * (width + 0.055), s * 0.52, s * (length + 0.045), 0, ry);
   for (let i = -1; i < 2; i++) {
     const t = i * s * 0.28;
-    p.soft(
+    p.box(
       0xf6c783,
       x + Math.sin(ry) * t,
-      y + s * 0.217,
+      y + s * (i === 0 ? 0.266 : 0.248),
       z + Math.cos(ry) * t,
       s * 0.52,
       s * 0.03,
       s * 0.06,
-      0,
       ry + 0.28,
     );
   }
@@ -412,13 +429,19 @@ function warehouse(p: Pieces) {
 function produce(p: Pieces, root: T.Group, developed: boolean) {
   const { x, z } = producePoint;
   p.soft(color.ink, x, 0.11, z, 2.68, 0.22, 1.52);
-  p.soft(color.teal, x, 0.41, z, 2.68, 0.63, 1.48);
+  p.soft(developed ? 0x346b61 : color.teal, x, 0.41, z, 2.68, 0.63, 1.48);
   p.box(color.woodLight, x, 0.57, z + 0.75, 2.66, 0.08, 0.085);
   p.box(color.trim, x, 0.15, z + 0.76, 2.59, 0.08, 0.05);
+  for (const offset of [-0.88, 0.88]) {
+    p.box(0x285e57, x + offset, 0.355, z + 0.747, 0.76, 0.28, 0.033);
+    for (let i = -4; i <= 4; i++)
+      p.box(0x52847a, x + offset + i * 0.074, 0.355, z + 0.767, 0.034, 0.24, 0.015);
+  }
   for (let i = -1; i <= 1; i++) {
     const at = x + i * 0.8;
-    p.soft(color.woodDark, at, 0.77, z, 0.78, 0.17, 1.18, -0.19);
-    p.soft(color.wood, at, 0.78, z + 0.51, 0.79, 0.19, 0.075);
+    p.soft(color.woodDark, at, 0.77, z, 0.79, 0.17, 1.26, -0.19);
+    p.soft(color.wood, at, 0.78, z + 0.56, 0.79, 0.19, 0.075);
+    p.box(color.woodLight, at, 0.849, z + 0.608, 0.76, 0.037, 0.044);
     p.soft(color.woodLight, at, 0.98, z - 0.54, 0.79, 0.18, 0.09);
     for (const side of [-1, 1])
       p.soft(color.wood, at + side * 0.375, 0.87, z, 0.064, 0.11, 1.12, -0.19);
@@ -442,6 +465,12 @@ function produce(p: Pieces, root: T.Group, developed: boolean) {
       p.box(color.wood, x + offset, 1.27, z - 0.34, 0.77, 0.085, 0.05);
     }
   }
+  // Scale and wrapping surface sit on the side of the display, inside its original footprint.
+  p.soft(color.woodLight, x + 1.1, 0.94, z - 0.54, 0.43, 0.073, 0.41);
+  p.soft(color.steel, x + 1.1, 1.035, z - 0.54, 0.29, 0.11, 0.28);
+  p.box(color.ink, x + 1.1, 1.041, z - 0.396, 0.16, 0.048, 0.018);
+  p.box(0xa6cdb1, x + 1.1, 1.043, z - 0.385, 0.105, 0.028, 0.01);
+  p.soft(0xc8d1c5, x + 1.1, 1.107, z - 0.56, 0.32, 0.032, 0.31);
   sign(root, 'FRISCHE', x, 0.48, z + 0.751, 0.94, 0.24, '#2d6871', '#fff0d0');
 }
 
@@ -449,9 +478,19 @@ function bakery(p: Pieces, root: T.Group, developed: boolean) {
   const { x, z } = bakeryPoint;
   p.soft(color.woodDark, x, 0.1, z, 2.62, 0.2, 1.44);
   p.soft(color.wood, x, 0.4, z, 2.58, 0.59, 1.37);
+  for (const offset of [-0.85, 0, 0.85]) {
+    p.soft(0xa56947, x + offset, 0.38, z + 0.686, 0.77, 0.39, 0.031);
+    p.box(color.woodLight, x + offset, 0.47, z + 0.705, 0.21, 0.032, 0.027);
+  }
   p.box(color.woodLight, x, 0.65, z, 2.71, 0.13, 1.51);
   p.box(color.woodDark, x, 0.3, z + 0.704, 2.48, 0.05, 0.017);
-  for (let i = -1; i <= 1; i++) boxCrate(p, x + i * 0.82, 0.77, z + 0.02, 0.71, 0.98);
+  for (let i = -1; i <= 1; i++) {
+    const cx = x + i * 0.82;
+    boxCrate(p, cx, 0.77, z + 0.02, 0.75, 1.07);
+    p.box(color.trim, cx, 0.788, z + 0.02, 0.61, 0.018, 0.96);
+    for (let j = -4; j <= 4; j++)
+      p.box(color.woodLight, cx + j * 0.076, 0.882, z + 0.555, 0.025, 0.13, 0.025);
+  }
   p.box(color.woodDark, x, 0.9, z - 0.6, 2.62, 0.35, 0.1);
   if (developed) {
     for (const at of [x - 1.32, x + 0.52])
@@ -459,6 +498,11 @@ function bakery(p: Pieces, root: T.Group, developed: boolean) {
     for (const y of [0.6, 1.02, 1.42]) {
       p.box(color.woodLight, x - 0.4, y, z - 1.96, 1.88, 0.105, 0.57);
       p.box(color.woodDark, x - 0.4, y + 0.12, z - 2.22, 1.88, 0.18, 0.07);
+    }
+    p.soft(color.steel, x - 0.41, 0.38, z - 1.98, 1.72, 0.43, 0.48);
+    for (const offset of [-0.92, 0.07]) {
+      p.box(color.oven, x + offset, 0.39, z - 1.735, 0.62, 0.24, 0.018);
+      p.box(color.steel, x + offset, 0.47, z - 1.717, 0.31, 0.032, 0.028);
     }
     p.soft(color.wood, x + 1.42, 0.51, z - 0.22, 0.61, 0.9, 1.44);
     boxCrate(p, x + 1.42, 1.02, z - 0.22, 0.52, 0.96);
@@ -473,6 +517,8 @@ function bakery(p: Pieces, root: T.Group, developed: boolean) {
     p.soft(0x735640, ox, y - 0.04, z - 1.329, 0.74, 0.15, 0.036);
     p.soft(color.steel, ox, y - 0.2, z - 1.302, 0.78, 0.065, 0.052);
     p.box(0xffc576, ox - 0.39, y + 0.11, z - 1.327, 0.071, 0.037, 0.021);
+    p.box(0xe4aa67, ox, y - 0.058, z - 1.309, 0.57, 0.024, 0.018);
+    p.box(0xaab8a6, ox - 0.19, y + 0.031, z - 1.312, 0.29, 0.015, 0.015, 0.12);
   }
   for (let i = 0; i < 3; i++)
     p.ball(color.brass, ox - 0.27 + i * 0.24, 1.55, z - 1.331, 0.105, 0.105, 0.055);
@@ -499,6 +545,19 @@ function register(p: Pieces, root: T.Group) {
   p.soft(color.ink, x + 0.57, 1.28, z + 0.21, 0.43, 0.27, 0.11, -0.17);
   p.soft(0x8abd9d, x + 0.57, 1.3, z + 0.28, 0.35, 0.18, 0.025, -0.17);
   p.box(0x4b8f74, x + 0.565, 1.327, z + 0.299, 0.24, 0.038, 0.016);
+  p.soft(color.ink, x - 0.55, 1.0, z + 0.61, 0.24, 0.102, 0.32, 0.21, 0.44);
+  p.box(0xa1caba, x - 0.54, 1.062, z + 0.55, 0.12, 0.025, 0.09, 0.44);
+  for (let i = 0; i < 3; i++)
+    p.box(
+      i === 2 ? color.brass : color.steel,
+      x - 0.6 + i * 0.04,
+      1.06,
+      z + 0.64,
+      0.027,
+      0.016,
+      0.035,
+    );
+  p.box(0xe2a85b, x + 0.01, 0.876, z - 0.62, 0.83, 0.032, 0.045);
   p.box(color.ink, x - 0.56, 1.0, z + 1.07, 0.045, 0.41, 0.052);
   sign(root, 'KASSE 01', x - 0.49, 1.12, z + 1.11, 0.63, 0.24, '#2d6871', '#f5e0b7');
   for (const [px, pz] of [
@@ -515,14 +574,18 @@ function register(p: Pieces, root: T.Group) {
 
 export function createMarket(developed: boolean) {
   const root = new T.Group();
-  const p = new Pieces();
-  paving(p);
-  building(p, root, developed);
-  warehouse(p);
-  produce(p, root, developed);
-  bakery(p, root, developed);
-  register(p, root);
-  p.commit(root);
+  for (const build of [
+    paving,
+    (p: Pieces) => building(p, root, developed),
+    warehouse,
+    (p: Pieces) => produce(p, root, developed),
+    (p: Pieces) => bakery(p, root, developed),
+    (p: Pieces) => register(p, root),
+  ]) {
+    const p = new Pieces();
+    build(p);
+    p.commit(root);
+  }
   for (const [x, z, w, d] of [
     [0, 0, 11.8, 10.5],
     [-3.77, 6.82, 1.65, 2.3],

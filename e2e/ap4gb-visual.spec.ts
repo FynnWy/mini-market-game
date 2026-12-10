@@ -12,14 +12,24 @@ test.use({
 
 async function open(page: Page, query = '') {
   await page.goto(`${origin}/?review&${query}`);
-  await page.waitForFunction(() => window.__AP4GB__);
+  await page.waitForFunction(() => (window.__AP4GB__?.stats().frames ?? 0) > 0);
 }
 const panel = (page: Page) => page.locator('#upgrade');
 const quality = (page: Page) => panel(page).locator('[data-kind=quality]');
 
+const counter = (page: Page) =>
+  page.evaluate(() => window.__AP4GB__!.scene.project(-2.87, 0.9, -0.07));
+
+async function openTomato(page: Page) {
+  const { x, y } = await counter(page);
+  await page.touchscreen.tap(x, y);
+  await expect(panel(page)).toHaveAttribute('data-department', 'tomato');
+  await expect(panel(page)).toBeVisible();
+}
+
 test('only a short tap opens the correct stand without a purchase', async ({ page }) => {
   await open(page);
-  const { x, y } = await page.evaluate(() => window.__AP4GB__!.scene.project(-2.87, 0.9, -0.07));
+  const { x, y } = await counter(page);
   const money = await page.locator('#wallet').textContent();
   await page.mouse.move(x, y);
   await page.mouse.down();
@@ -36,6 +46,11 @@ test('only a short tap opens the correct stand without a purchase', async ({ pag
   await expect(panel(page)).toHaveAttribute('data-department', 'tomato');
   await expect(page.locator('#wallet')).toHaveText(money!);
   await panel(page).locator('.close').tap();
+  await page.evaluate(() => {
+    const { market, scene } = window.__AP4GB__!;
+    market.player = { x: 1.06, z: -0.3 };
+    scene.camera.snap(market.player);
+  });
   await page.locator('[data-stand=bakery]').tap();
   await expect(panel(page)).toHaveAttribute('data-department', 'bakery');
 });
@@ -47,7 +62,7 @@ test('engine quotes control the result and the panel stays in place across purch
   await page.evaluate(() => {
     window.__AP4GB__!.market.engine.state.money = 6_000;
   });
-  await page.locator('[data-stand=tomato]').tap();
+  await openTomato(page);
   const buy = quality(page).locator('[data-buy]');
   const close = panel(page).locator('.close');
   const bounds = await Promise.all([
@@ -74,7 +89,8 @@ test('engine quotes control the result and the panel stays in place across purch
     );
     expect(before.available).toBe(true);
     const action = panel(page).locator(`[data-kind=${kind}] [data-buy]`);
-    await expect(action.locator('small')).toHaveText(`×${before.count}`);
+    if (mode === 1) await expect(action.locator('small')).toBeHidden();
+    else await expect(action.locator('small')).toHaveText(`×${before.count}`);
     await action.tap();
     const after = await page.evaluate((kind) => {
       const { market } = window.__AP4GB__!;
@@ -93,7 +109,7 @@ test('engine quotes control the result and the panel stays in place across purch
 
 test('a stale row is rejected and refreshed without a second debit', async ({ page }) => {
   await open(page);
-  await page.locator('[data-stand=tomato]').tap();
+  await openTomato(page);
   const buy = quality(page).locator('[data-buy]');
   const old = await buy.innerText();
   const money = await page.evaluate(() => {
@@ -174,4 +190,42 @@ test('returning in-flight stock and changing stages both clear visual pickup sta
     const { market, scene } = window.__AP4GB__!;
     return market.developed && !market.carry && !scene.visibleGoods && !scene.flightCount;
   });
+});
+
+test('overview keeps play orientation and joystick movement keeps the player on screen', async ({
+  page,
+}) => {
+  await open(page);
+  const measure = () =>
+    page.evaluate(() => {
+      const { market, scene } = window.__AP4GB__!;
+      const player = scene.project(market.player.x, 0, market.player.z);
+      const head = scene.project(market.player.x, 1, market.player.z);
+      return {
+        player,
+        scale: player.y - head.y,
+        rotation: scene.camera.quaternion.toArray(),
+        at: { ...market.player },
+      };
+    });
+  const play = await measure();
+  await page.locator('#overview').tap();
+  await expect(page.locator('#overview')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await measure()).scale).toBeLessThan(play.scale * 0.7);
+  const overview = await measure();
+  overview.rotation.forEach((value, i) => expect(value).toBeCloseTo(play.rotation[i], 6));
+  expect(overview.at).toEqual(play.at);
+  await page.locator('#overview').tap();
+  const stick = (await page.locator('#joystick').boundingBox())!;
+  await page.mouse.move(stick.x + stick.width / 2, stick.y + stick.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(stick.x + stick.width / 2 + 11, stick.y + stick.height / 2 - 22);
+  await page.waitForFunction((z) => window.__AP4GB__!.market.player.z < z - 0.7, play.at.z);
+  await page.mouse.up();
+  const walking = await measure();
+  expect(walking.player.x).toBeGreaterThan(45);
+  expect(walking.player.x).toBeLessThan(355);
+  expect(walking.player.y).toBeGreaterThan(125);
+  expect(walking.player.y).toBeLessThan(690);
+  await expect(panel(page)).toBeHidden();
 });

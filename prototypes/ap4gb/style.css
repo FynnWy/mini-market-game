@@ -162,28 +162,38 @@ button:focus-visible {
   top: 0;
   left: 0;
   z-index: 2;
-  width: 36px;
-  height: 36px;
-  border: 2px solid #fff0c8;
-  border-radius: 13px;
-  font-size: 26px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  font-size: 22px;
   font-weight: 850;
   line-height: 1;
-  background: #48726e;
+  background: transparent;
   color: #fff1d1;
-  box-shadow:
-    0 3px 0 #21473994,
-    0 4px 15px #1a3b2945;
+  isolation: isolate;
+}
+.stand-upgrade::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 9px;
+  border: 1.5px solid #fff0c8;
+  border-radius: 50%;
+  background: #48726e;
+  box-shadow: 0 2px 3px #21473994;
+  pointer-events: none;
+}
+.stand-upgrade[data-affordable='true']::after {
+  background: var(--gold);
 }
 .stand-upgrade[data-affordable='true'] {
-  background: var(--gold);
   color: #34443a;
-  border-color: #fff1c8;
 }
 .stand-upgrade[data-affordable='true']::before {
   content: '';
   position: absolute;
-  inset: -5px;
+  inset: 5px;
   border: 1px solid #ffe3a2aa;
   border-radius: 16px;
   pointer-events: none;
@@ -244,6 +254,24 @@ button:focus-visible {
   background: #f7ecd4f2;
   box-shadow: 0 3px 0 #36554a5c;
   font-weight: 750;
+  font-size: 13px;
+}
+.view-controls {
+  display: grid;
+  justify-items: end;
+  gap: 7px;
+}
+#overview {
+  pointer-events: auto;
+  background: #294f4be8;
+  color: #ffedc8;
+  min-height: 44px;
+  min-width: 99px;
+  padding: 0 13px;
+  border: 1px solid #eaead5a9;
+  border-radius: 13px;
+  box-shadow: 0 2px 0 #36554a5c;
+  font-weight: 720;
   font-size: 13px;
 }
 .view-picker button {

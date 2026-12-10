@@ -45,9 +45,12 @@
       <p class="hint" id="hint" aria-live="off" hidden></p>
       <div class="controls">
         <div id="joystick" role="img" aria-label="Joystick"><i></i></div>
-        <div class="view-picker" role="group" aria-label="Prototypansicht">
-          <button type="button" data-stage="early" aria-pressed="true">Kompakt</button>
-          <button type="button" data-stage="grown" aria-pressed="false">Ausgebaut</button>
+        <div class="view-controls">
+          <button id="overview" type="button" aria-pressed="false">Übersicht</button>
+          <div class="view-picker" role="group" aria-label="Prototypansicht">
+            <button type="button" data-stage="early" aria-pressed="true">Kompakt</button>
+            <button type="button" data-stage="grown" aria-pressed="false">Ausgebaut</button>
+          </div>
         </div>
       </div>
       <p id="startup" role="status">Markt wird aufgebaut …</p>

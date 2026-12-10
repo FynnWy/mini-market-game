@@ -28,7 +28,13 @@ npx vite --config prototypes/ap4gb/vite.config.ts --host 127.0.0.1
 
 In der Szene mit dem Joystick oder der Tastatur laufen. Kurz an der Tomatenpalette halten, die Auslage an der Mittelseite befüllen, an der Kasse das Bargeld abholen und einen Stand antippen. **Kompakt** und **Ausgebaut** laden zwei beschriftete Teststände mit vorbereiteten Waren und Guthaben.
 
+**Übersicht** zeigt Gebäude und Parkplatz. Die **Spielansicht** folgt der Figur mit festem Blickwinkel und sanftem Nachlauf. Bei 402 × 874 verwendet sie 7,7 Welteinheiten Bildbreite. Gegenüber den bisherigen 12,1 Einheiten wachsen Objekte im Bild um rund 57 Prozent. Der Upgrade-Hinweis erscheint am nächsten sichtbaren Stand. Sichtbare Theken bleiben direkt antippbar. Die Übersicht und die Spielansicht benutzen dieselbe Joystick-Ausrichtung.
+
+Der kompakte Markt beginnt mit sieben Kunden, der ausgebaute mit zwölf. Beide Szenen verwenden die bereits vorhandene Fixture-Grundfläche. Im Ausbau zeigen erhöhte, stärker gefüllte Gemüsefächer und Brotregale, ein zusätzlicher Arbeitsbereich und mehr Mitarbeiter die Entwicklung. Waage, unterschiedliche Backwaren, Schürzen und Kassenterminal machen die Arbeitsplätze erkennbar. Jede Schlange hat eigene Plätze und die Testkunden durchlaufen Bestellung, Warenausgabe, Kassenscan, Bezahlung und Ausgang. Ein Test verfolgt alle zwölf Kunden bis zu einem abgeschlossenen Kauf.
+
 Der Ordner hat einen eigenen Vite-Einstieg. Er simuliert Bewegung, Nachfrage, Waren und Geld für die Demonstration. Das Upgrade-Menü bezieht seine Angebote und Buchungen aus einer separaten AP4-Engine im Speicher. Beim Kauf wird das Quote-Objekt der tatsächlich angezeigten Zeile übergeben. Die Engine lehnt ein überholtes Angebot ab und das Menü zeigt anschließend eine aktualisierte Vorschau.
+
+Im Einzelschritt genügt die Mengenwahl ×1. Die Kaufzeile zeigt die tatsächliche Stückzahl bei ×10 und MAX. Zeilentasten und Schließen-Ziel behalten ihre Position auch nach einem Wechsel der Menge oder einem Kauf.
 
 Die Platzierung ist eine Entwurfsskizze für die visuelle Abnahme. Verbindliche Layoutkoordinaten, Freischaltungen und Navigation gehören in den gemeinsamen Layoutvertrag. Die separat gebaute Demo enthält keine produktiven Spielstände. Der ZIP-Build kann mit einem statischen lokalen HTTP-Server ohne Internetverbindung laufen. Für die Demo ist keine eigene PWA-Installation vorgesehen.
 
@@ -41,9 +47,20 @@ AP4GB_URL=http://127.0.0.1:4173 npx playwright test \
   -c playwright.mobile.config.ts e2e/ap4gb-visual.spec.ts --project iphone-pro
 ```
 
-- Feste Obergrenzen für Kunden, Verkäufer und gleichzeitig sichtbare Animationen. Statische Geometrie und mehrfarbige Objektteile werden gruppiert. Die Grafikeffekte verwenden wiederverwendbare Modelle. `?low` drosselt die Darstellung, `?reduced` erzwingt die bewegungsarme Ansicht.
-- Gemessene Szene bei 402 × 874 CSS-Pixeln, DPR 1 und Chromium mit Software-WebGL. Der kompakte Markt zeigte sechs Kunden, 82 Draw Calls und rund 61.000 Dreiecke pro beobachtetem Frame. Der ausgebaute Markt zeigte neun Kunden, 113 Draw Calls und rund 82.000 Dreiecke. Low Power reduziert Auflösung auf höchstens DPR 1, begrenzt die Effekte und drosselt das Rendern auf ungefähr 30 Hz.
-- Je sechs Tests in Chromium und WebKit, darunter die drei Mengenmodi mit realen Engine-Quotes, mehrere Käufe mit identischen Dialogpositionen, Ablehnung eines überholten Angebots, Warenflug mit bewegtem Ziel, Rückgabe und Kassenbuchung. Der separate AP4-Produktionsbuild bestand in WebKit den Offline-Neustart nach einem bestätigten AP2-Kopieimport.
+- Für statische Möbel und Umgebung gibt es getrennte zusammengefasste Meshes, die der Renderer am Bildschirmrand aussortieren kann. Produktdetails verwenden einfachere Geometrien. Die Grafikeffekte bleiben begrenzt und verwenden wiederverwendbare Modelle. `?low` begrenzt die Darstellungsauflösung auf DPR 1 und die Renderfrequenz auf ungefähr 30 Hz. `?reduced` schaltet auf die bewegungsarme Darstellung.
+- Je sieben Tests in Chromium und WebKit, darunter Nahkamera mit Joystick, Komponentenpositionen bei Käufen, echte Engine-Quotes, Ablehnung eines überholten Angebots, Warenflug mit bewegtem Ziel, Rückgabe und Kassenbuchung. Der unveränderte AP4-Produktionsbuild bestand in der ersten Iteration den Offline-Neustart nach einem bestätigten AP2-Kopieimport in WebKit.
 - Die Fixture zeigt zwei Stände und eine Kasse. Leistungsaufnahmen sind ein Vergleich der beiden Szenen im Browser. Temperatur, Akkulast, Bildrate auf dem physischen iPhone und das Verhalten eines Vollmarkts bleiben Gegenstand der späteren Geräteabnahme.
+
+### AP4G-B2 im Vergleich
+
+Lokale Headless-Messung mit 402 × 874 CSS-Pixeln und DPR 1 nach kurzem Warm-up. Je Szene wurden 100 Abstände zwischen Browser-Frames gemessen. Die Draw Calls sind der Median der Szene. Chromium lief mit SwiftShader und WebKit über den lokalen WPE-Browser.
+
+| Ausgebauter Testmarkt | Kunden | Draw Calls | Chromium Browser-Frameabstand, Median / P95 | WebKit Browser-Frameabstand, Median / P95 |
+| --------------------- | -----: | ---------: | ------------------------------------------: | ----------------------------------------: |
+| AP4G-B Übersicht      |      9 |        114 |                             50,1 / 100,1 ms |                                26 / 46 ms |
+| AP4G-B2 Spielansicht  |     12 |        104 |                             66,6 / 183,3 ms |                                27 / 39 ms |
+| AP4G-B2 Übersicht     |     12 |        138 |                              50,0 / 83,3 ms |                                25 / 30 ms |
+
+Die Nahansicht reduziert die eingereichte Geometrie in Chromium von rund 82.000 auf 68.000 Dreiecke pro Frame. Die Renderer-Aufrufzeit auf der CPU lag im Mittel bei 1,18 statt 2,00 ms in Chromium und 8,03 statt 9,25 ms in WebKit. Der sichtbare Bildinhalt, die Software-Rasterung und die Browser-Taktung wirken zusätzlich auf den Frameabstand. In Chromium lagen die gemessenen Abstände der Nahansicht höher. Eine schnellere Nahansicht auf dem Gerät ist damit nicht belegt.
 
 Modelle, Geometrie und Icons wurden für diesen Ausschnitt erstellt. Die eingebundene Schrift Outfit steht unter SIL OFL 1.1. Die Lizenztexte liegen im Buildarchiv.

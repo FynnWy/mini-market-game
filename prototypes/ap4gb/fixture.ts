@@ -8,6 +8,8 @@ export type Stand = 'tomato' | 'bakery';
 export type Point = { x: number; z: number };
 export const returnPoint = { x: -0.35, z: -3.86 };
 export const capacity = 6;
+export const shopperLimit = 12;
+export const shelfCapacity = { tomato: 30, bakery: 27 };
 export type MarketEvent =
   | { kind: 'pick' | 'restock' | 'return'; count: number }
   | { kind: 'handoff'; stand: Stand; shopper: number }
@@ -20,34 +22,58 @@ export interface Shopper extends Point {
   product: Stand;
   bag: boolean;
   route: Point[];
+  ticket: number;
+  purchases: number;
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const at = (x: number, z: number): Point => ({ x, z });
-const points = {
-  tomato: (i: number) => at(-2.64 + i * 0.12, 1.12 + i * 0.49),
-  bakery: (i: number) => at(1.13, -1.12 + i * 0.47),
-  checkout: (i: number) => at(0.98, 2.77 - i * 0.56),
+const checkin = at(0.98, 0.24);
+const produceJunction = at(-0.74, 1.47);
+const bakeryJunction = at(1.72, 0.02);
+const entrance = at(-0.29, 4.93);
+const exit = at(0.69, 4.93);
+const lines = {
+  tomato: [
+    at(-2.62, 1.47),
+    at(-3.23, 1.47),
+    at(-3.85, 1.47),
+    at(-4.46, 1.47),
+    ...Array.from({ length: 8 }, (_, i) => at(-4.46 + i * 0.47, 2.12 + Number(i > 1) * 0.67)),
+  ],
+  bakery: [
+    at(2.57, -0.23),
+    at(3.2, -0.23),
+    at(3.84, -0.23),
+    at(4.47, -0.23),
+    ...Array.from({ length: 8 }, (_, i) =>
+      at(i < 6 ? 4.47 : 4.47 - (i - 5) * 0.61, Math.min(3.83, 0.4 + i * 0.63)),
+    ),
+  ],
+  checkout: Array.from({ length: 5 }, (_, i) => at(0.98, 2.79 - i * 0.56)),
 };
+const stands = ['tomato', 'bakery'] as const;
+const solids = [
+  [-4.25, -1.34, -0.88, 1.07],
+  [-4.05, -3.34, 1.02, 1.23],
+  [-2.24, -1.52, 1.02, 1.23],
+  [1.36, 4.22, -2.14, -0.38],
+  [1.67, 3.35, 0.76, 3.35],
+  [-2.29, -0.94, -3.9, -2.69],
+  [-4.86, -2.51, -4.2, -2.96],
+  [2.35, 4.87, -3.98, -2.31],
+  [0.43, 0.66, 0.45, 2.8],
+  [1.33, 1.54, 0.45, 2.8],
+];
+const expandedSolids = [...solids, [4.22, 4.65, -2.14, -0.38], [1.34, 3.42, -3.53, -2.92]];
 
 /** Only staging coordinates for this room. The AP4 layout and navigation are not imported here. */
 export function freePosition({ x, z }: Point, developed: boolean) {
   if (x < -4.81 || x > 4.82 || z < -4.19 || z > 5.38) return false;
   if (z > 4.27 && Math.abs(x) > 1.01 && z < 4.73) return false;
-  const solids = [
-    [-4.25, -1.34, -0.88, 1.07],
-    [-4.05, -3.34, 1.02, 1.23],
-    [-2.24, -1.52, 1.02, 1.23],
-    [1.36, developed ? 4.65 : 4.22, -2.14, -0.38],
-    ...(developed ? [[1.34, 3.42, -3.53, -2.92]] : []),
-    [1.67, 3.35, 0.76, 3.35],
-    [-2.29, -0.94, -3.9, -2.69],
-    [-4.86, -2.51, -4.2, -2.96],
-    [2.35, 4.87, -3.98, -2.31],
-    [0.43, 0.66, 0.45, 2.8],
-    [1.33, 1.54, 0.45, 2.8],
-  ];
-  return !solids.some(([l, r, t, b]) => x > l && x < r && z > t && z < b);
+  return !(developed ? expandedSolids : solids).some(
+    ([l, r, t, b]) => x > l && x < r && z > t && z < b,
+  );
 }
 
 /** The fixture owns merchandise and cash events. It uses the AP4 engine for quote validation in memory. */
@@ -58,9 +84,10 @@ export class FixtureMarket {
   heading = Math.PI;
   carry = 0;
   pallet = 12;
-  stock = { tomato: 17, bakery: 10 };
+  stock = { tomato: 24, bakery: 15 };
   cash = 0;
   scan = 0;
+  scanProduct: Stand = 'tomato';
   sales = 0;
   deliveries = 0;
   readonly shoppers: Shopper[] = [];
@@ -71,6 +98,7 @@ export class FixtureMarket {
   private returnWait = 0;
   private shelfWait = 0;
   private deliveryWait = 0;
+  private nextTicket = 0;
 
   constructor() {
     this.reset(false);
@@ -91,7 +119,7 @@ export class FixtureMarket {
   reset(developed: boolean) {
     this.developed = developed;
     this.engine = this.makeEngine(developed);
-    for (const stand of ['tomato', 'bakery'] as const) this.refreshServiceSeconds(stand);
+    for (const stand of stands) this.refreshServiceSeconds(stand);
     this.player = at(-0.37, 3.56);
     this.heading = Math.PI;
     this.carry = 0;
@@ -100,7 +128,7 @@ export class FixtureMarket {
     this.scan = 0;
     this.sales = 0;
     this.deliveries = 0;
-    this.stock = { tomato: developed ? 24 : 17, bakery: developed ? 20 : 10 };
+    this.stock = developed ? { ...shelfCapacity } : { tomato: 24, bakery: 15 };
     this.events.length = 0;
     this.shoppers.length = 0;
     this.service.tomato = 0;
@@ -109,18 +137,21 @@ export class FixtureMarket {
     this.returnWait = 0;
     this.shelfWait = 0;
     this.deliveryWait = 0;
+    this.nextTicket = 0;
     for (const phase of ['tomato', 'bakery', 'checkout'] as const) {
-      for (let i = 0; i < (developed ? 3 : 2); i++) {
+      for (let i = 0; i < (developed ? 4 : phase === 'checkout' ? 3 : 2); i++) {
         const product = phase === 'checkout' ? (i % 2 ? 'bakery' : 'tomato') : phase;
         this.shoppers.push({
           id: this.shoppers.length,
-          ...points[phase](i),
-          heading: Math.PI,
+          ...lines[phase][i],
+          heading: phase === 'checkout' ? Math.PI / 2 : Math.PI,
           moving: false,
           phase,
           product,
           bag: phase === 'checkout',
           route: [],
+          ticket: this.nextTicket++,
+          purchases: 0,
         });
       }
     }
@@ -130,6 +161,9 @@ export class FixtureMarket {
   }
   sellerCount(stand: Stand) {
     return this.engine.state.ap2!.departments[stand].staff;
+  }
+  workProgress(stand: Stand) {
+    return this.service[stand] / this.serviceSeconds[stand];
   }
   private refreshServiceSeconds(stand: Stand) {
     this.serviceSeconds[stand] = this.offer(stand, 'speed', 1).itemServiceMs.from / 1000;
@@ -179,8 +213,8 @@ export class FixtureMarket {
       this.pallet += count;
       this.events.push({ kind: 'return', count });
     }
-    if (this.shelfWait > 0.22 && this.carry && this.stock.tomato < 24) {
-      const count = Math.min(this.carry, 24 - this.stock.tomato);
+    if (this.shelfWait > 0.22 && this.carry && this.stock.tomato < shelfCapacity.tomato) {
+      const count = Math.min(this.carry, shelfCapacity.tomato - this.stock.tomato);
       this.carry -= count;
       this.stock.tomato += count;
       this.events.push({ kind: 'restock', count });
@@ -194,47 +228,54 @@ export class FixtureMarket {
   }
   private commerce(dt: number) {
     this.deliveryWait += dt;
-    if (this.deliveryWait >= 8) {
+    if (this.deliveryWait >= 7) {
       this.deliveryWait = 0;
       if (this.pallet < 12) {
         this.pallet = Math.min(12, this.pallet + 3);
         this.deliveries++;
       }
-      if (this.stock.bakery < 10) this.stock.bakery += 3;
+      this.stock.bakery = Math.min(
+        this.developed ? shelfCapacity.bakery : 18,
+        this.stock.bakery + 3,
+      );
     }
     const queues = {
       tomato: this.line('tomato'),
       bakery: this.line('bakery'),
       checkout: this.line('checkout'),
     };
-    for (const stand of ['tomato', 'bakery'] as const) {
+    let checkoutPlaces = lines.checkout.length - queues.checkout.length;
+    for (const stand of stands) {
       const customer = queues[stand][0];
       if (
         !customer ||
         customer.route.length ||
         !this.stock[stand] ||
-        distance(customer, points[stand](0)) > 0.12
+        distance(customer, lines[stand][0]) > 0.1
       ) {
         this.service[stand] = 0;
         continue;
       }
-      this.service[stand] += dt;
       const time = this.serviceSeconds[stand];
-      if (this.service[stand] >= time) {
+      this.service[stand] = Math.min(time, this.service[stand] + dt);
+      if (checkoutPlaces > 0 && this.service[stand] >= time) {
+        checkoutPlaces--;
         this.service[stand] = 0;
         this.stock[stand]--;
         customer.bag = true;
         customer.phase = 'checkout';
+        customer.ticket = this.nextTicket++;
         customer.route =
           stand === 'tomato'
-            ? [at(-0.17, 1.13), at(-0.17, 3.04), at(0.98, 3.03)]
-            : [at(1.02, -0.2), at(-0.17, 0.23), at(-0.17, 3.04), at(0.98, 3.03)];
+            ? [produceJunction, at(-0.74, 0.21), checkin]
+            : [bakeryJunction, checkin];
         this.events.push({ kind: 'handoff', stand, shopper: customer.id });
       }
     }
     const payer = queues.checkout[0];
-    if (payer && !payer.route.length && distance(payer, points.checkout(0)) < 0.13) {
-      this.scan += dt / 3.65;
+    if (payer && !payer.route.length && distance(payer, lines.checkout[0]) < 0.13) {
+      this.scanProduct = payer.product;
+      this.scan += dt / 3.4;
       if (this.scan >= 1) {
         this.scan = 0;
         this.sales++;
@@ -245,7 +286,8 @@ export class FixtureMarket {
         this.cash += amount;
         payer.phase = 'leaving';
         payer.bag = false;
-        payer.route = [at(0.98, 3.48), at(0.05, 3.71), at(0.05, 5.08)];
+        payer.purchases++;
+        payer.route = [at(0.97, 3.59), exit];
         this.events.push({ kind: 'sale', amount });
       }
     } else this.scan = 0;
@@ -254,36 +296,49 @@ export class FixtureMarket {
       if (!route.length && shopper.phase === 'leaving') {
         shopper.phase = 'entering';
         shopper.product = shopper.product === 'tomato' ? 'bakery' : 'tomato';
-        route.push(at(0.1, 3.75), at(-0.26, 0.18));
-      } else if (!route.length && shopper.phase === 'entering') shopper.phase = shopper.product;
+        if (shopper.product === 'tomato')
+          route.push(entrance, at(-0.61, 3.5), at(-4.65, 3.14), at(-4.65, 2.45));
+        else route.push(entrance, at(0.06, 3.78), at(4.62, 3.77), at(4.62, 0.52));
+      } else if (!route.length && shopper.phase === 'entering') {
+        shopper.phase = shopper.product;
+        shopper.ticket = this.nextTicket++;
+      }
       const phase = shopper.phase;
       const place =
         phase === 'leaving' || phase === 'entering' ? undefined : queues[phase].indexOf(shopper);
       const target =
         route[0] ??
-        (place !== undefined && place >= 0
-          ? points[phase as keyof typeof points](Math.min(3, place))
-          : undefined);
+        (place !== undefined && place >= 0 ? lines[phase as keyof typeof lines][place] : undefined);
       const length = target ? distance(shopper, target) : 0;
-      shopper.moving = length > 0.027;
+      shopper.moving = length > 0.035;
       if (target && length > 0.027) {
-        const speed = Math.min(length, dt * 1.55) / length;
-        shopper.heading = Math.atan2(target.x - shopper.x, target.z - shopper.z);
-        shopper.x += (target.x - shopper.x) * speed;
-        shopper.z += (target.z - shopper.z) * speed;
+        const speed = Math.min(length, dt * 1.59) / length;
+        const x = shopper.x + (target.x - shopper.x) * speed;
+        const z = shopper.z + (target.z - shopper.z) * speed;
+        const blocked = this.shoppers.some(
+          (other) =>
+            other !== shopper &&
+            other.phase === phase &&
+            !other.route.length &&
+            other.ticket < shopper.ticket &&
+            Math.hypot(other.x - x, other.z - z) < 0.37 &&
+            Math.hypot(other.x - x, other.z - z) < distance(other, shopper),
+        );
+        if (blocked) shopper.moving = false;
+        else {
+          shopper.heading = Math.atan2(target.x - shopper.x, target.z - shopper.z);
+          if (freePosition(at(x, z), this.developed)) {
+            shopper.x = x;
+            shopper.z = z;
+          } else shopper.moving = false;
+        }
       } else if (route.length) route.shift();
-      else if (phase === 'bakery' || phase === 'checkout') shopper.heading = Math.PI / 2;
-      else shopper.heading = Math.PI;
+      else shopper.heading = phase === 'checkout' ? Math.PI / 2 : Math.PI;
     }
   }
-  private line(phase: keyof typeof points) {
-    const list = this.shoppers.filter((shopper) => shopper.phase === phase);
-    const target = points[phase](0);
-    return list.sort((a, b) => {
-      return (
-        Number(Boolean(a.route.length)) - Number(Boolean(b.route.length)) ||
-        distance(a, target) - distance(b, target)
-      );
-    });
+  private line(phase: keyof typeof lines) {
+    return this.shoppers
+      .filter((shopper) => shopper.phase === phase)
+      .sort((a, b) => a.ticket - b.ticket);
   }
 }

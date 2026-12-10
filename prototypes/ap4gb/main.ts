@@ -2,6 +2,7 @@ import './style.css';
 import type { BulkMode } from '../../src/game/data/departmentEconomy';
 import type { DepartmentOfferPreview, DepartmentUpgrade } from '../../src/game/data/departments';
 import { collectPoint, pickPoint, stockPoint } from './art';
+import { cameraYaw } from './camera';
 import { FixtureMarket, type Stand } from './fixture';
 import { MarketScene, markPoint } from './scene';
 
@@ -69,9 +70,13 @@ class UpgradePanel {
       $<HTMLElement>('.effect i', row).hidden = from === to;
       $<HTMLElement>('.effect span', row).hidden = from === to;
       $<HTMLElement>('strong', buy).textContent = quote.levels ? value(quote.cost) : '—';
-      $<HTMLElement>('small', buy).textContent = quote.levels
-        ? `×${quote.levels}`
+      const quantity = $<HTMLElement>('small', buy);
+      quantity.textContent = quote.levels
+        ? mode === 1
+          ? ''
+          : `×${quote.levels}`
         : this.limit(quote);
+      quantity.hidden = !quantity.textContent;
       buy.disabled = !quote.available || !quote.quote;
       // Keep exactly the quote that produced this row, including when the market changes underneath it.
       buy.onclick = buy.disabled ? null : () => this.buy(quote, row);
@@ -117,6 +122,7 @@ const thumb = $<HTMLElement>('i', joystick);
 const hint = $<HTMLElement>('#hint');
 const wallet = $<HTMLElement>('#wallet');
 const markers = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-stand]'));
+const overview = $<HTMLButtonElement>('#overview');
 const keyboard = new Set<string>();
 const params = new URLSearchParams(location.search);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || params.has('reduced');
@@ -166,12 +172,28 @@ function readHint() {
   return '';
 }
 function updateMarks() {
-  for (const marker of markers) {
+  const { clientWidth, clientHeight } = canvas;
+  const candidates = markers.map((marker) => {
     const stand = marker.dataset.stand as Stand,
       at = markPoint(stand);
-    const spot = scene.project(at.x + 1.1, 1.06, at.z + 0.32);
-    marker.style.transform = `translate(${Math.round(spot.x - 18)}px,${Math.round(spot.y - 18)}px)`;
-    marker.hidden = panel.dialog.open;
+    const spot = scene.project(at.x + (stand === 'tomato' ? 0.92 : -0.75), 1.02, at.z + 0.64);
+    return { marker, spot, distance: Math.hypot(at.x - market.player.x, at.z - market.player.z) };
+  });
+  const closest = candidates
+    .filter(
+      ({ spot, distance }) =>
+        distance < 4.7 &&
+        spot.x >= 25 &&
+        spot.x <= clientWidth - 25 &&
+        spot.y >= 85 &&
+        spot.y <= clientHeight - 124,
+    )
+    .sort((a, b) => a.distance - b.distance)[0];
+  for (const candidate of candidates) {
+    const { marker, spot } = candidate;
+    marker.hidden = candidate !== closest || panel.dialog.open || scene.camera.overview;
+    if (!marker.hidden)
+      marker.style.transform = `translate(${Math.round(spot.x - 22)}px,${Math.round(spot.y - 22)}px)`;
   }
 }
 function release() {
@@ -312,6 +334,12 @@ function connect() {
     });
   }
   const views = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-stage]'));
+  overview.onclick = () => {
+    release();
+    scene.camera.overview = !scene.camera.overview;
+    overview.setAttribute('aria-pressed', String(scene.camera.overview));
+    overview.textContent = scene.camera.overview ? 'Spielansicht' : 'Übersicht';
+  };
   for (const button of views)
     button.onclick = () => {
       const developed = button.dataset.stage === 'grown';
@@ -319,6 +347,7 @@ function connect() {
       release();
       market.reset(developed);
       scene.setStage(developed);
+      scene.camera.snap(market.player);
       welcome = 0;
       views.forEach((view) => view.setAttribute('aria-pressed', String(view === button)));
       refreshWallet();
@@ -331,9 +360,8 @@ function connect() {
 }
 
 let prev = 0;
-const yaw = Math.atan2(9.2, 17.2),
-  cos = Math.cos(yaw),
-  sin = Math.sin(yaw);
+const cos = Math.cos(cameraYaw),
+  sin = Math.sin(cameraYaw);
 const has = (...keys: string[]) => keys.some((key) => keyboard.has(key));
 function frame(now: number) {
   const delta = prev ? Math.min(0.055, (now - prev) / 1000) : 0;
@@ -358,6 +386,7 @@ function frame(now: number) {
       const elapsed = renderMs;
       renderMs = 0;
       const start = performance.now();
+      if (!potential && !panel.dialog.open) scene.camera.follow(market.player, elapsed);
       scene.draw(
         market,
         elapsed,
@@ -384,6 +413,12 @@ declare global {
 async function start() {
   await document.fonts.load('800 20px Outfit');
   scene = new MarketScene(canvas, low, reduced);
+  scene.camera.overview = params.has('overview');
+  if (scene.camera.overview) {
+    overview.setAttribute('aria-pressed', 'true');
+    overview.textContent = 'Spielansicht';
+  }
+  scene.camera.snap(market.player);
   connect();
   refreshWallet();
   startText.hidden = true;
