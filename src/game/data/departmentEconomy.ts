@@ -275,7 +275,11 @@ export interface DepartmentPricing {
   hireFactor: number;
 }
 export const AP2_PRICING: DepartmentPricing = { hireFactor: AP2_CURVES.hireCost.factor };
-export const AP4_PRICING: DepartmentPricing = { hireFactor: AP4_ECONOMY.staff.hireFactor };
+export const AP4_PRICING: DepartmentPricing = {
+  get hireFactor() {
+    return AP4_ECONOMY.staff.hireFactor;
+  },
+};
 /** The department prices of this market: AP4 markets (`state.supply`) hire at AP4 prices. */
 export const departmentPricing = (state: Pick<GameState, 'supply'>): DepartmentPricing =>
   state.supply ? AP4_PRICING : AP2_PRICING;
