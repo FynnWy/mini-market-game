@@ -43,7 +43,18 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(cacheName);
-      return (await cache.match(isStartPage ? indexUrl : url.href)) ?? fetch(event.request);
+      const cached = await cache.match(isStartPage ? indexUrl : url.href);
+      if (!cached) return fetch(event.request);
+      // Some hosts redirect index.html to the directory URL. WebKit rejects the
+      // cached redirected response for navigations, even after reaching the final URL.
+      if (isStartPage && cached.redirected) {
+        return new Response(cached.body, {
+          status: cached.status,
+          statusText: cached.statusText,
+          headers: cached.headers,
+        });
+      }
+      return cached;
     })(),
   );
 });

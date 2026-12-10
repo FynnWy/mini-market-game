@@ -113,7 +113,7 @@ test('starts with zero cash, picks, stocks, serves, collects and returns goods i
     .toBe(true);
 });
 
-test('copies AP2 only after confirmation and preserves the imported game on offline restart', async ({
+test('copies AP2 only after confirmation and reopens offline with a redirected app shell', async ({
   page,
 }) => {
   test.skip(!site, 'Requires the AP4 portable build');
@@ -122,6 +122,11 @@ test('copies AP2 only after confirmation and preserves the imported game on offl
   const credit = importAp2Market(ap2)!.supply!.conversion!.credit;
   await page.addInitScript(({ key, raw }) => localStorage.setItem(key, raw), { key: ap2Key, raw });
   const server = createServer(async (request, response) => {
+    // ChatGPT Sites canonicalizes index.html to the directory URL.
+    if (request.url === '/ap4/index.html') {
+      response.writeHead(307, { Location: '/ap4/' }).end();
+      return;
+    }
     try {
       const file = await fetch(new URL((request.url ?? '/').slice(1), site!));
       response.writeHead(file.status, {
@@ -153,6 +158,12 @@ test('copies AP2 only after confirmation and preserves the imported game on offl
     await expect(page.locator('#offline-status')).toHaveAttribute('data-offline', 'ready', {
       timeout: 45000,
     });
+    expect(
+      await page.evaluate(async () => {
+        const { scope } = await navigator.serviceWorker.ready;
+        return (await caches.match(new URL('index.html', scope)))?.redirected;
+      }),
+    ).toBe(true);
     await page.evaluate(() => window.__MARKET__.setPaused(true));
     const read = () =>
       page.evaluate(
@@ -171,7 +182,8 @@ test('copies AP2 only after confirmation and preserves the imported game on offl
     server.closeAllConnections();
     await closed;
     // A new document must be loaded by the already-installed service worker without any HTTP listener.
-    await page.goto(`${url}&restart=1`, { waitUntil: 'domcontentloaded' });
+    const reopened = await page.goto(`${url}&restart=1`, { waitUntil: 'domcontentloaded' });
+    expect(reopened?.fromServiceWorker()).toBe(true);
     await page.waitForFunction(() => window.__MARKET__?.ready);
     await expect(page.locator('#ap4-new')).toHaveCount(0);
     expect(await read()).toEqual(result);
