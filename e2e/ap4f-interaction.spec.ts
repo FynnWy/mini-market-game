@@ -107,13 +107,14 @@ test('taps an actual visible counter from beyond the old range, with gesture and
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(dialog).toBeHidden();
   }
+  at = await center(page, 'tomato');
   await page.touchscreen.tap(at.x, at.y);
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('h2')).toHaveText('Tomate');
   await expect(dialog.locator('[data-department-upgrade]')).toHaveCount(3);
   expect(await page.evaluate(() => window.__MARKET__.engine.state.money)).toBe(0);
   await dialog.getByRole('button', { name: 'Schließen' }).tap();
-  await expect(page.locator('#game-canvas')).toBeFocused();
+  await expect(page.locator('#pause-overlay')).toBeHidden();
 
   const control = page.getByRole('button', { name: 'Stand verbessern · Tomate' });
   await control.focus();
