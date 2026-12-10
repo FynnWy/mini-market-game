@@ -50,6 +50,8 @@ import { DepartmentSystem } from './DepartmentSystem';
 import type {
   DepartmentCommandResult,
   DepartmentId,
+  DepartmentOfferPreview,
+  DepartmentOfferQuote,
   DepartmentUpgrade,
   DepartmentView,
 } from '../data/departments';
@@ -245,14 +247,29 @@ export class GameEngine {
   }
   /**
    * Validates fresh state and books through the ledger; rejected while the gate is off. `mode`
-   * 10 and 'max' need the AP2 economy; AP1 sells one level at a time.
+   * 10 and 'max' need the AP2 economy; AP1 sells one level at a time. AP4E BAL-05: with the
+   * `quote` of a preview, buys exactly that offer or refuses with 'The offer changed'.
    */
   purchaseDepartmentUpgrade(
     id: DepartmentId,
     kind: DepartmentUpgrade,
     mode: BulkMode = 1,
+    quote?: DepartmentOfferQuote,
   ): DepartmentCommandResult {
-    return this.departments.purchase(id, kind, mode);
+    return this.departments.purchase(id, kind, mode, quote);
+  }
+  /**
+   * AP4E BAL-05: what one purchase button (x1, x10 or MAX) of a department upgrade would buy and
+   * change, computed from the current state: cost, levels, limits, milestones, prices of every
+   * product of the department, service time, sellers and stand space, before and after. Null
+   * outside AP2 and AP4 markets. Read-only; the UI shows it and never computes these values.
+   */
+  previewDepartmentUpgrade(
+    id: DepartmentId,
+    kind: DepartmentUpgrade,
+    mode: BulkMode = 1,
+  ): DepartmentOfferPreview | null {
+    return this.departments.preview(id, kind, mode);
   }
   /**
    * AP2 (AP3C): the next checkout lane for sale, or null. The game offers lanes 3 and 4 once

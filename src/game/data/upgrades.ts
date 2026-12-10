@@ -6,6 +6,7 @@ import { AP1_ENGAGEMENT, ap1Enabled, qualityPriceMultiplier } from './department
 import { ap2SalePrice } from './departmentEconomy';
 import { AP3C_CURVES, incomeScale } from './demandEconomy';
 import { ap4Limit } from './supplyEconomy';
+import { AP4_ECONOMY } from './ap4Economy';
 import type { GameState, ProductDefinition, UpgradeDefinition, UpgradeId } from '../types';
 export const UPGRADES: UpgradeDefinition[] = [
   {
@@ -524,10 +525,30 @@ const AP2_CAPACITY: ReadonlySet<UpgradeId> = new Set([
  */
 export const upgradeCost = (state: GameState, id: UpgradeId): number => {
   const flight = flightUpgradeCost(state, id);
-  if (!state.ap2 || !AP2_CAPACITY.has(id)) return flight;
-  const { capacityPrice } = AP3C_CURVES;
-  const minutes = id === 'secondCashier' ? capacityPrice.laneMinutes : capacityPrice.minutes;
-  return Math.max(flight, Math.round(minutes * incomeScale(requiredPlayerLevel(state, id))));
+  const ap2 =
+    state.ap2 && AP2_CAPACITY.has(id)
+      ? Math.max(
+          flight,
+          Math.round(capacityMinutes(id) * incomeScale(requiredPlayerLevel(state, id))),
+        )
+      : flight;
+  return state.supply ? ap4StaffCost(state, id, ap2) : ap2;
+};
+const capacityMinutes = (id: UpgradeId): number =>
+  id === 'secondCashier'
+    ? AP3C_CURVES.capacityPrice.laneMinutes
+    : AP3C_CURVES.capacityPrice.minutes;
+/**
+ * AP4E BAL-02: AP4 markets hire staff at higher prices, never below the AP2 price. The first
+ * cashier costs `cashierHire` (later cashier levels are speed and keep their price); stock
+ * worker n costs `first × growth^(n−1)`. Every other upgrade keeps its AP2 price.
+ */
+const ap4StaffCost = (state: GameState, id: UpgradeId, ap2: number): number => {
+  const level = state.upgrades[id];
+  if (id === 'cashier' && level === 0) return Math.max(ap2, AP4_ECONOMY.staff.cashierHire);
+  if (id !== 'helpers') return ap2;
+  const { first, growth } = AP4_ECONOMY.stockWorkers;
+  return Math.max(ap2, Math.ceil(first * growth ** level));
 };
 const flightUpgradeCost = (state: GameState, id: UpgradeId): number => {
   const upgrade = upgradeById(id);
@@ -612,13 +633,17 @@ export const cartCapacity = (state: GameState): number =>
 /**
  * Highest level of an upgrade that can still be bought. AP2 markets (AP3C §4.3): carts are
  * parking bays, and the last cart level is the one that reaches 50 bays, so no level is sold
- * that adds nothing. Everything else, and Flight Edition and AP1, keep `maxLevel`.
+ * that adds nothing. AP4 markets (AP4E BAL-03) hire at most `stockWorkers.cap` stock workers; a
+ * save that already has more keeps them. Everything else, and Flight Edition and AP1, keep
+ * `maxLevel`.
  */
 export const upgradeLimit = (state: GameState, id: UpgradeId): number => {
   const max = upgradeById(id).maxLevel;
   // AP4 (contract §6.1): a listing id sells its first level only, plot-only ids are retired.
   const ap4 = ap4Limit(state, id);
   if (ap4 !== null) return Math.min(max, ap4);
+  if (id === 'helpers' && state.supply)
+    return Math.max(state.upgrades.helpers, Math.min(max, AP4_ECONOMY.stockWorkers.cap));
   if (id !== 'carts' || !state.ap2) return max;
   return Math.max(state.upgrades.carts, Math.min(max, GAME_CONFIG.customerMax - startCarts(state)));
 };

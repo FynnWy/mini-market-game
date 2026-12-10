@@ -13,7 +13,7 @@
 import { GAME_CONFIG } from './gameConfig';
 import { productById } from './products';
 import { shelfStandSpot } from './standSpots';
-import type { BulkKey } from './departmentEconomy';
+import type { BulkKey, BulkMode } from './departmentEconomy';
 import type { GameState, ProductId, Vec2 } from '../types';
 
 /**
@@ -164,6 +164,102 @@ export interface DepartmentView {
 export type DepartmentCommandResult =
   | { ok: true; levels?: number; cost?: number; milestones?: readonly number[] }
   | { ok: false; reason: string };
+
+/** AP4E BAL-05: a value now and after an offer. Equal when the offer does not change it. */
+export interface PreviewChange<T> {
+  from: T;
+  to: T;
+}
+
+/**
+ * AP4E BAL-05: what a purchase button would buy, for `purchaseDepartmentUpgrade(…, quote)`.
+ * Pass it back unchanged; the engine buys exactly these levels at exactly this cost or refuses.
+ */
+export interface DepartmentOfferQuote {
+  id: DepartmentId;
+  kind: DepartmentUpgrade;
+  /** The upgrade's level when the quote was made. */
+  fromLevel: number;
+  levels: number;
+  cost: number;
+}
+
+/**
+ * AP4E BAL-05: why an offer cannot be bought now.
+ * - `closed`: no stand of the department is open.
+ * - `limit`: the upgrade is at the level that cannot be passed now. `unlockQuality` is the
+ *   quality that opens more levels, or null when the upgrade is at its maximum.
+ * - `money`: the offer costs `shortfall` dollars more than the market has.
+ */
+export type DepartmentOfferBlock =
+  | { reason: 'closed' }
+  | { reason: 'limit'; unlockQuality: number | null }
+  | { reason: 'money'; shortfall: number };
+
+/** AP4E BAL-05: the sale price of one product of the department, now and after the offer. */
+export interface DepartmentProductPreview {
+  productId: ProductId;
+  /** The product's stand is open. A closed stand opens at the department's quality price. */
+  open: boolean;
+  /** Price of one item in whole dollars (what a shopper pays, `salePrice`). */
+  price: PreviewChange<number>;
+}
+
+/**
+ * AP4E BAL-05: the authoritative result of one purchase button (x1, x10 or MAX) of a department
+ * upgrade, computed by the engine from the current state. The UI shows these values; it never
+ * computes prices, levels or effects itself.
+ *
+ * The offer covers `levels` levels:
+ * - x1 and x10: one or ten levels, fewer when `limit` comes first;
+ * - MAX: as many levels as the money covers, up to `limit`; when the money covers none, the
+ *   next single level (then `available` is false and `blocked` says how much is missing);
+ * - 0 when the upgrade is closed or at its limit (`from` equals `to` everywhere).
+ */
+export interface DepartmentOfferPreview {
+  id: DepartmentId;
+  kind: DepartmentUpgrade;
+  mode: BulkMode;
+  levels: number;
+  /** Exact summed cost of those levels in whole dollars. */
+  cost: number;
+  /** The purchase succeeds now: at least one level, every gate open, the cost affordable. */
+  available: boolean;
+  /** Why the purchase would fail; null when `available`. */
+  blocked: DepartmentOfferBlock | null;
+  /** The engine's text for `blocked` (the reason the purchase would return). */
+  reason?: string;
+  /** Pass to `purchaseDepartmentUpgrade` to buy exactly this offer; null when `levels` is 0. */
+  quote: DepartmentOfferQuote | null;
+  /** Level of the upgrade itself (quality, sellers per stand or speed). */
+  level: PreviewChange<number>;
+  /**
+   * The level of this upgrade that cannot be passed (`DepartmentUpgradeView.maxLevel`). A
+   * quality offer that crosses a milestone raises the other limits: see `sellerPlaces` and
+   * `speedLevels`.
+   */
+  limit: PreviewChange<number>;
+  /** The offer ends at `limit.to` (x10 or MAX stopped there, not at the money). */
+  endsAtLimit: boolean;
+  /** Development stage of the department. */
+  stage: PreviewChange<number>;
+  /** Quality milestones the offer crosses, in order; each develops the department once. */
+  milestones: readonly number[];
+  /** Quality of the next milestone; null past the last. */
+  nextMilestone: PreviewChange<number | null>;
+  /** Every product of the department, primary first, with its sale price. */
+  products: readonly DepartmentProductPreview[];
+  /** One seller's time per item at the department's stands. */
+  itemServiceMs: PreviewChange<number>;
+  /** Paid sellers per stand. */
+  sellers: PreviewChange<number>;
+  /** Seller places per stand: how many sellers can be hired (a save may keep more). */
+  sellerPlaces: PreviewChange<number>;
+  /** Speed levels open (the speed limit). */
+  speedLevels: PreviewChange<number>;
+  /** Stand space on top of the shelf rows, at every stand of the department. */
+  extraStock: PreviewChange<number>;
+}
 
 /** One service slot. It belongs to one shopper; a shopper holds at most one slot. */
 export interface DepartmentService {
