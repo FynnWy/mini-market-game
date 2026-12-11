@@ -5,9 +5,10 @@
  * frozen for 1 + 4 minutes. Both main columns are the production engine as it is (layout 8 keeps
  * the AP4E values; layout 9 carries S7).
  *
- * One diagnostic, not implemented: the contract (§2) asks to report before changing an accepted
- * price for early supply. The third column and the lever table patch one S7 value for the run
- * and restore it (`patched`): the first stock worker at AP4E's $450, and the seller hire factor.
+ * The first stock worker costs $450 (coordinator decision on PR #43; S7 measured $900). For
+ * comparison, not implemented: the third column and the lever table patch one S7 value for the
+ * run and restore it (`patched`): the first stock worker at C2's first $900, and the seller hire
+ * factor at AP4E's 24.
  *
  * `AP4GC_ECONOMY=docs/ap4gc-economy.md npx vitest run tests/ap4gc-economy-report.test.ts` writes
  * the report (format it with Prettier afterwards). Without AP4GC_ECONOMY it is skipped.
@@ -67,7 +68,8 @@ function patched<T>(lever: Lever, run: () => T): T {
     pricing.hireFactor = before.hireFactor;
   }
 }
-const WORKER_450: Lever = { firstWorker: 450 };
+/** The first stock worker at S7's measured $900 (C2's first version), for comparison. */
+const WORKER_900: Lever = { firstWorker: 900 };
 const engineFor = (state: GameState, layout: Layout) =>
   new GameEngine(state, { economy: 'ap4', ...(layout === 9 ? { layout: 9 } : {}) });
 
@@ -260,8 +262,8 @@ describe.skipIf(!REPORT)('AP4G-C2 economy measurement (opt-in)', () => {
         newMarket(8, mode, 45),
         newMarket(9, mode, 45),
         newMarket(9, mode, 45, {
-          label: `${LABEL[9]}, first stock worker $450`,
-          values: WORKER_450,
+          label: `${LABEL[9]}, first stock worker $900 (C2 first version)`,
+          values: WORKER_900,
         }),
       ];
       out(`## New market, ${mode}, 45 minutes`);
@@ -280,7 +282,7 @@ describe.skipIf(!REPORT)('AP4G-C2 economy measurement (opt-in)', () => {
       out();
       expect(runs.every((run) => run.engine.state.totalServed > 0)).toBe(true);
     }
-    out('## Early supply on layout 9: which price lever (diagnostic, not implemented)');
+    out('## Early supply on layout 9: the $450 worker against the alternatives (diagnostic)');
     out();
     out(
       'Layout 9 with S7, 20 minutes, one S7 value changed for the run. Purchase times in m:ss; the four 5-minute windows of minutes 0–20.',
@@ -291,10 +293,9 @@ describe.skipIf(!REPORT)('AP4G-C2 economy measurement (opt-in)', () => {
     );
     out('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
     const levers: Array<[string, Lever]> = [
-      ['none (S7 as implemented)', {}],
+      ['none (S7 as implemented: first stock worker $450)', {}],
+      ['first stock worker $900 (C2 first version)', WORKER_900],
       ['seller hire factor 24 (AP4E)', { hireFactor: 24 }],
-      ['first stock worker $450 (AP4E)', WORKER_450],
-      ['both', { hireFactor: 24, firstWorker: 450 }],
     ];
     for (const mode of ['active', 'automation'] as const)
       for (const [name, lever] of levers) {
@@ -306,7 +307,7 @@ describe.skipIf(!REPORT)('AP4G-C2 economy measurement (opt-in)', () => {
         );
       }
     out();
-    expect(AP4G_S7.stockWorkers.first).toBe(900);
+    expect(AP4G_S7.stockWorkers.first).toBe(450);
     expect(S7_PRICING.hireFactor).toBe(48);
     out('## Prepared markets, frozen (1 minute to settle, 4 minutes measured)');
     out();
