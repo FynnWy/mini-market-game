@@ -1,4 +1,4 @@
-import { Group, Mesh, type Object3D } from 'three';
+import { Box3, Group, Mesh, type Object3D } from 'three';
 import { t } from '../../../i18n';
 import type { Ap4LayoutView } from '../../data/ap4Layout';
 import type { Layout9View } from '../../data/layout9View';
@@ -146,24 +146,30 @@ export class ReceivingDisplays {
         item.visible = index < (state.lowPower ? Math.min(4, shown) : shown);
       });
       const open = stock > reserved;
-      pallet.pickup.visible = open || active === view;
+      const nearPlayer =
+        Math.hypot(view.pick.x - state.player.x, view.pick.y - state.player.y) <= 135;
+      pallet.pickup.visible =
+        (open || active === view) && (!layout9 || !state.lowPower || nearPlayer);
+      pallet.plate.object.visible = !layout9 || stock > 0 || nearPlayer;
       const color = active === view && open && hasRoom ? C.green : open ? C.gold : 0x9ca9a2;
       if ('color' in pallet.pickup.material && pallet.pickup.material.color instanceof Object)
         (pallet.pickup.material as ReturnType<typeof material>).color.setHex(color);
-      const count = `${stock}/${capacity}${reserved ? ` · ${reserved} ${t('reserved')}` : ''}`;
-      pallet.plate.setText(
-        `${t(productById(product)!.name)} · ${count}`,
-        '#fff8e4',
-        !stock
-          ? '#796d62'
-          : (pallet.filledUntil ?? 0) > state.elapsed
-            ? '#246b89'
-            : stock >= capacity
-              ? '#28664b'
-              : refilling
-                ? '#426673'
-                : '#49665a',
-      );
+      const showReserved = reserved && (!layout9 || active === view);
+      const count = `${stock}/${capacity}${showReserved ? ` · ${reserved} ${t('reserved')}` : ''}`;
+      if (pallet.plate.object.visible)
+        pallet.plate.setText(
+          `${t(productById(product)!.name)} · ${count}`,
+          '#fff8e4',
+          !stock
+            ? '#796d62'
+            : (pallet.filledUntil ?? 0) > state.elapsed
+              ? '#246b89'
+              : stock >= capacity
+                ? '#28664b'
+                : refilling
+                  ? '#426673'
+                  : '#49665a',
+        );
     }
     this.delivery.object.userData.ratePerMinute = delivery.ratePerMinute;
     this.delivery.object.userData.deliveredLastMinute = delivery.deliveredLastMinute;
@@ -191,7 +197,7 @@ export class ReceivingDisplays {
     art.box(center.x, 0.38, center.z, width, 0.08, depth, 0xb9a584);
     art.box(center.x, 0.56, center.z - (depth - 0.035) / 2, width, 0.39, 0.035, 0x6a8a7b);
     art.box(center.x, 0.345, center.z + depth * 0.46, width, 0.048, depth * 0.08, 0x355852);
-    for (let x = rack.left + 5; x < rack.right; x += 65) {
+    for (let x = rack.left + 5; x <= rack.right - 3; x += 65) {
       const at = worldPosition({ x, y: (rack.top + rack.bottom) / 2 });
       art.box(at.x, 0.28, at.z, 0.042, 0.47, depth, 0x567566);
     }
@@ -200,7 +206,11 @@ export class ReceivingDisplays {
   private makePallet({ product, pick }: PalletView, rack: Rect, layout9: boolean): PalletDisplay {
     const root = new Group();
     root.name = `ap4-pallet:${product}`;
-    const at = { x: pick.x, y: (rack.top + rack.bottom) / 2 };
+    const depth = (rack.bottom - rack.top) / 100;
+    const at = {
+      x: layout9 ? Math.max(rack.left + 29, Math.min(rack.right - 29, pick.x)) : pick.x,
+      y: (rack.top + rack.bottom) / 2,
+    };
     root.position.copy(worldPosition(at));
     this.root.add(root);
     const crates = new Shapes(false, false);
@@ -210,8 +220,10 @@ export class ReceivingDisplays {
     crates.box(0, 0.465, -0.162, 0.52, 0.097, 0.032, 0xbc8856);
     for (const x of [-0.18, 0, 0.18]) crates.box(x, 0.453, 0.183, 0.083, 0.021, 0.012, 0x96643d);
     const crate = new Mesh(crates.finish(), departmentArtMaterial);
-    if (layout9) crate.scale.z = (rack.bottom - rack.top) / 38;
+    if (layout9) crate.scale.z = depth / 0.38;
+    crate.name = 'pallet-crate';
     root.add(crate);
+    const bounds = new Box3();
     const items = Array.from({ length: 6 }, (_, index) => {
       const item = createProduce(product);
       item.scale.setScalar(layout9 ? 0.63 : 0.82);
@@ -221,6 +233,19 @@ export class ReceivingDisplays {
         index < 3 ? 0.02 : -0.07,
       );
       item.rotation.y = index * 0.9;
+      if (layout9) {
+        item.position.z *= depth / 0.35;
+        bounds.setFromObject(item);
+        const halfWidth = Math.max(item.position.x - bounds.min.x, bounds.max.x - item.position.x);
+        const halfDepth = Math.max(item.position.z - bounds.min.z, bounds.max.z - item.position.z);
+        item.scale.multiplyScalar(
+          Math.min(
+            1,
+            (0.28 - Math.abs(item.position.x)) / halfWidth,
+            (depth / 2 - Math.abs(item.position.z)) / halfDepth,
+          ),
+        );
+      }
       root.add(item);
       return item;
     });

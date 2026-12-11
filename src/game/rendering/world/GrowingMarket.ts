@@ -36,6 +36,7 @@ export class GrowingMarket {
     depthWrite: false,
   });
   private zones?: string[];
+  private presentedLayout?: Ap4LayoutView | Layout9View;
   private shell?: Group;
   private reveal?: InstancedMesh;
   private revealedFloors: readonly Rect[] = [];
@@ -57,53 +58,56 @@ export class GrowingMarket {
     reducedMotion: boolean,
     layout?: Ap4LayoutView | Layout9View,
   ): void {
-    const zones = layout
-      ? ('modules' in layout ? layout.modules : layout.zones).filter(({ open }) => open)
-      : COMPACT_ZONES.filter((zone) => zone.open(state));
-    const next = zones.map(({ id }) => id);
-    if (layout) {
-      this.exits ??= this.createExits(layout);
-      for (const { id, open } of layout.doors) {
-        const exit = this.exits.get(id);
-        if (exit) exit.visible = open;
+    if (!layout || layout !== this.presentedLayout) {
+      this.presentedLayout = layout;
+      const zones = layout
+        ? ('modules' in layout ? layout.modules : layout.zones).filter(({ open }) => open)
+        : COMPACT_ZONES.filter((zone) => zone.open(state));
+      const next = zones.map(({ id }) => id);
+      if (layout) {
+        this.exits ??= this.createExits(layout);
+        for (const { id, open } of layout.doors) {
+          const exit = this.exits.get(id);
+          if (exit) exit.visible = open;
+        }
       }
-    }
-    if (!this.zones || next.join() !== this.zones.join()) {
-      const added = this.zones ? next.filter((id) => !this.zones!.includes(id)) : [];
-      const nextShell = this.build(
-        state,
-        zones.flatMap(({ rects }) => rects),
-        next,
-        layout,
-      );
-      if (this.shell) {
-        this.shell.children.forEach((batch) => {
-          if (batch instanceof InstancedMesh) batch.dispose();
-          else if (batch instanceof Mesh) batch.geometry.dispose();
-        });
-        this.shell.removeFromParent();
-      }
-      this.finishReveal();
-      this.shell = nextShell;
-      this.root.add(nextShell);
-      this.zones = next;
-      if (added.length && !reducedMotion) {
-        const rects = zones.filter(({ id }) => added.includes(id)).flatMap(({ rects }) => rects);
-        this.revealedFloors = rects;
-        this.reveal = this.batch(
-          'market-construction',
-          rects.map((rect) => ({ rect, bottom: 0.076, height: 0.006 })),
-          this.glow,
+      if (!this.zones || next.join() !== this.zones.join()) {
+        const added = this.zones ? next.filter((id) => !this.zones!.includes(id)) : [];
+        const nextShell = this.build(
+          state,
+          zones.flatMap(({ rects }) => rects),
+          next,
+          layout,
         );
-        this.reveal.renderOrder = 1;
-        this.reveal.frustumCulled = false;
-        this.root.add(this.reveal);
-        this.openedAt = time;
+        if (this.shell) {
+          this.shell.children.forEach((batch) => {
+            if (batch instanceof InstancedMesh) batch.dispose();
+            else if (batch instanceof Mesh) batch.geometry.dispose();
+          });
+          this.shell.removeFromParent();
+        }
+        this.finishReveal();
+        this.shell = nextShell;
+        this.root.add(nextShell);
+        this.zones = next;
+        if (added.length && !reducedMotion && !state.lowPower) {
+          const rects = zones.filter(({ id }) => added.includes(id)).flatMap(({ rects }) => rects);
+          this.revealedFloors = rects;
+          this.reveal = this.batch(
+            'market-construction',
+            rects.map((rect) => ({ rect, bottom: 0.076, height: 0.006 })),
+            this.glow,
+          );
+          this.reveal.renderOrder = 1;
+          this.reveal.frustumCulled = false;
+          this.root.add(this.reveal);
+          this.openedAt = time;
+        }
       }
     }
     if (!this.reveal) return;
     const age = Math.max(0, (time - this.openedAt) / REVEAL_MS);
-    if (reducedMotion || age >= 1) this.finishReveal();
+    if (reducedMotion || state.lowPower || age >= 1) this.finishReveal();
     else {
       const covered = 0.12 + 0.88 * Math.min(1, age * 2.4);
       this.glow.opacity = 0.66 * (1 - age) ** 1.5;

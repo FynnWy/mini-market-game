@@ -189,6 +189,26 @@ html[dir='rtl'] .backup-picker:focus-within {
   font-weight: 700;
   white-space: nowrap;
 }
+.goal-guide--bounded {
+  width: 0;
+  transform: translateY(-17px);
+}
+.goal-guide--bounded > span {
+  position: absolute;
+  left: -17px;
+}
+.goal-guide--bounded small {
+  position: absolute;
+  top: 37px;
+  left: var(--guide-hint-shift, 0px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: var(--guide-hint-width, 192px);
+  box-sizing: border-box;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .business-insight,
 .chapter-card,
 .contract-panel,

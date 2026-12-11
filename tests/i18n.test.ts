@@ -24,6 +24,16 @@ it.each([
   expect(t('Office · level 1')).toBe(purchase);
 });
 
+it('localizes vault guidance and exact deposit text in the German market', () => {
+  setLanguage('de');
+  expect(t('Cash vault')).toBe('Tresor');
+  expect(t('Secure vault')).toBe('Gesicherter Tresor');
+  expect(t('Only the manager and accountant can enter. Approach the door to unlock it.')).toContain(
+    'Buchhaltung',
+  );
+  expect(t('Vault deposit: $1372')).toBe('In den Tresor: $1372');
+});
+
 describe('Sorani presentation', () => {
   it('respects an explicit choice over the browser and handles denied storage', () => {
     vi.stubGlobal('navigator', { language: 'ckb-IQ' });

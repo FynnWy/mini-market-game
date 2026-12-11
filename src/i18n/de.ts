@@ -160,6 +160,12 @@ export const german: Record<string, string> = {
   'Cheese beside the milk.': 'Käse neben der Milch.',
   'Upgrade stand': 'Stand verbessern',
   'Collect vault cash': 'Tresorgeld abholen',
+  'Cash vault': 'Tresor',
+  'Secure vault': 'Gesicherter Tresor',
+  'Step onto the gold circle to collect deposited cash. Step away before collecting again.':
+    'Stell dich auf den goldenen Kreis, um das Geld abzuholen. Geh vor der nächsten Abholung kurz vom Kreis.',
+  'Only the manager and accountant can enter. Approach the door to unlock it.':
+    'Nur du und die Buchhaltung haben Zutritt. Geh zur Tür, um sie zu öffnen.',
   'Step on to buy': 'Zum Kauf kurz draufstehen',
   Buying: 'Kauf läuft',
   Locked: 'Gesperrt',

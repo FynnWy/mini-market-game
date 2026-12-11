@@ -6,6 +6,7 @@ import type { Layout9View } from '../data/layout9View';
 import type { CashLedgerView } from '../data/cashLedger';
 import type { OfficeOfferView } from '../systems/PurchasePadSystem';
 import { OfficeAnnexDisplay } from './world/OfficeAnnexDisplay';
+import { ShopperBatches } from './world/ShopperBatches';
 import { checkoutCartPoses } from './world/CheckoutCartPose';
 import type { PatienceView } from '../data/ap4Economy';
 import type { DeliveryView, PalletView } from '../systems/SupplySystem';
@@ -89,7 +90,9 @@ interface CustomerVisual {
   id: number;
   previous: Vec2;
   bubble: Group;
-  item: Record<ProductId, Group>;
+  item?: Group;
+  legacyOrderItems?: Map<ProductId, Group>;
+  need?: ProductId;
   quantity: WorldLabel;
   mood: WorldLabel;
   introduction?: WorldLabel;
@@ -155,26 +158,38 @@ function createShoppingCart(name: string): ShoppingCartVisual {
   cargo.name = `${name}:inventory`;
   cargo.position.set(0, 0.31, 0.02);
   group.add(cargo);
-  let inventoryKey = '';
+  let first: ProductId | undefined;
+  let second: ProductId | undefined;
+  const models = [new Map<ProductId, Group>(), new Map<ProductId, Group>()];
   return {
     group,
     setInventory(items) {
-      const counts = Object.fromEntries(
-        PRODUCTS.map(({ id }) => [id, Math.max(0, Math.floor(items[id] ?? 0))]),
-      ) as ItemCounts;
-      const key = PRODUCTS.map(({ id }) => counts[id]).join(':');
-      if (key === inventoryKey) return;
-      inventoryKey = key;
+      let nextFirst: ProductId | undefined;
+      let nextSecond: ProductId | undefined;
+      for (const { id } of PRODUCTS) {
+        const count = items[id] ?? 0;
+        if (!(count >= 1)) continue;
+        if (nextFirst) nextSecond = id;
+        else {
+          nextFirst = id;
+          if (count >= 2) nextSecond = id;
+        }
+        if (nextSecond) break;
+      }
+      if (first === nextFirst && second === nextSecond) return;
+      first = nextFirst;
+      second = nextSecond;
       cargo.clear();
-      const products: ProductId[] = [];
-      for (const { id } of PRODUCTS)
-        for (let index = 0; index < counts[id] && products.length < 2; index += 1)
-          products.push(id);
-      products.forEach((id, index) => {
-        const product = createProduce(id);
-        product.scale.setScalar(0.72);
-        product.position.set(index ? 0.11 : -0.11, 0.08, 0);
-        product.rotation.y = index * 1.4;
+      [first, second].forEach((id, index) => {
+        if (!id) return;
+        let product = models[index].get(id);
+        if (!product) {
+          product = createProduce(id);
+          product.scale.setScalar(0.72);
+          product.position.set(index ? 0.11 : -0.11, 0.08, 0);
+          product.rotation.y = index * 1.4;
+          models[index].set(id, product);
+        }
         cargo.add(product);
       });
     },
@@ -208,6 +223,8 @@ export class WorldRenderer {
   };
   private readonly scanCues = new Map<LaneId, string>();
   private readonly customers: CustomerVisual[] = [];
+  private readonly shopperBatches?: ShopperBatches;
+  private mainQueueMarks?: readonly Vec2[];
   private readonly walkouts = new Set<number>();
   private readonly previousDepartmentStops = new Map<
     number,
@@ -287,7 +304,10 @@ export class WorldRenderer {
     ap4?: Ap4LayoutView | Layout9View,
   ) {
     const compact = compactLayout(state);
-    if (ap4 && 'modules' in ap4) this.layout9 = ap4;
+    if (ap4 && 'modules' in ap4) {
+      this.layout9 = ap4;
+      this.shopperBatches = new ShopperBatches(this.scene, this.camera, this.standRay);
+    }
     this.renderer = new WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -407,6 +427,7 @@ export class WorldRenderer {
       model.group.add(cart.group);
       model.group.visible = false;
       this.scene.add(model.group);
+      this.shopperBatches?.add(model.group);
       const bubble = new Group();
       bubble.name = `customer:${index}:thought`;
       const background = sphere(bubble, 0, 0, 0, 0.2, C.white);
@@ -417,16 +438,9 @@ export class WorldRenderer {
       nearThought.scale.z *= 0.55;
       const farThought = sphere(bubble, -0.22, -0.27, 0, 0.032, C.white);
       farThought.scale.z *= 0.55;
-      const item = Object.fromEntries(PRODUCTS.map(({ id }) => [id, createProduce(id)])) as Record<
-        ProductId,
-        Group
-      >;
-      Object.entries(item).forEach(([id, produce]) => {
-        produce.name = `customer:${index}:need:${id}`;
-        produce.scale.setScalar(0.58);
-        produce.position.set(-0.085, 0.055, 0.12);
-        bubble.add(produce);
-      });
+      const legacyOrderItems = this.layout9
+        ? undefined
+        : new Map(PRODUCTS.map(({ id }) => [id, this.orderBubbleItem(bubble, index, id)]));
       const quantity = label(bubble, '×1', 0.22, 0.18, {
         id: `customer:${index}:need-quantity`,
         kind: 'status',
@@ -451,11 +465,20 @@ export class WorldRenderer {
         id: -1,
         previous: { x: 0, y: 0 },
         bubble,
-        item,
+        legacyOrderItems,
         quantity,
         mood,
       });
     }
+  }
+
+  private orderBubbleItem(bubble: Group, index: number, product: ProductId): Group {
+    const item = createProduce(product);
+    item.name = `customer:${index}:need:${product}`;
+    item.scale.setScalar(0.58);
+    item.position.set(-0.085, 0.055, 0.12);
+    bubble.add(item);
+    return item;
   }
 
   setZoom(value: number): void {
@@ -568,6 +591,7 @@ export class WorldRenderer {
     if ('modules' in layout && (layout !== this.layout9 || !this.sections.size)) {
       this.layout9 = layout;
       this.checkoutCarts = checkoutCartPoses(layout);
+      this.mainQueueMarks = layout.queue.slots.slice(1, layout.queue.open);
       this.sections = new Map(
         layout.counters.flatMap(({ sections }) =>
           sections.map((section) => [section.product, section] as const),
@@ -617,11 +641,11 @@ export class WorldRenderer {
       lane.id === 1
         ? {
             ...lane,
-            next: this.layout9
-              ? this.layout9.queue.slots.slice(1, this.layout9.queue.open)
-              : Array.from({ length: GAME_CONFIG.customerMax - 1 }, (_, index) =>
-                  queueSlot(state, index + 1),
-                ),
+            next:
+              this.mainQueueMarks ??
+              Array.from({ length: GAME_CONFIG.customerMax - 1 }, (_, index) =>
+                queueSlot(state, index + 1),
+              ),
           }
         : lane,
     );
@@ -776,12 +800,12 @@ export class WorldRenderer {
       checkout.cashier.animate(timeMs, false);
     }
     this.ensureCustomerVisuals(state.customers.length);
+    const shopperIds = new Set(state.customers.map(({ id }) => id));
     for (const id of this.regularGreetings.keys())
-      if (!state.customers.some((c) => c.id === id)) this.regularGreetings.delete(id);
+      if (!shopperIds.has(id)) this.regularGreetings.delete(id);
     for (const id of this.previousDepartmentStops.keys())
-      if (!state.customers.some((c) => c.id === id)) this.previousDepartmentStops.delete(id);
-    for (const id of this.walkouts)
-      if (!state.customers.some((c) => c.id === id)) this.walkouts.delete(id);
+      if (!shopperIds.has(id)) this.previousDepartmentStops.delete(id);
+    for (const id of this.walkouts) if (!shopperIds.has(id)) this.walkouts.delete(id);
     const warnings = new Set<number>();
     for (const customer of patience?.customers ?? []) {
       if (customer.warning) warnings.add(customer.customerId);
@@ -794,6 +818,7 @@ export class WorldRenderer {
         for (const [rank, shopper] of line.entries()) queueRanks.set(shopper.id, rank);
       }
     }
+    let nearbyOrder: { visual: CustomerVisual; distance: number } | undefined;
     this.customers.forEach((visual, index) => {
       const customer = state.customers[index];
       visual.model.group.visible = Boolean(customer);
@@ -838,7 +863,6 @@ export class WorldRenderer {
       if (layout9 && facing) visual.model.setFacing(facing.x, facing.y);
       else if (customerMoving) visual.model.setFacing(customerDx, customerDy);
       else if (facing) visual.model.setFacing(facing.x, facing.y);
-      visual.model.setInventory({});
       visual.cart.group.visible = this.ap4Parking?.hasCart(customer) ?? true;
       visual.cart.setInventory(customer.basket);
       if (layout9) {
@@ -873,12 +897,11 @@ export class WorldRenderer {
         const source = this.departmentStands.get(previous.product);
         if (source) this.showDepartmentHandoff(source, visual, timeMs, state.lowPower);
       }
-      if (atStand)
-        this.previousDepartmentStops.set(customer.id, {
-          product: customer.targetProduct,
-          count: customer.basket[customer.targetProduct],
-        });
-      else this.previousDepartmentStops.delete(customer.id);
+      if (atStand) {
+        const count = customer.basket[customer.targetProduct];
+        if (previous?.product !== customer.targetProduct || previous.count !== count)
+          this.previousDepartmentStops.set(customer.id, { product: customer.targetProduct, count });
+      } else if (previous) this.previousDepartmentStops.delete(customer.id);
       if (regular) {
         if (
           !this.regularGreetings.has(customer.id) &&
@@ -918,15 +941,22 @@ export class WorldRenderer {
       else if (leaving) visual.mood.setText(emoji, '#ffffff', '#9c3e30');
       else visual.mood.setText(emoji);
       if (notice && visual.introduction) visual.introduction.object.visible = false;
+      const distance = this.receiving
+        ? Math.hypot(position.x - state.player.x, position.y - state.player.y)
+        : 0;
       if (
         !notice &&
         !atStand &&
-        (!this.receiving ||
-          Math.hypot(position.x - state.player.x, position.y - state.player.y) <=
-            (this.layout9 ? 96 : 135)) &&
+        distance <= (layout9 ? 96 : 135) &&
+        (!layout9 || !state.lowPower) &&
         (!this.ap4Parking || visual.cart.group.visible) &&
         ['ENTERING', 'MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(customer.state)
       ) {
+        if (layout9) {
+          if (nearbyOrder && distance >= nearbyOrder.distance) return;
+          if (nearbyOrder) nearbyOrder.visual.bubble.visible = false;
+          nearbyOrder = { visual, distance };
+        }
         visual.bubble.visible = true;
         visual.bubble.position.copy(
           toWorld(
@@ -941,9 +971,16 @@ export class WorldRenderer {
           .set(0, -0.105, 0.15)
           .applyQuaternion(this.camera.quaternion)
           .add(visual.bubble.position);
-        PRODUCTS.forEach(({ id }) => {
-          visual.item[id].visible = id === customer.targetProduct;
-        });
+        if (visual.need !== customer.targetProduct) {
+          visual.need = customer.targetProduct;
+          if (visual.legacyOrderItems) {
+            for (const [product, item] of visual.legacyOrderItems)
+              item.visible = product === visual.need;
+          } else {
+            visual.item?.removeFromParent();
+            visual.item = this.orderBubbleItem(visual.bubble, index, visual.need);
+          }
+        }
         visual.quantity.setText(`×${Math.max(1, remainingCustomerNeed(customer))}`);
       }
     });
@@ -1148,6 +1185,7 @@ export class WorldRenderer {
     this.updateTransfers(timeMs);
     this.updateObjective(state, timeMs);
     this.updateCamera(deltaMs);
+    this.shopperBatches?.update(this.camera);
     this.renderer.render(this.scene, this.camera);
   }
 

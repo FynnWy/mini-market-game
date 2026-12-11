@@ -99,6 +99,10 @@ export class GameRuntime {
     private readonly services: RuntimeServices,
   ) {
     this.ap4Layout = services.engine.getLayout9() ?? services.engine.getAp4Layout() ?? undefined;
+    this.guide.classList.toggle(
+      'goal-guide--bounded',
+      Boolean(this.ap4Layout && 'modules' in this.ap4Layout),
+    );
     this.world = new WorldRenderer(host, services.engine.state, this.ap4Layout);
     this.controls = new MobileControls(
       document.querySelector('#joystick')!,
@@ -760,7 +764,16 @@ export class GameRuntime {
     // Portrait phones show the goal card 135 px above the bottom; keep the pointer above it.
     const arcade = Boolean(this.departmentPanel || this.ap2Panel);
     const bottom = width < 700 && height > width ? (arcade ? 190 : 240) : 175;
-    const y = Math.max(145, Math.min(height - bottom, projected.y));
+    const bounded = guide.classList.contains('goal-guide--bounded');
+    const top = bounded ? Math.min(145, height * 0.35) : 145;
+    const y = Math.max(top, Math.min(height - bottom, projected.y));
+    if (bounded) {
+      const inlineSize = Math.max(0, Math.min(192, width - 24));
+      const margin = 12 + inlineSize / 2;
+      const shift = Math.max(margin, Math.min(width - margin, x)) - x;
+      guide.style.setProperty('--guide-hint-width', `${inlineSize}px`);
+      guide.style.setProperty('--guide-hint-shift', `${shift}px`);
+    }
     this.guideAnchor = { x, y };
     guide.style.left = `${x}px`;
     guide.style.top = `${y}px`;
