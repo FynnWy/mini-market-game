@@ -206,7 +206,7 @@ export class GameEngine {
     this.pads = new PurchasePadSystem(
       state,
       (id, at) => this.purchaseUpgrade(id, at),
-      (at) => this.purchaseOffice(at).ok,
+      (at, quote) => this.purchaseOffice(at, quote).ok,
     );
     this.departments = new DepartmentSystem(state, this.inventory, this.economy, emit);
     this.supply = new SupplySystem(state, this.inventory, emit);

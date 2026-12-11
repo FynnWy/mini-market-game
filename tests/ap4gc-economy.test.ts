@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { AP4G_S7, s7Market } from '../src/game/data/ap4Economy';
 import { cashLedger } from '../src/game/data/cashLedger';
+import { CASH_POINTS, cashPosition } from '../src/game/data/cashPoints';
 import { AP1_ENGAGEMENT } from '../src/game/data/departments';
 import {
   AP3C_CURVES,
@@ -39,6 +40,7 @@ import { productById } from '../src/game/data/products';
 import {
   officePrice,
   playerLevel,
+  requiredPlayerLevel,
   salePrice,
   startCarts,
   upgradeAvailable,
@@ -54,7 +56,7 @@ import {
   restoreOfficeAnnex,
   validateSave,
 } from '../src/game/systems/SaveSystem';
-import type { GameState, UpgradeId } from '../src/game/types';
+import type { CashPointId, GameState, UpgradeId } from '../src/game/types';
 
 const PAD = LAYOUT9_OFFICE_SPOTS.purchasePad;
 
@@ -174,19 +176,55 @@ describe('AP4G-C2 S7: prices', () => {
     expect(market(8).previewDepartmentUpgrade('tomato', 'staff', 1)!.cost).toBe(120);
   });
 
-  it('hires the first cashier at $800 without an expansion gate, the first worker at $900', () => {
+  it('hires the first cashier at $800 without an expansion gate, the first worker at $450', () => {
     const { state } = market(9);
     expect(upgradeCost(state, 'cashier')).toBe(800);
     expect(upgradeAvailable(state, 'cashier')).toBe(true);
-    expect(upgradeCost(state, 'helpers')).toBe(900);
-    state.upgrades.helpers = 1;
-    expect(upgradeCost(state, 'helpers')).toBe(
-      Math.max(
-        Math.ceil(900 * 1.9),
-        upgradeCost(market(8, (s) => (s.upgrades.helpers = 1)).state, 'helpers'),
-      ),
-    );
-    expect(upgradeCost(market(8).state, 'helpers')).toBe(450);
+    expect(AP4G_S7.stockWorkers.first).toBe(450);
+    expect(upgradeCost(state, 'helpers')).toBe(450);
+  });
+
+  it('prices every stock worker by the $450 curve or the income floor, as on layout 8', () => {
+    // Worker n: max(⌈450 × 1.9^(n−1)⌉, ½ income minute at the player level that unlocks it).
+    // The curve binds for workers 1 and 2; from worker 3 the income floor binds, so the change
+    // from $900 lowers workers 1–3 only (by $450, $855 and $1,449).
+    const workers = Array.from({ length: 8 }, (_, n) => {
+      const state = market(9, (s) => {
+        expanded(4, 60)(s);
+        s.upgrades.helpers = n;
+      }).state;
+      const curve = Math.ceil(450 * 1.9 ** n);
+      const floor = Math.round(0.5 * incomeScale(requiredPlayerLevel(state, 'helpers')));
+      const layout8 = market(8, (s) => {
+        expanded(4, 60)(s);
+        s.upgrades.helpers = n;
+      }).state;
+      return {
+        price: upgradeCost(state, 'helpers'),
+        binds: curve >= floor ? 'curve' : 'income',
+        formula: Math.max(curve, floor),
+        layout8: upgradeCost(layout8, 'helpers'),
+        was900: Math.max(Math.ceil(900 * 1.9 ** n), floor),
+      };
+    });
+    expect(workers.map((w) => w.price)).toEqual([
+      450, 855, 1800, 23108, 128098, 575636, 1548779, 2960214,
+    ]);
+    expect(workers.map((w) => w.binds)).toEqual([
+      'curve',
+      'curve',
+      'income',
+      'income',
+      'income',
+      'income',
+      'income',
+      'income',
+    ]);
+    for (const w of workers) {
+      expect(w.price).toBe(w.formula);
+      expect(w.price).toBe(w.layout8);
+    }
+    expect(workers.map((w) => w.was900 - w.price)).toEqual([450, 855, 1449, 0, 0, 0, 0, 0]);
   });
 
   it('opens checkout 2 at expansion 4, level 25 and with a cashier, for 3 income minutes', () => {
@@ -317,6 +355,58 @@ describe('AP4G-C2 office annex', () => {
     expect(events.filter((event) => event.type === 'upgrade' && event.padPurchase)).toHaveLength(1);
   });
 
+  it('binds the hold to the price it began with: a level-up mid-hold debits nothing', () => {
+    // Just below level 16: a sale's XP during the hold raises the price (contract §5: no debit
+    // at an offer that no longer holds).
+    const engine = market(9, (state) => {
+      expanded(3, 15, 400_000)(state);
+      state.xp = xpForLevel(16) - 1;
+    });
+    const { state } = engine;
+    state.customers = [];
+    engine.customers.update = () => {};
+    state.player = { x: PAD.x, y: PAD.y + 3 * PURCHASE_PAD.leaveRadius };
+    engine.update(100);
+    state.player = { ...PAD };
+    for (let t = 0; t < PURCHASE_PAD.holdMs - 100; t += 50) engine.update(50);
+    const shown = engine.getOfficeOffer()!;
+    expect(shown.price).toBe(115_540);
+    expect(shown.hold).toBeGreaterThan(0.8);
+    state.xp = xpForLevel(16);
+    const raised = officePrice(state);
+    expect(raised).toBeGreaterThan(shown.price);
+    for (let t = 0; t < 3_000; t += 50) engine.update(50);
+    expect(state.officeAnnex).toBeUndefined();
+    expect(state.money).toBe(400_000);
+    expect(engine.getOfficeOffer()).toMatchObject({ price: raised, hold: 0 });
+    // Stepping off and back on buys at the price now shown, once.
+    state.player = { x: PAD.x, y: PAD.y + 3 * PURCHASE_PAD.leaveRadius };
+    engine.update(100);
+    state.player = { ...PAD };
+    for (let t = 0; t < PURCHASE_PAD.holdMs + 200; t += 50) engine.update(50);
+    expect(state.officeAnnex).toMatchObject({ source: 'purchase', paid: raised });
+    expect(state.money).toBe(400_000 - raised);
+  });
+
+  it('a level-up in the frame the hold completes debits nothing either', () => {
+    const engine = market(9, (state) => {
+      expanded(3, 15, 400_000)(state);
+      state.xp = xpForLevel(16) - 1;
+    });
+    const { state } = engine;
+    state.customers = [];
+    engine.customers.update = () => {};
+    state.player = { x: PAD.x, y: PAD.y + 3 * PURCHASE_PAD.leaveRadius };
+    engine.update(100);
+    state.player = { ...PAD };
+    let t = 0;
+    for (; t + 50 < PURCHASE_PAD.holdMs; t += 50) engine.update(50);
+    state.xp = xpForLevel(16);
+    engine.update(100);
+    expect(state.officeAnnex).toBeUndefined();
+    expect(state.money).toBe(400_000);
+  });
+
   it('never fires under a player who stands on it when it appears', () => {
     const engine = market(9, expanded(3, 15, 300_000));
     engine.state.player = { ...PAD };
@@ -435,5 +525,182 @@ describe('AP4G-C2 cash ledger', () => {
       expect(restored?.officeAnnex, economy).toBeUndefined();
       expect(JSON.stringify(state)).not.toContain('officeAnnex');
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Targeted ledger checks (coordinator, PR #43): real engine systems move the money; the test only
+// books sales (as a checkout does), moves the player and reads every holder after every tick.
+
+type Economy = {
+  deposit(id: CashPointId, amount: number): boolean;
+};
+/** An S7 market with both checkouts' piles, the annex and an accountant; no shoppers, no cash. */
+function ledgerMarket(accountant = 1): GameEngine {
+  const engine = market(9, (state) => {
+    expanded(4, 30)(state);
+    state.upgrades.cashier = 1;
+    state.upgrades.secondCashier = 1;
+  });
+  expect(engine.purchaseOffice().ok).toBe(true);
+  while (engine.state.upgrades.accountant < accountant)
+    expect(engine.purchaseUpgrade('accountant')).toBe(true);
+  const { state } = engine;
+  state.money = 0;
+  state.customers = [];
+  engine.customers.update = () => {};
+  state.player = { ...LAYOUT9_INSIDE };
+  return engine;
+}
+const book = (engine: GameEngine, id: CashPointId, amount: number) =>
+  expect((engine as unknown as { economy: Economy }).economy.deposit(id, amount)).toBe(true);
+const holders = (state: GameState) => {
+  const ledger = cashLedger(state);
+  return { ...ledger, piles: { ...ledger.piles } };
+};
+/**
+ * Runs the engine tick by tick and checks after each one that the money moved only between
+ * holders: total − earned + lost stays constant, and the balance rises only on a tick where the
+ * player stands at a pile or the vault (collection) or catches the thief (recovery).
+ */
+function run(
+  engine: GameEngine,
+  ms: number,
+  until: () => boolean = () => false,
+  each: () => void = () => {},
+) {
+  const { state } = engine;
+  const invariant = () => cashLedger(state).total - state.totalEarned + state.security.lost;
+  const base = invariant();
+  for (let t = 0; t < ms && !until(); t += 100) {
+    const before = holders(state);
+    const recovered = state.security.recovered;
+    each();
+    const atCash = [
+      ...CASH_POINTS.map(({ position }) => position),
+      officeAt(state).vaultCollect,
+    ].some((p) => Math.hypot(state.player.x - p.x, state.player.y - p.y) <= 60);
+    engine.update(100);
+    expect(invariant()).toBe(base);
+    const rise = state.money - before.wallet;
+    if (rise > 0)
+      expect(
+        atCash || state.security.recovered > recovered,
+        `balance +${rise} at ${state.elapsed}`,
+      ).toBe(true);
+  }
+}
+
+describe('AP4G-C2 cash ledger: targeted checks', () => {
+  it('two piles filled at once, a full bag, vault deposits and the player collecting: exact', () => {
+    const engine = ledgerMarket(2);
+    const { state } = engine;
+    state.security.cooldownMs = 1e9;
+    book(engine, 'store', 1_500);
+    book(engine, 'second', 900);
+    let booked = 2_400;
+    // Until the accountant carries a bag; then a sale at each checkout lands while it walks.
+    run(engine, 60_000, () => state.office.accountant.carrying > 0);
+    const bag = state.office.accountant.carrying;
+    expect(bag).toBeGreaterThan(0);
+    book(engine, 'store', 70);
+    book(engine, 'second', 30);
+    booked += 100;
+    // The player takes the second pile while the bag is on its way.
+    const second = state.cashStacks.second.amount;
+    state.player = { ...cashPosition('second') };
+    run(engine, 200);
+    expect(state.money).toBe(second);
+    expect(state.office.accountant.carrying + state.office.vault).toBeGreaterThanOrEqual(bag);
+    state.player = { ...LAYOUT9_INSIDE };
+    // The accountant brings the store pile to the vault, trip by trip.
+    run(engine, 600_000, () => {
+      const ledger = cashLedger(state);
+      return ledger.piles.store === 0 && ledger.piles.second === 0 && ledger.bag === 0;
+    });
+    expect(cashLedger(state)).toMatchObject({
+      wallet: second,
+      bag: 0,
+      thief: 0,
+      vault: booked - second,
+    });
+    // The player empties the vault: every booked dollar is in the balance, once.
+    state.player = { ...officeAt(state).vaultCollect };
+    run(engine, 200);
+    expect(cashLedger(state)).toMatchObject({ wallet: booked, bag: 0, vault: 0, total: booked });
+  });
+
+  it('a theft from one pile while the bag is carried; catching the thief returns it exactly', () => {
+    const engine = ledgerMarket(1);
+    const { state } = engine;
+    book(engine, 'store', 600);
+    book(engine, 'second', 2_000);
+    state.cashStacks.second.unattendedMs = 180_000;
+    state.security.cooldownMs = 0;
+    let bagDuringTheft = false;
+    run(
+      engine,
+      120_000,
+      () => (state.security.thief?.stolen ?? 0) > 0,
+      () => (bagDuringTheft ||= state.office.accountant.carrying > 0 && !!state.security.thief),
+    );
+    const thief = state.security.thief!;
+    expect(thief.target).toBe('second');
+    const stolen = thief.stolen;
+    expect(stolen).toBe(Math.min(250, Math.ceil((stolen + state.cashStacks.second.amount) * 0.25)));
+    expect(bagDuringTheft).toBe(true);
+    expect(cashLedger(state).thief).toBe(stolen);
+    // The player catches the thief once it has left the pile (a player at the pile collects it).
+    const pile = cashPosition('second');
+    run(engine, 5_000, () => Math.hypot(thief.x - pile.x, thief.y - pile.y) > 150);
+    expect(thief.phase).toBe('FLEEING');
+    const wallet = state.money;
+    run(
+      engine,
+      5_000,
+      () => thief.phase === 'CAUGHT',
+      () => {
+        state.player = { x: thief.x, y: thief.y };
+      },
+    );
+    expect(thief.phase).toBe('CAUGHT');
+    expect(state.money - wallet).toBe(stolen);
+    expect(state.security).toMatchObject({ recovered: stolen, lost: 0 });
+    expect(cashLedger(state).thief).toBe(0);
+  });
+
+  it('an escaping thief takes exactly what it stole out of the ledger, into security.lost', () => {
+    const engine = ledgerMarket(1);
+    const { state } = engine;
+    book(engine, 'second', 2_000);
+    state.cashStacks.second.unattendedMs = 180_000;
+    state.security.cooldownMs = 0;
+    run(engine, 120_000, () => (state.security.thief?.stolen ?? 0) > 0);
+    const stolen = state.security.thief!.stolen;
+    const total = cashLedger(state).total;
+    run(engine, 120_000, () => state.security.thief === null);
+    expect(state.security).toMatchObject({ lost: stolen, recovered: 0, thief: null });
+    expect(cashLedger(state)).toMatchObject({ thief: 0, total: total - stolen });
+    expect(state.money).toBe(0);
+  });
+
+  it('never credits the balance on its own: piles, bag and vault wait for the player', () => {
+    const engine = ledgerMarket(1);
+    const { state } = engine;
+    state.security.cooldownMs = 1e9;
+    book(engine, 'store', 5_000);
+    book(engine, 'second', 4_000);
+    state.office.vault = 0;
+    run(engine, 60_000, () => state.office.vault > 0 && state.office.accountant.carrying > 0);
+    expect(cashLedger(state).vault).toBeGreaterThan(0);
+    // Five minutes with money in every holder and the player away: the balance stays 0.
+    const total = cashLedger(state).total;
+    for (let t = 0; t < 300_000; t += 1_000) {
+      engine.update(1_000);
+      expect(state.money).toBe(0);
+    }
+    expect(cashLedger(state).total).toBe(total);
+    const pickups = engine.drainEvents().filter((event) => event.cashPickup);
+    expect(pickups).toEqual([]);
   });
 });

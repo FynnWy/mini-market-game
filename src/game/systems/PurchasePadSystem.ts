@@ -43,6 +43,8 @@ interface PadRuntime {
   armed: boolean;
   holdMs: number;
   position: Vec2;
+  /** AP4G-C2: the office price shown when the hold began; the purchase happens only at it. */
+  quote?: number;
 }
 
 /**
@@ -61,8 +63,11 @@ export class PurchasePadSystem {
     private readonly state: GameState,
     /** Runs the existing upgrade purchase with feedback placed on the pad. */
     private readonly purchase: (id: UpgradeId, at: Vec2) => boolean,
-    /** AP4G-C2: buys the office annex with feedback placed on the pad. */
-    private readonly buyOffice: (at: Vec2) => boolean = () => false,
+    /**
+     * AP4G-C2: buys the office annex with feedback placed on the pad, at `quote` only when given
+     * (the price the hold began with).
+     */
+    private readonly buyOffice: (at: Vec2, quote?: number) => boolean = () => false,
   ) {}
 
   update(deltaMs: number): void {
@@ -120,20 +125,35 @@ export class PurchasePadSystem {
     if (distance > PURCHASE_PAD.leaveRadius) runtime.armed = true;
     if (distance > PURCHASE_PAD.radius || !runtime.armed) {
       runtime.holdMs = 0;
+      runtime.quote = undefined;
       return;
     }
-    if (officeRequirement(this.state) || this.state.money < officePrice(this.state)) {
+    const price = officePrice(this.state);
+    if (officeRequirement(this.state) || this.state.money < price) {
       // One explanation per entry: the purchase reports the gate or the gap.
       runtime.armed = false;
       runtime.holdMs = 0;
+      runtime.quote = undefined;
       this.buyOffice(position);
       return;
     }
+    // The price follows the player's level, so it can change while the player stands on the pad.
+    // The hold binds the price shown when it began: another price ends the hold without a
+    // purchase, and the pad re-arms only once the player has stepped off and sees the new price.
+    if (runtime.holdMs > 0 && runtime.quote !== price) {
+      runtime.armed = false;
+      runtime.holdMs = 0;
+      runtime.quote = undefined;
+      return;
+    }
+    if (runtime.holdMs === 0) runtime.quote = price;
     runtime.holdMs += deltaMs;
     if (runtime.holdMs < PURCHASE_PAD.holdMs) return;
+    const quote = runtime.quote;
     runtime.armed = false;
     runtime.holdMs = 0;
-    this.buyOffice(position);
+    runtime.quote = undefined;
+    this.buyOffice(position, quote);
   }
 
   /** AP4G-C2: the office annex offer, or null while the market cannot buy one. */

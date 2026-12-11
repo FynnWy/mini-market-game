@@ -13,10 +13,10 @@ C2 builds on the reviewed C1 state (PR #42). Like layout 9, it is **opt-in**:
 
 | File                                                      | What                                                                                                                                                                                                                                                                                  |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/game/data/ap4Economy.ts`                             | `AP4G_S7` (every S7 value), `s7Market`, `s7Stage` (the staged values a market has reached).                                                                                                                                                                                           |
+| `src/game/data/ap4Economy.ts`                             | `AP4G_S7` (every S7 value), `s7Market`, `s7Stage` (the staged values a market has reached). `AP4G_S7.stockWorkers.first` is $450, as AP4E's.                                                                                                                                          |
 | `src/game/data/demandEconomy.ts`                          | `basketCurves`, `bayCurves`, `checkoutCurves`, `demandBase`: AP3C's values with the S7 stage. `demandPerMinute`, `firstStandItems`, `secondStandItems` read them; `laneScanMs`, `personalScanMs`, `assistScanMs`, `scanItemIndex` take the market's checkout curves (default AP3C's). |
 | `src/game/data/departmentEconomy.ts`                      | `S7_PRICING` (hire factor 48, price factor 1.1), `salePriceFactor`; `basePrice`, `ap2Price`, `levelCost`, `ap2SalePrice` follow the S7 base.                                                                                                                                          |
-| `src/game/data/upgrades.ts`                               | Cashier $800, stock worker $900, checkout 2 (expansion 4, level 25, 3 lane minutes), accountant price, `s7GateMet`, `upgradeGateMet`; the office: `officeOffered`, `officeVisible`, `officePrice`, `officeRequirement`. `startCarts` reads `bayCurves`.                               |
+| `src/game/data/upgrades.ts`                               | Cashier $800, checkout 2 (expansion 4, level 25, 3 lane minutes), accountant price, `s7GateMet`, `upgradeGateMet`; the office: `officeOffered`, `officeVisible`, `officePrice`, `officeRequirement`. `startCarts` reads `bayCurves`.                                                  |
 | `src/game/data/cashLedger.ts`                             | `cashLedger(state)`: every holder of the market's money and their sum.                                                                                                                                                                                                                |
 | `src/game/systems/UpgradeSystem.ts`                       | `purchaseOffice(at?, quote?)`: the office purchase through the ledger.                                                                                                                                                                                                                |
 | `src/game/systems/PurchasePadSystem.ts`                   | The office pad (same hold and re-arm as every pad) and `officeView()`.                                                                                                                                                                                                                |
@@ -26,7 +26,7 @@ C2 builds on the reviewed C1 state (PR #42). Like layout 9, it is **opt-in**:
 | `src/game/types.ts`                                       | `GameState.officeAnnex?: OfficeAnnex` (`source: 'purchase' \| 'grant'`, `paid`, `at`).                                                                                                                                                                                                |
 | `src/game/data/layout9.ts`, `layout9View.ts`, `office.ts` | Ownership reads `officeAnnex` (C1 read a raw `upgrades.office`). The stage fixtures keep `upgrades.office` as their description; `layout9StageState` turns it into a grant.                                                                                                           |
 | `src/game/data/laterGoals.ts`, `purchasePads.ts`          | Goals and pads use `upgradeGateMet`, so they never point at a purchase S7 gates.                                                                                                                                                                                                      |
-| `tests/ap4gc-economy.test.ts`                             | 22 checks on the real engine: where S7 applies, staged values, prices and quotes, gates and grandfathering, the office (gate, price, quote, debit, pad), the accountant, the ledger and saves.                                                                                        |
+| `tests/ap4gc-economy.test.ts`                             | 29 checks on the real engine: where S7 applies, staged values, prices and quotes, all eight stock worker prices, gates and grandfathering, the office (gate, price, quote, debit, pad, a level-up during the hold), the accountant, the ledger (four targeted runs) and saves.        |
 | `tests/ap4gc-economy-report.test.ts`                      | The measured comparison (opt-in, `AP4GC_ECONOMY=docs/ap4gc-economy.md`).                                                                                                                                                                                                              |
 | `tests/sim/ap2/ap2Bot.ts`                                 | The bot picks at the layout's own pallet place (`pickPosition`); it picked at layout 8's places before, which on layout 9 sold nothing.                                                                                                                                               |
 
@@ -45,11 +45,23 @@ All values are S7 as A2 measured it (`tests/ap4ga-economy.test.ts`, `STAGED`), e
 | Sale prices             | base                                         | `round(base × 1.1)`; every quality price and department level cost follows      |
 | Seller hire             | factor 24 × base × step (tomato $120)        | factor 48 × S7 base × step (tomato $288, §5.2)                                  |
 | First cashier           | $350, no gate                                | $800, no gate                                                                   |
-| Stock workers           | first $450, × 1.9, income floor, cap 8       | first $900, × 1.9, income floor, cap 8                                          |
+| Stock workers           | first $450, × 1.9, income floor, cap 8       | first $450 (coordinator, PR #43; S7 measured $900), × 1.9, income floor, cap 8  |
 | Checkout 2              | cashier 1, level 20, 1.5 lane minutes at L20 | cashier 1, expansion 4, level 25, 3 lane minutes at L25 ($3,453,814)            |
 | Lanes 3 and 4           | 1.5 lane minutes at their level              | unchanged                                                                       |
 | Office annex            | — (layout 8 has its office)                  | expansion 3, level 15, 2.5 income minutes at the buyer's level (§3)             |
 | Accountant              | $200 × 1.5^n curve, no gate                  | needs the office; income-based price (§4)                                       |
+
+**Stock worker prices** (coordinator decision on PR #43: first worker $450 instead of S7's $900, no other change). Worker n costs `max(ceil(450 × 1.9^(n−1)), round(0.5 × incomeScale(level that unlocks it)))`:
+
+| Worker               |   1 |     2 |     3 |      4 |       5 |       6 |         7 |         8 |
+| -------------------- | --: | ----: | ----: | -----: | ------: | ------: | --------: | --------: |
+| Unlock level         |   1 |     5 |    10 |     15 |      20 |      25 |        30 |        35 |
+| Curve from $450      | 450 |   855 | 1,625 |  3,087 |   5,865 |  11,143 |    21,171 |    40,225 |
+| Income floor         |  50 |   155 | 1,800 | 23,108 | 128,098 | 575,636 | 1,548,779 | 2,960,214 |
+| **Price**            | 450 |   855 | 1,800 | 23,108 | 128,098 | 575,636 | 1,548,779 | 2,960,214 |
+| With $900 (C2 first) | 900 | 1,710 | 3,249 | 23,108 | 128,098 | 575,636 | 1,548,779 | 2,960,214 |
+
+The curve binds for workers 1 and 2, the income floor from worker 3. The change lowers workers 1–3 by $450, $855 and $1,449; workers 4–8 cost the same. Layout 9's prices now equal layout 8's (AP4E). `tests/ap4gc-economy.test.ts` pins all eight, the binding term and the difference.
 
 **Gates restrict purchases only.** `s7GateMet` (checkout 2: expansion 4; accountant: the office) and the level 25 of checkout 2 are checked when buying (`upgradeAvailable`, pads, goals), never when loading: `SaveSystem` keeps every owned level, and a market with an accountant owns the annex. A test loads a save with checkout 2, three accountant levels and 45 cart levels before any S7 gate and keeps all of them.
 
@@ -71,6 +83,8 @@ This is a deviation in form from the contract's O1 ("a new upgrade `office`", [A
 A refusal debits nothing. A purchase debits exactly the price through the ledger (`EconomySystem.spend`), records `officeAnnex`, emits `upgrade` (`Office · level 1`, with `padPurchase` from the pad) and moves anyone standing in the new walls.
 
 **Pad.** At `LAYOUT9_OFFICE_SPOTS.purchasePad` (1290, 640), the C1 pad place. It works like every pad (`PURCHASE_PAD`): stand on it 0.9 s; it re-arms only after the player has stepped off. It never fires under a player who stands on it when it appears. With the gate missing or the money short, one notice per entry.
+
+**Quote binding on the pad.** The price follows the player's level, so a sale's XP can change it while the player stands on the pad. The hold captures the price shown when it begins and buys only at that quote (`purchaseOffice(at, quote)`). If the price changes during the hold, the hold ends without a debit and the pad re-arms only after the player has stepped off; standing on it again buys at the new price shown. Tests: a level-up mid-hold, and a level-up in the frame the hold completes, debit nothing; stepping off and on buys once at the new price.
 
 **View for AP4G-D.** `engine.getOfficeOffer(): OfficeOfferView | null`, null when the market cannot buy one:
 
@@ -104,7 +118,11 @@ The office pad is not in `getPurchasePads()`, which lists upgrade pads by `Upgra
   - a theft moves pile → thief; it ends with recovery → balance, or escape → `security.lost`.
 - **No automatic credit.** The vault pays only when the player collects it. No bank transfer: that stays AP6.
 - **Security unchanged.** The thief targets cash piles only (`thief.target` is a cash point), never the vault or the bag. Robbery, recovery and loss work as before.
-- **Tests.** Pile → bag → vault → balance with `total − totalEarned + security.lost` constant at every step. Every holder survives save and load with the same total.
+- **Tests.** Pile → bag → vault → balance with `total − totalEarned + security.lost` constant at every step. Every holder survives save and load with the same total. Targeted checks on the real engine (coordinator, PR #43), each tick checking the invariant and that the balance rises only where the player collects or catches the thief:
+  - both checkouts' piles filled at once, the accountant carrying a bag while new sales land and the player takes the other pile; trip by trip into the vault; the player collects the vault: the balance ends at exactly every booked dollar;
+  - a theft from one pile while the bag is carried: the thief holds exactly `min(250, ceil(pile × 0.25))`; catching it returns exactly that to the balance (`security.recovered`), `security.lost` stays 0;
+  - an escaping thief: the ledger total drops by exactly the stolen amount, `security.lost` equals it, the balance is untouched;
+  - five idle minutes with money in piles, bag and vault: the balance stays 0 and no pickup event fires (no automatic credit).
 
 ## 5. Findings and deviations for the coordinator
 
@@ -122,43 +140,41 @@ The office pad is not in `getPurchasePads()`, which lists upgrade pads by `Upgra
    - New player-facing strings without translations: `Office` and `Office · level 1`. The notices reuse existing sentences.
    - The level roadmap (`LEVEL_MILESTONES`) is static and still lists checkout 2 at level 20. `requiredPlayerLevel(state, id)` gives the market's real gate (25 in S7).
 
-7. **Proposal: the first stock worker at $450 (AP4E) instead of $900 in S7.**
-   - The measured relief for early supply (§6, reading 1). It changes no other value, gate or cap.
-   - It meets the level-20 target nearly (34:16 against 33:29, active) and beats it in automation play (33:18).
-   - The contract asks for a report before an accepted price changes, so C2 keeps $900 until the coordinator decides. The change is one value: `AP4G_S7.stockWorkers.first`.
+7. **First stock worker $450 (decided).** C2 proposed it as the measured relief for early supply; the coordinator approved it on PR #43 as a bounded adjustment, with no other tuning. Implemented as `AP4G_S7.stockWorkers.first = 450`; its effect on later workers is in §2. The contract records it in §2a. The remaining gap to the active level-20 comparison target (§6) is accepted for the playtest, not a passed target.
+8. **Confirmed by the coordinator:** tomato's first seller $288 (S7 rounding, contract §2a), five shoppers per stand, cashier $800, checkout 2 at expansion 4 and level 25, `officeAnnex` (contract §3a), the accountant collecting centrally into the vault, no automatic credit.
 
 ## 6. Measurements
 
-See [ap4gc-economy.md](ap4gc-economy.md); summary below.
+See [ap4gc-economy.md](ap4gc-economy.md); summary below. Rerun after the $450 decision on C2 merged with C1's final geometry (059c988).
 
 The runs:
 
 - Short, deterministic bot runs on the production engine: a new market for 45 minutes, active and automated, and the prepared 20- and 60-minute markets, frozen.
 - About 3 minutes of wall time; no campaign.
 - Layout 9 buys the real office: the bot saves from the gate until it can pay, then for the first accountant.
-- The third column is a **diagnostic, not implemented**: S7 with the first stock worker at AP4E's $450 (§5.7).
+- The middle column is S7 as implemented (first stock worker $450). The third column is a **comparison, not implemented**: C2's first version with $900.
 
 **New market, 45 minutes, active / automation:**
 
-| Measure                                      | Layout 8, AP4E (today) |   Layout 9, S7 + office | Layout 9, S7 + office, first stock worker $450 |
-| -------------------------------------------- | ---------------------: | ----------------------: | ---------------------------------------------: |
-| First cashier                                |            2:44 / 2:51 |             7:08 / 5:16 |                                    7:08 / 5:16 |
-| Expansion 1                                  |            5:24 / 8:01 |             7:08 / 6:03 |                                    7:08 / 6:03 |
-| First stock worker                           |           7:37 / 12:47 |           13:38 / 11:27 |                                    8:06 / 7:26 |
-| Expansion 4                                  |          18:16 / 22:55 |           21:42 / 19:35 |                                  17:35 / 17:28 |
-| Office bought ($115,540 at level 15)         |                      — |           28:45 / 26:10 |                                  24:32 / 23:39 |
-| First accountant                             |   10:31 / 15:53 ($200) | 29:17 / 26:32 ($46,216) |                        25:04 / 24:08 ($46,216) |
-| Player level 20                              |          33:29 / 37:39 |           38:36 / 36:48 |                                  34:16 / 33:18 |
-| Revenue in 45 minutes                        |         $19.2M / $7.7M |           $6.8M / $8.8M |                                $10.2M / $11.9M |
-| Paid orders/min                              |            34.0 / 28.8 |             34.8 / 36.6 |                                    39.8 / 40.4 |
-| Items per order                              |            3.76 / 3.45 |             2.73 / 2.77 |                                    2.80 / 2.79 |
-| Shoppers in the hall                         |            19.4 / 18.0 |             24.4 / 25.2 |                                    25.5 / 25.5 |
-| Drive-pasts/min (no bay)                     |              4.2 / 7.3 |             18.0 / 18.5 |                                    15.4 / 10.7 |
-| Walkouts, active (stock / seller / checkout) |              0 / 0 / 0 |             14 / 14 / 0 |                                      0 / 0 / 0 |
-| Walkouts, automation                         |              1 / 1 / 0 |              1 / 10 / 0 |                                      0 / 0 / 0 |
-| Seconds with a shopper at an empty stand     |            11 % / 19 % |             23 % / 19 % |                                    12 % / 11 % |
-| … minutes 5–10 / 10–15 (active)              |            44 % / 23 % |             65 % / 89 % |                                    40 % / 28 % |
-| Checkout line wait (s) / snake max, active   |              15.6 / 18 |               21.9 / 25 |                                      21.2 / 25 |
+| Measure                                      | Layout 8, AP4E (today) | Layout 9, S7 + office ($450) | Layout 9, first stock worker $900 (comparison) |
+| -------------------------------------------- | ---------------------: | ---------------------------: | ---------------------------------------------: |
+| First cashier                                |            2:44 / 2:51 |                  6:59 / 5:16 |                                    6:59 / 5:16 |
+| Expansion 1                                  |            5:24 / 8:01 |                  7:42 / 6:02 |                                    7:42 / 6:02 |
+| First stock worker                           |           7:37 / 12:47 |                 10:02 / 7:33 |                                  13:49 / 11:13 |
+| Expansion 4                                  |          18:16 / 22:55 |                18:51 / 17:45 |                                  21:29 / 18:50 |
+| Office bought ($115,540 at level 15)         |                      — |                24:35 / 24:13 |                                  27:34 / 25:44 |
+| First accountant                             |   10:31 / 15:53 ($200) |      25:11 / 24:45 ($46,216) |                        27:54 / 26:24 ($46,216) |
+| Player level 20                              |          33:29 / 37:39 |                34:06 / 34:38 |                                  37:43 / 36:04 |
+| Revenue in 45 minutes                        |         $19.2M / $7.7M |               $11.0M / $9.0M |                                  $7.7M / $7.5M |
+| Paid orders/min                              |            34.0 / 28.8 |                  40.1 / 39.1 |                                    36.2 / 37.2 |
+| Items per order                              |            3.76 / 3.45 |                  2.77 / 2.76 |                                    2.72 / 2.75 |
+| Shoppers in the hall                         |            19.4 / 18.0 |                  25.6 / 25.3 |                                    23.6 / 25.4 |
+| Drive-pasts/min (no bay)                     |              4.2 / 7.3 |                  14.3 / 11.3 |                                    16.1 / 18.4 |
+| Walkouts, active (stock / seller / checkout) |              0 / 0 / 0 |                    1 / 0 / 0 |                                    12 / 18 / 0 |
+| Walkouts, automation                         |              1 / 1 / 0 |                    0 / 0 / 0 |                                      3 / 8 / 0 |
+| Seconds with a shopper at an empty stand     |            11 % / 19 % |                  14 % / 14 % |                                    25 % / 20 % |
+| … minutes 5–10 / 10–15 (active)              |            44 % / 23 % |                  65 % / 23 % |                                    65 % / 98 % |
+| Checkout line wait (s) / snake max, active   |              15.6 / 18 |                    20.0 / 24 |                                      18.6 / 22 |
 
 **Prepared markets, frozen (1 + 4 minutes), layout 8 today → layout 9 S7:**
 
@@ -169,35 +185,34 @@ The runs:
 
 **Against the targets (contract §2):**
 
-| Target                                          | Result                                                                                                        |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Prepared 60 min: paid orders ≥ +30 %            | met: +35 % (20 min: +43 %)                                                                                    |
-| Prepared 60 min: receipt lower                  | met: $42,979 against $65,079 (−34 %)                                                                          |
-| Prepared 60 min: income/min ≥ 85 %              | met: 89 % (20 min: 135 %)                                                                                     |
-| New market: expansion 1 by about 8 minutes      | met: 7:08 active, 6:03 automation                                                                             |
-| New market: level 20 no later than 33:29 active | **not met with S7 as agreed: 38:36** (+5:07). Automation 36:48, earlier than today's 37:39. Diagnostic: 34:16 |
-| No checkout walkouts                            | met in every run                                                                                              |
-| Early supply (S7 in A2: 66 % / 41 %)            | **65 % / 89 %** in minutes 5–10 / 10–15, active (diagnostic: 40 % / 28 %)                                     |
+| Target                                          | Result                                                                                                                                                                                                 |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Prepared 60 min: paid orders ≥ +30 %            | met: +35 % (20 min: +43 %)                                                                                                                                                                             |
+| Prepared 60 min: receipt lower                  | met: $42,979 against $65,079 (−34 %)                                                                                                                                                                   |
+| Prepared 60 min: income/min ≥ 85 %              | met: 89 % (20 min: 135 %)                                                                                                                                                                              |
+| New market: expansion 1 by about 8 minutes      | met: 7:42 active, 6:02 automation                                                                                                                                                                      |
+| New market: level 20 no later than 33:29 active | **not met: 34:06** (37 s later; C2's first $450 measurement on the older geometry: 34:16). Accepted for the playtest (contract §2a), not a passed target. Automation 34:38, earlier than today's 37:39 |
+| No checkout walkouts                            | met in every run                                                                                                                                                                                       |
+| Early supply (S7 in A2: 66 % / 41 %)            | 65 % / 23 % in minutes 5–10 / 10–15, active (with $900: 65 % / 98 %)                                                                                                                                   |
 
 **Readings:**
 
-1. **Early supply is the weak point of the real S7, and the first stock worker's price is the lever.**
-   - With S7 as agreed, the active bot hires its first stock worker at 13:38. Until then the player alone stocks seven stands while 25–30 shoppers arrive per minute (from expansion 2 at 8:06).
-   - Minutes 10–15: 89 % of the seconds with a shopper at an empty stand, 14 stock and 14 seller walkouts over the run, and 17 paid orders/min.
-   - With the first worker at $450 it comes at 8:06 (automation 7:26). Minutes 10–15 fall to 28 % (19 %), no walkout, 39 paid orders/min, and level 20 comes at 34:16 (automation 33:18).
-   - The seller hire factor is not the lever. At 24 instead of 48, the first seller comes at 0:55 instead of 2:27, but minutes 10–15 stay at 92 % (active) and the market earns less by minute 20 (lever table in the report).
-   - C2 keeps $900 (contract §2: report before changing an accepted price). Proposal for the coordinator: §5.7.
+1. **The $450 worker relieves early supply as measured.**
+   - The active bot hires the first stock worker at 10:02 (automation 7:33) instead of 13:49 (11:13) with $900.
+   - Minutes 10–15 drop from 98 % to 23 % of the seconds with a shopper at an empty stand; walkouts over the run from 12 / 18 to 1 / 0; revenue in 45 minutes from $7.7M to $11.0M (active).
+   - Minutes 5–10 stay at 65 %: before the first worker the player stocks alone (the first cashier comes at 6:59, expansion 1 at 7:42). No further lever is proposed (contract: no further retuning).
+   - The seller hire factor at AP4E's 24 (lever table in the report) brings the first seller to 0:55 and helps the active bot, but not automation play; not implemented.
 2. **The office fits after expansion 3.**
-   - The gate opens with level 15: at 27:11 active and 25:04 automation, then 1–1.5 minutes of saving. The bot pays $115,540, its level-15 price, in every run.
+   - The gate opens with level 15 (23:22 active, 23:05 automation), then about a minute of saving. The bot pays $115,540, its level-15 price, in every run.
    - The first accountant follows half a minute later at its income price, $46,216 (1 income minute at level 15). Today's first accountant costs $200 at about 10 minutes.
    - Further accountant levels cost 1.25, 1.5 … income minutes. The bot buys none in 45 minutes: it does not rank the accountant among its priorities, and a human player may well buy them.
 3. **One checkout lane carries every layout 9 run to minute 45.**
-   - Staffed lanes scan 76–84 % of the time, the line waits 20–22 s, and the snake holds at most 25 of 50.
+   - Staffed lanes scan 79–84 % of the time, the line waits 20–22 s, and the snake holds at most 25 of 50.
    - Checkout 2 needs level 25, which no layout 9 run reaches by minute 45.
 4. **Parking is the visible limit, as in A2.**
-   - 15–19 drive-pasts/min for want of a bay in new markets, against 4–7 today. 8.3/min in the prepared 60-minute market.
+   - 11–18 drive-pasts/min for want of a bay in new markets, against 4–7 today. 8.3/min in the prepared 60-minute market.
    - Bays grow with expansions (12 + 4 per expansion) and with cart levels.
-5. **Revenue in a new market is lower over 45 minutes** ($6.8M active against $19.2M today): smaller baskets at higher prices, and later milestones on the income scale. In automation play layout 9 earns more than today ($8.8M against $7.7M).
+5. **Revenue in a new market is lower over 45 minutes when played actively** ($11.0M against $19.2M today): smaller baskets at higher prices, and later milestones on the income scale. In automation play layout 9 earns more than today ($9.0M against $7.7M).
 6. **A2's S7 measurement is not the same market.**
    - A2 ran on layout 8, allowed up to ten shoppers per stand (§5.1), and bought no real office.
    - Its active run reached level 20 at 30:28. Minutes 10–15 showed 41 % of the seconds with a shopper at an empty stand, with the first stock worker at 11:18.
@@ -205,7 +220,10 @@ The runs:
 
 ## 7. Verification
 
-- `tests/ap4gc-economy.test.ts`: 22 checks, all passing.
-- `tests/ap4gc-layout9.test.ts` (C1) passes on the C2 state. Two purchase orders changed: checkout 2 before expansion 4 is now a held entitlement (set, not bought, as C3 carries it), and the engine plays at level 60 instead of an extreme XP, so level-based prices stay finite.
+- `tests/ap4gc-economy.test.ts`: 29 checks, all passing. They include the eight stock worker prices, the two office pad checks with a level-up during the hold, and the four targeted ledger runs (§4).
+- `tests/ap4gc-layout9.test.ts` (C1, 059c988, merged into this branch) passes on the C2 state. Two purchase orders changed:
+  - checkout 2 before expansion 4 is now a held entitlement: set, not bought, as C3 carries it;
+  - the engine plays at level 60 instead of an extreme XP, so level-based prices stay finite.
 - The full suite passes except the known Sorani presentation test (`tests/i18n.test.ts`, unchanged by C2).
 - `tsc`, ESLint and `npm run build` pass.
+- The comparison in §6 is the opt-in report run (`AP4GC_ECONOMY=docs/ap4gc-economy.md npx vitest run tests/ap4gc-economy-report.test.ts`, about 3 minutes).

@@ -93,8 +93,14 @@ export const AP4G_S7 = {
   ],
   /** BAL-02 doubled: seller hire factor 48 (AP4E 24); the first cashier $800 (AP4E $350). */
   staff: { hireFactor: 48, cashierHire: 800 },
-  /** The first stock worker $900 (AP4E $450); growth, income floor and cap stay. */
-  stockWorkers: { first: 900 },
+  /**
+   * The first stock worker $450 (coordinator decision on PR #43; S7 measured $900): growth 1.9,
+   * the income floor and the cap of 8 stay. Worker n costs max(⌈450 × 1.9^(n−1)⌉, the income
+   * floor at its player level): $450 and $855 follow the curve, worker 3 the income floor
+   * ($1,800 at level 10, curve $1,625) and so every later one; workers 4–8 cost what they did
+   * with $900. The layout-9 prices therefore equal AP4E's (docs/AP4GC_ECONOMY.md §2).
+   */
+  stockWorkers: { first: 450 },
   /**
    * Checkout 2 needs expansion 4, player level 25 and the first cashier, and costs 3 income
    * minutes at level 25 (AP4E: level 20, 1.5 minutes). Lanes 3 and 4 keep their prices.
