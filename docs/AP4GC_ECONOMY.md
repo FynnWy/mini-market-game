@@ -7,7 +7,7 @@ C2 builds on the reviewed C1 state (PR #42). Like layout 9, it is **opt-in**:
 - S7 applies to an AP4 market on layout 9 only (`s7Market(state)`: `state.supply` and `layoutVersion === 9`). Layout 9 itself runs only in an engine created with `{ economy: 'ap4', layout: 9 }`.
 - A live AP4 market (layout 8) keeps every AP4E value: prices, gates, baskets, bays, arrivals and payment times are unchanged. Flight, AP1 and AP2 never reach any of it, and none of their saves changes.
 - S7 goes live with layout 9, through the coordinated integration after C1–C3 and D1–D3 (contract §6). No release, no activation in C2.
-- Saves: `validateSave` still accepts only layout 8 for AP4 saves. It already restores `officeAnnex`; AP4G-C3 adds 8 → 9 with backup and rollback.
+- Saves: `validateSave` restores `officeAnnex`. AP4G-C3 adds 8 → 9 with backup, rollback (refund of `paid`) and restore for a SaveSystem built with `{ layout: 9 }` ([AP4GC_SAVES.md](AP4GC_SAVES.md)).
 
 ## 1. Code
 

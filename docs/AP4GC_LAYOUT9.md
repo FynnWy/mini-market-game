@@ -5,7 +5,7 @@ Contract: [AP4G_PRODUCT_QUALITY.md](AP4G_PRODUCT_QUALITY.md) §1 and §6. Specif
 C1 builds the geometry, navigation, pads and the shared read-only view of layout 9. It does **not** switch any market to it:
 
 - AP4 engines still run layout 8 (`new GameEngine(state, { economy: 'ap4' })`). Layout 9 is opt-in: `new GameEngine(state, { economy: 'ap4', layout: 9 })`. It goes live only through the coordinated integration after C1–C3 and D1–D3 (contract §6).
-- Saves: `validateSave` still accepts only layout 8 for AP4 saves; AP4G-C3 adds 8 → 9 with backup and rollback.
+- Saves: AP4G-C3 adds 8 → 9 with backup, rollback and restore for a SaveSystem built with `{ layout: 9 }` ([AP4GC_SAVES.md](AP4GC_SAVES.md)); today's AP4 build reads and writes layout 8 only.
 - The office annex is owned through `state.officeAnnex` (AP4G-C2 sells it, AP4G-C3 grants it to existing offices; [AP4GC_ECONOMY.md](AP4GC_ECONOMY.md) §3). An accountant also implies the annex; tests grant it directly.
 - Economy (S7), the office purchase and its pad, and the accountant gate are AP4G-C2 ([AP4GC_ECONOMY.md](AP4GC_ECONOMY.md)).
 - Flight, AP1, AP2 and AP4 layout 8 behave exactly as before.

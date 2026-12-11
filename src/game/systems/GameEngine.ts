@@ -84,7 +84,8 @@ export interface GameEngineOptions {
    * keeping its economy; see migrateLayout.ts.
    *
    * AP4 only: `9` runs the AP4G production geometry (data/layout9.ts) instead of layout 8. It
-   * is an explicit opt-in until the coordinated switch after AP4G-C/D; saves stay on layout 8.
+   * is an explicit opt-in until the coordinated switch after AP4G-C/D. Saves stay on layout 8
+   * unless the SaveSystem is built with `{ layout: 9 }` (AP4G-C3, docs/AP4GC_SAVES.md).
    */
   layout?: LayoutVersion;
   /**
