@@ -8,11 +8,13 @@ import {
   referenceBundleSize,
   referenceProduceGeometry,
   referenceProduceSpots,
+  type ProduceSpot,
   type ReferenceStand,
 } from './DepartmentReferenceArt';
 
 const MAX_MODELS = 8;
 const LOW_POWER_MODELS = 5;
+const AP4_MODELS = 12;
 const SETTLE_MS = 185;
 
 export function stockPileShape(amount: number, lowPower: boolean) {
@@ -51,14 +53,16 @@ export class StockPile {
     y: number,
     z: number,
     private readonly reference?: ReferenceStand,
+    private readonly detailed = false,
   ) {
     this.root.name = name;
     this.root.position.set(x, y, z);
     this.root.visible = false;
     parent.add(this.root);
+    const models = detailed ? AP4_MODELS : MAX_MODELS;
     this.models = reference
-      ? new InstancedMesh(referenceProduceGeometry(reference), departmentArtMaterial, MAX_MODELS)
-      : marketInstances(product, MAX_MODELS);
+      ? new InstancedMesh(referenceProduceGeometry(reference), departmentArtMaterial, models)
+      : marketInstances(product, models);
     if (this.models) {
       this.models.name = `produce-${product}`;
       this.models.count = 0;
@@ -71,7 +75,7 @@ export class StockPile {
     time: number,
     lowPower: boolean,
     reducedMotion: boolean,
-    counter?: { stage: number; capacity: number },
+    counter?: { stage: number; capacity: number; spots?: readonly ProduceSpot[] },
   ): void {
     const stage = counter?.stage ?? 0;
     const capacity = counter?.capacity ?? 0;
@@ -104,7 +108,13 @@ export class StockPile {
           Math.max(0, Math.floor(amount)),
           Math.ceil(
             Math.min(1, this.shown / Math.max(1, capacity)) *
-              (lowPower ? LOW_POWER_MODELS : MAX_MODELS),
+              (this.detailed
+                ? lowPower
+                  ? MAX_MODELS
+                  : AP4_MODELS
+                : lowPower
+                  ? LOW_POWER_MODELS
+                  : MAX_MODELS),
           ),
         )
       : pileCount;
@@ -112,13 +122,15 @@ export class StockPile {
     const span = Math.max(0, height * (lowPower ? 0.83 : 1) - 0.18);
     const bounce = amount > this.from ? Math.sin(progress * Math.PI) * (1 - progress) * 0.13 : 0;
     const product = this.product;
-    const spots = !stage
-      ? undefined
-      : this.reference
-        ? referenceProduceSpots(this.reference, stage)
-        : product !== 'bread' && product !== 'tomato'
-          ? familyProduceSpots(product, stage)
-          : undefined;
+    const spots =
+      counter?.spots ??
+      (!stage
+        ? undefined
+        : this.reference
+          ? referenceProduceSpots(this.reference, stage)
+          : product !== 'bread' && product !== 'tomato'
+            ? familyProduceSpots(product, stage)
+            : undefined);
     if (this.reference && this.models && count > 0)
       this.models.geometry = referenceProduceGeometry(
         this.reference,
@@ -129,7 +141,10 @@ export class StockPile {
       const bounds =
         this.models?.geometry.boundingBox ?? new Box3().setFromObject(createProduce(product));
       const size = bounds.getSize(this.size);
-      this.counterScale = Math.min(0.186 / Math.max(size.x, size.z), 0.24 / Math.max(0.01, size.y));
+      this.counterScale = Math.min(
+        (this.detailed ? 0.21 : 0.186) / Math.max(size.x, size.z),
+        0.24 / Math.max(0.01, size.y),
+      );
       this.counterBottom = -bounds.min.y * this.counterScale;
       this.counterMeasured = true;
     }

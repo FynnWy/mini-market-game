@@ -7,8 +7,9 @@ import {
   Object3D,
 } from 'three';
 import type { DepartmentId } from '../../data/departments';
-import type { ProductId } from '../../types';
-import { referenceFurniture, referenceStand } from './DepartmentReferenceArt';
+import type { ProductId, Vec2 } from '../../types';
+import { referenceFurniture, referenceStand, type ProduceSpot } from './DepartmentReferenceArt';
+import { ap4CounterArt } from './Ap4CounterArt';
 import { familyFurniture } from './DepartmentFamilyArt';
 import { departmentArtMaterial, departmentSellerGeometry } from './DepartmentStandArt';
 import { PALETTE as C, ring } from './WorldKit';
@@ -32,6 +33,7 @@ interface DisplayOptions {
 export class DepartmentStageDisplay {
   readonly root = new Group();
   readonly furniture = new Mesh(new BufferGeometry(), departmentArtMaterial);
+  stockSpots?: readonly ProduceSpot[];
   private readonly idle: InstancedMesh;
   private readonly serving: InstancedMesh;
   private readonly stamp = new Object3D();
@@ -48,6 +50,7 @@ export class DepartmentStageDisplay {
     parent: Object3D,
     private readonly family: DepartmentId,
     private readonly product: ProductId,
+    private readonly sectionHalf?: Vec2,
   ) {
     this.reference = referenceStand(product);
     this.root.name = 'department-stage-modules';
@@ -68,8 +71,12 @@ export class DepartmentStageDisplay {
     if (this.stage !== stage || this.lowPower !== options.lowPower) {
       this.furniture.geometry.dispose();
       const product = this.product;
-      this.furniture.geometry =
-        product === 'bread' || product === 'tomato'
+      const design =
+        this.sectionHalf && ap4CounterArt(product, this.sectionHalf, stage, options.lowPower);
+      this.stockSpots = design ? design.spots : undefined;
+      this.furniture.geometry = design
+        ? design.geometry
+        : product === 'bread' || product === 'tomato'
           ? referenceFurniture(product === 'bread' ? 'bakery' : 'tomato', stage, options.lowPower)
           : familyFurniture(product, stage, options.lowPower);
       this.stage = stage;
@@ -119,9 +126,15 @@ export class DepartmentStageDisplay {
         ? (index - front - (sellers - front - 1) / 2) * 0.25
         : (index - (front - 1) / 2) * 0.223;
       const mat = this.reference === 'bakery' ? 0.153 : this.reference === 'tomato' ? 0.142 : 0.146;
-      stamp.position.set(x, mat, rear ? -0.276 : -0.041 - (index % 2) * 0.035);
+      if (this.sectionHalf) {
+        stamp.position.set(
+          x * (this.sectionHalf.x / 78),
+          0.06,
+          -(this.sectionHalf.y / 100) + (rear ? 0.04 : 0.14 + (index % 2) * 0.04),
+        );
+      } else stamp.position.set(x, mat, rear ? -0.276 : -0.041 - (index % 2) * 0.035);
       stamp.rotation.y = -x * 0.44;
-      stamp.scale.set(0.78, rear ? 1.15 : 1.02, 0.76);
+      stamp.scale.set(0.78, this.sectionHalf ? 1.13 : rear ? 1.15 : 1.02, 0.76);
       stamp.updateMatrix();
       const group = active & (1 << index) ? this.serving : this.idle;
       group.setMatrixAt(group.count++, stamp.matrix);

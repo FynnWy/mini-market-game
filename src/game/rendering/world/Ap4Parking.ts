@@ -6,6 +6,7 @@ import type { Rect } from '../../data/worldLayout';
 import type { CustomerData, Vec2 } from '../../types';
 import { addMarketProp } from '../MarketArt';
 import { Shapes } from './DepartmentStandArt';
+import { ap4Material } from './Ap4MarketArt';
 import { block, label } from './WorldKit';
 import { parkedPose, ParkingDisplay } from './ap3c/ParkingDisplay';
 import {
@@ -188,7 +189,7 @@ export class Ap4Parking {
       (_layout, open, lowPower) => {
         const active = bays.filter(({ index }) => open.some((bay) => bay.index === index));
         const art = new Shapes(false, lowPower);
-        const asphalt = 0x566e72;
+        const asphalt = ap4Material.road;
         const paint = 0xe9efd9;
         const slab = (rect: Rect, y: number, height: number, color: number) => {
           const p = worldPosition({
@@ -214,7 +215,7 @@ export class Ap4Parking {
           },
           0.016,
           0.055,
-          0xd7d8ba,
+          ap4Material.concrete,
         );
         slab(
           {
@@ -225,7 +226,7 @@ export class Ap4Parking {
           },
           0.013,
           0.046,
-          0xd7d8ba,
+          ap4Material.concrete,
         );
         for (const [index, aisle] of aisles.entries()) {
           const module = modules[index];

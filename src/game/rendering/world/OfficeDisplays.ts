@@ -6,6 +6,7 @@ import { block, disc, label, PALETTE as C, ring, sphere, type WorldLabel } from 
 import { VaultDoorDisplay } from './VaultDoorDisplay';
 import { cashLabelAmount } from '../../data/cashPoints';
 import { CashPile, VAULT_CASH_STACK } from './CashVisuals';
+import { ap4Material } from './Ap4MarketArt';
 
 const point = (p: Vec2, h = 0) => ({ x: (p.x - 640) / 100, y: h, z: (p.y - 390) / 100 });
 /** Roofless office wing. Stationary decoration is batched per room, not rebuilt each frame. */
@@ -25,6 +26,7 @@ export class OfficeDisplays {
   constructor(
     scene: Scene,
     private readonly shift = 0,
+    ap4 = false,
   ) {
     this.root.name = 'office-wing';
     this.root.position.x = shift / 100;
@@ -33,7 +35,7 @@ export class OfficeDisplays {
     const floor = new Group();
     Object.assign(floor.position, point({ x: -380, y: 650 }));
     this.root.add(floor);
-    block(floor, 0, 0.01, 0, 8.15, 0.1, 8.75, 0xf6f1df);
+    block(floor, 0, 0.01, 0, 8.15, 0.1, 8.75, ap4 ? ap4Material.limestone : 0xf6f1df);
     block(floor, 0, 0.065, -0.1, 8, 0.018, 1.12, 0xdac49f);
     block(floor, 0.3, 0.065, 0, 0.8, 0.018, 8.4, 0xdac49f);
     block(floor, 4.35, 0.02, -0.1, 1.5, 0.08, 1.2, 0xf6f1df);
@@ -50,7 +52,7 @@ export class OfficeDisplays {
         (wall.right - wall.left) / 100,
         h,
         (wall.bottom - wall.top) / 100,
-        0xfaf5e7,
+        ap4 ? ap4Material.plaster : 0xfaf5e7,
       );
       block(
         walls,
@@ -60,7 +62,7 @@ export class OfficeDisplays {
         (wall.right - wall.left) / 100,
         0.055,
         (wall.bottom - wall.top) / 100,
-        0x658778,
+        ap4 ? ap4Material.frame : 0x658778,
       );
     }
     this.batch(walls);

@@ -27,6 +27,7 @@ interface Flight {
   deposit?: { id: CashPointId; to: Vector3; amount: number; landed: number };
   purchase?: { to: Vector3; lowPower: boolean };
   pickupAmount?: number;
+  vault?: boolean;
 }
 
 interface Spark {
@@ -64,10 +65,10 @@ export class RewardEffects {
     parent.add(this.sparks);
   }
 
-  fly(amount: number, from: Vector3, time: number, lowPower: boolean): boolean {
+  fly(amount: number, from: Vector3, time: number, lowPower: boolean, vault = false): boolean {
     const count = Math.min(
       this.room(lowPower ? 4 : MAX_FLIGHTS),
-      lowPower ? 2 : amount >= 1000 ? 4 : 3,
+      lowPower ? 2 : vault ? 5 : amount >= 1000 ? 4 : 3,
     );
     if (count <= 0) return false;
     this.flights.push({
@@ -76,6 +77,7 @@ export class RewardEffects {
       started: time,
       count,
       pickupAmount: amount,
+      vault,
     });
     return true;
   }
@@ -255,12 +257,12 @@ export class RewardEffects {
         }
         const ease = progress * progress * (3 - 2 * progress);
         const arc = Math.sin(progress * Math.PI);
-        const fan = arc * (bill - (flight.count - 1) / 2) * 0.22;
+        const fan = arc * (bill - (flight.count - 1) / 2) * (flight.vault ? 0.155 : 0.22);
         const x = flight.from.x + (destination.x - flight.from.x) * ease + fan;
         const y =
           flight.from.y +
           (destination.y - flight.from.y) * ease +
-          arc * ((deposit ? 0.38 : purchase ? 0.48 : 0.63) + bill * 0.08);
+          arc * ((deposit ? 0.38 : purchase ? 0.48 : flight.vault ? 0.86 : 0.63) + bill * 0.08);
         const z = flight.from.z + (destination.z - flight.from.z) * ease - fan * 0.38;
         const scale = (flight.tier.id !== 'base' ? 1.72 : 1.4) * (1 - 0.21 * progress ** 6);
         this.cash.write(count++, flight.tier, x, y, z, scale, bill * 0.29 + progress * 2.2);

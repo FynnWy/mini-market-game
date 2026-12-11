@@ -3,6 +3,7 @@ import {
   Group,
   InstancedMesh,
   Matrix4,
+  Mesh,
   MeshBasicMaterial,
   type Object3D,
   type Vector3,
@@ -12,6 +13,7 @@ import { ap4ReceivingSolids, type Ap4LayoutView } from '../../data/ap4Layout';
 import type { Rect } from '../../data/worldLayout';
 import type { GameState, Vec2 } from '../../types';
 import { label, material, PALETTE as C } from './WorldKit';
+import { ap4Facade, ap4Material } from './Ap4MarketArt';
 
 type Locate = (point: Vec2, height?: number) => Vector3;
 type Slab = { rect: Rect; bottom: number; height: number };
@@ -68,7 +70,10 @@ export class GrowingMarket {
         layout,
       );
       if (this.shell) {
-        this.shell.children.forEach((batch) => (batch as InstancedMesh).dispose());
+        this.shell.children.forEach((batch) => {
+          if (batch instanceof InstancedMesh) batch.dispose();
+          else if (batch instanceof Mesh) batch.geometry.dispose();
+        });
         this.shell.removeFromParent();
       }
       this.finishReveal();
@@ -163,17 +168,28 @@ export class GrowingMarket {
       this.batch(
         'market-zone-floors',
         floors.map((rect) => ({ rect, bottom: -0.07, height: 0.132 })),
-        material(C.tile),
+        material(layout ? ap4Material.limestone : C.tile),
       ),
-      this.batch('market-floor-grout', grouts, material(0xebe7db)),
-      this.batch('market-exterior-walls', walls, material(C.cream)),
-      this.batch(
-        'market-wall-trim',
-        walls.map(({ rect, height }) => ({ rect, bottom: height, height: 0.036 })),
-        material(C.green),
-      ),
+      this.batch('market-floor-grout', grouts, material(layout ? ap4Material.grout : 0xebe7db)),
       this.batch('market-door-thresholds', doors, material(C.mint)),
     );
+    if (layout)
+      root.add(
+        ...ap4Facade(
+          walls.map(({ rect }) => rect),
+          floors,
+          this.locate,
+        ),
+      );
+    else
+      root.add(
+        this.batch('market-exterior-walls', walls, material(C.cream)),
+        this.batch(
+          'market-wall-trim',
+          walls.map(({ rect, height }) => ({ rect, bottom: height, height: 0.036 })),
+          material(C.green),
+        ),
+      );
     if (layout) {
       const room = layout.receiving;
       const walls = ap4ReceivingSolids(state).walls;

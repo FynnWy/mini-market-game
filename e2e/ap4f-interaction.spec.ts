@@ -247,6 +247,38 @@ test('AP4 pads show the specific purpose and authoritative locked requirement', 
   expect(pad.hint).toBe(pad.gate!.replace('Level', 'Stufe'));
 });
 
+test('pallet goods book immediately and reach the moving visible load before appearing', async ({
+  page,
+}) => {
+  test.skip(!base, 'Requires a portable AP4 build');
+  await start(page);
+  const first = await page.evaluate(async () => {
+    const { engine, world } = window.__MARKET__;
+    const pallet = engine.getPalletViews()[0];
+    engine.state.player = { ...pallet.pick };
+    const visible = () => world.scene.getObjectByName('player-tray-items')!.children.length;
+    const deadline = performance.now() + 5_000;
+    while (!engine.state.inventory.tomato && performance.now() < deadline)
+      await new Promise(requestAnimationFrame);
+    const flight = world.scene.getObjectByName('ap4-pallet-pickup');
+    engine.state.player = { x: pallet.pick.x + 42, y: pallet.pick.y + 75 };
+    return { booked: engine.state.inventory.tomato, visible: visible(), flight: Boolean(flight) };
+  });
+  expect(first).toEqual({ booked: 8, visible: 0, flight: true });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const { engine, world } = window.__MARKET__;
+        return {
+          booked: engine.state.inventory.tomato,
+          visible: world.scene.getObjectByName('player-tray-items')!.children.length,
+          flight: Boolean(world.scene.getObjectByName('ap4-pallet-pickup')),
+        };
+      }),
+    )
+    .toEqual({ booked: 8, visible: 6, flight: false });
+});
+
 const moneyLabel = new Intl.NumberFormat('de', {
   style: 'currency',
   currency: 'USD',
@@ -286,7 +318,7 @@ test('books the displayed live offer across ×1, ×10 and MAX even when its bala
   const staff = await preview(page, 'staff', 1);
   const speed = await preview(page, 'speed', 1);
   await expect(dialog.locator('[data-department-upgrade="staff"]')).toHaveText(
-    `×1 · ${moneyLabel.format(staff.cost)}`,
+    moneyLabel.format(staff.cost),
   );
   await expect(dialog.locator('li').nth(1).locator('.ap4-offer-effect')).toContainText(
     `${staff.sellers.from} → ${staff.sellers.to}`,
@@ -296,6 +328,13 @@ test('books the displayed live offer across ×1, ×10 and MAX even when its bala
       .map((ms) => `${(ms / 1000).toFixed(2).replace('.', ',')} s`)
       .join(' → '),
   );
+  const locations = () =>
+    Promise.all([
+      dialog.boundingBox(),
+      quality.boundingBox(),
+      dialog.getByRole('button', { name: 'Schließen' }).boundingBox(),
+    ]);
+  const startLocations = await locations();
   for (const offer of [staff, speed]) {
     const before = await page.evaluate(() => window.__MARKET__.engine.state.money);
     await dialog.locator(`[data-department-upgrade="${offer.kind}"]`).tap();
@@ -303,6 +342,7 @@ test('books the displayed live offer across ×1, ×10 and MAX even when its bala
       before - offer.cost,
     );
     expect((await preview(page, offer.kind, 1)).level.from).toBe(offer.level.to);
+    expect(await locations()).toEqual(startLocations);
   }
   for (const [mode, button] of [
     [10, '×10'],
@@ -311,16 +351,13 @@ test('books the displayed live offer across ×1, ×10 and MAX even when its bala
   ] as const) {
     await dialog.getByRole('button', { name: button, exact: true }).tap();
     const offer = await preview(page, 'quality', mode);
-    await expect(quality).toHaveText(`×${offer.levels} · ${moneyLabel.format(offer.cost)}`);
-    await expect(row).toContainText(`Stufe ${offer.level.from} → ${offer.level.to}`);
-    if (offer.milestones.length)
-      await expect(row).toContainText(`Meilensteine ${offer.milestones.join(' · ')}`);
-    for (const product of offer.products) {
-      await expect(row).toContainText(
-        `${moneyLabel.format(product.price.from)} → ${moneyLabel.format(product.price.to)}`,
-      );
-    }
-    await expect(row).toContainText('Noch geschlossen');
+    await expect(quality.locator('strong')).toHaveText(moneyLabel.format(offer.cost));
+    if (mode === 1) await expect(quality.locator('small')).toBeHidden();
+    else await expect(quality.locator('small')).toHaveText(`×${offer.levels}`);
+    const tomato = offer.products.find(({ productId }) => productId === 'tomato')!;
+    await expect(row.locator('.ap4-offer-effect')).toHaveText(
+      `${moneyLabel.format(tomato.price.from)} → ${moneyLabel.format(tomato.price.to)}`,
+    );
     if (mode === 'max') {
       await page.evaluate(() => {
         window.__MARKET__.engine.state.money += 20_000;
@@ -334,6 +371,7 @@ test('books the displayed live offer across ×1, ×10 and MAX even when its bala
       before - offer.cost,
     );
     expect((await preview(page, 'quality', 1)).level.from).toBe(offer.level.to);
+    expect(await locations()).toEqual(startLocations);
   }
 });
 
@@ -364,7 +402,7 @@ test('rejects a stale live quote without charging again and displays actual mone
   await expect(dialog.getByRole('status')).toHaveText(/Angebot geändert/);
   expect(await page.evaluate(() => window.__MARKET__.engine.state.money)).toBe(before.money);
   expect((await preview(page, 'quality', 1)).level.from).toBe(refreshed.level.from);
-  await expect(quality).toHaveText(`×1 · ${moneyLabel.format(refreshed.cost)}`);
+  await expect(quality).toHaveText(moneyLabel.format(refreshed.cost));
 
   await page.evaluate(() => {
     window.__MARKET__.engine.state.money = 0;

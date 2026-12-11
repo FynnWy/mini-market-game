@@ -6,6 +6,7 @@ import type { PatienceView } from '../data/ap4Economy';
 import type { DeliveryView, PalletView } from '../systems/SupplySystem';
 import { ReceivingDisplays } from './world/ReceivingDisplays';
 import { Ap4Parking } from './world/Ap4Parking';
+import { ap4Canopy, ap4Material } from './world/Ap4MarketArt';
 import { t } from '../../i18n';
 import {
   AmbientLight,
@@ -98,6 +99,7 @@ interface Transfer {
   to: Vector3;
   started: number;
   harvest?: { product: ProductId; amount: number };
+  palletPickup?: { product: ProductId; amount: number };
   receivingCustomer?: number;
 }
 interface DriveVehicleVisual {
@@ -116,6 +118,10 @@ const DRIVE_ORDER_WIDTH = 1.34;
 const PLAYER_RENDER_SCALE = 1.55;
 const PLAYER_HAND_HEIGHT = 0.55;
 const TRANSFER_MS = 350;
+const PALLET_FLIGHT_MS = 420;
+
+const transferDuration = (flight: Transfer) =>
+  flight.palletPickup ? PALLET_FLIGHT_MS : TRANSFER_MS;
 
 function createShoppingCart(name: string): ShoppingCartVisual {
   const group = new Group();
@@ -255,6 +261,7 @@ export class WorldRenderer {
   private lastState: GameState | null = null;
   private storeDoorOpen = 0;
   private readonly entrancePosition: Vec2;
+  private readonly ap4Opening?: number;
   private lowPower = false;
   private queueSlots?: InstancedMesh;
   private queueAppearance = '';
@@ -279,8 +286,10 @@ export class WorldRenderer {
     this.renderer.domElement.setAttribute('aria-label', t('Three dimensional mini market game'));
     this.renderer.domElement.style.display = 'block';
     host.appendChild(this.renderer.domElement);
-    this.scene.background = new Color(C.grass);
-    this.scene.add(new HemisphereLight(0xffffff, 0x91a377, 1.6));
+    this.scene.background = new Color(ap4 ? ap4Material.turf : C.grass);
+    this.scene.add(
+      new HemisphereLight(ap4 ? 0xfff0d7 : 0xffffff, ap4 ? 0x819f9c : 0x91a377, ap4 ? 1.45 : 1.6),
+    );
     this.scene.add(new AmbientLight(0xffffff, 0.18));
     const sun = new DirectionalLight(0xfff6df, 2.3);
     sun.position.set(-6, 14, 7);
@@ -291,6 +300,7 @@ export class WorldRenderer {
     if (!ap4) this.trashProgress = this.drawTrashBin(trashPosition(state));
     this.batchStaticWorld();
     const front = ap4?.doors.find(({ id }) => id === 'entrance');
+    this.ap4Opening = front && (front.to - front.from) / 100;
     this.entrancePosition = front
       ? { x: (front.from + front.to) / 2, y: front.line }
       : GAME_CONFIG.entrance;
@@ -307,10 +317,10 @@ export class WorldRenderer {
     this.cartStationLabel = cartStation.label;
     this.parkedCarts = cartStation.carts;
     this.displays = new StoreDisplays(this.scene, state);
-    this.officeDisplays = new OfficeDisplays(this.scene, ap4?.office.shift);
+    this.officeDisplays = new OfficeDisplays(this.scene, ap4?.office.shift, Boolean(ap4));
     this.purchasePads = new PurchasePadDisplays(this.scene, state);
     if (state.ap2) {
-      this.liveCheckouts = new CheckoutDisplay(this.scene);
+      this.liveCheckouts = new CheckoutDisplay(this.scene, 'en', false, Boolean(ap4));
       if (ap4) {
         this.ap4Parking = new Ap4Parking(this.scene, ap4.lot, ap4.hall);
         this.receiving = new ReceivingDisplays(this.scene, ap4);
@@ -338,7 +348,7 @@ export class WorldRenderer {
     this.scene.add(this.objective);
     this.player = createCharacter('player', C.green);
     this.playerTray = this.player.group.getObjectByName('carried-produce');
-    this.player.group.scale.setScalar(PLAYER_RENDER_SCALE);
+    this.player.group.scale.setScalar(ap4 ? 1.65 : PLAYER_RENDER_SCALE);
     this.player.group.position.copy(toWorld(GAME_CONFIG.playerStart));
     this.scene.add(this.player.group);
     this.cashDisplays = new CashSecurityDisplays(this.scene, this.player.group);
@@ -361,6 +371,7 @@ export class WorldRenderer {
   private ensureCustomerVisuals(count: number): void {
     for (let index = this.customers.length; index < count; index += 1) {
       const model = createCharacter('customer', undefined, true);
+      if (this.receiving) model.group.scale.setScalar(1.05);
       loadCartWalk();
       const cart = createShoppingCart(`customer:${index}:cart`);
       cart.group.scale.setScalar(PUSH_CART.scale);
@@ -431,7 +442,16 @@ export class WorldRenderer {
     this.height = Math.max(1, this.host.clientHeight);
     const aspect = this.width / this.height;
     // A close following view keeps the miniature world tactile on phone and desktop.
-    const span = aspect < 0.8 ? 10.8 : aspect < 1.25 ? 11 : this.height < 460 ? 5 : 11.8;
+    const span =
+      aspect < 0.8
+        ? this.receiving
+          ? 9.65
+          : 10.8
+        : aspect < 1.25
+          ? 11
+          : this.height < 460
+            ? 5
+            : 11.8;
     this.camera.left = (-span * aspect) / 2;
     this.camera.right = (span * aspect) / 2;
     this.camera.top = span / 2;
@@ -616,6 +636,7 @@ export class WorldRenderer {
       reducedMotion: this.departmentReducedMotion,
       compact: compactLayout(state),
       tapToUpgrade: Boolean(state.supply),
+      nearUpgrade: state.supply ? this.nearestVisibleStand(state.player) : undefined,
       atService,
     });
     this.updateLiveMarket(state, timeMs);
@@ -641,10 +662,15 @@ export class WorldRenderer {
     const moving = Math.hypot(dx, dy) > 0.03;
     this.player.group.position.copy(toWorld(state.player));
     if (moving) this.player.setFacing(dx, dy);
+    if (this.departmentReducedMotion) this.cancelPalletPickups();
     this.player.setInventory(
       this.visibleInventory(state.inventory, timeMs),
       prototype
-        ? { lowPower: state.lowPower, reducedMotion: this.departmentReducedMotion }
+        ? {
+            lowPower: state.lowPower,
+            reducedMotion: this.departmentReducedMotion,
+            ap4: Boolean(state.supply),
+          }
         : undefined,
     );
     this.player.animate(timeMs, moving);
@@ -812,6 +838,8 @@ export class WorldRenderer {
       if (
         !notice &&
         !atStand &&
+        (!this.receiving ||
+          Math.hypot(position.x - state.player.x, position.y - state.player.y) <= 135) &&
         (!this.ap4Parking || visual.cart.group.visible) &&
         ['ENTERING', 'MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(customer.state)
       ) {
@@ -992,7 +1020,7 @@ export class WorldRenderer {
       this.trashProgress.visible = trashProgress > 0;
       this.trashProgress.geometry.setDrawRange(0, Math.floor(Math.min(1, trashProgress) * 64) * 6);
     }
-    if (this.transfers.some(({ harvest }) => harvest)) {
+    if (this.transfers.some(({ harvest, palletPickup }) => harvest || palletPickup)) {
       if (this.playerTray) {
         this.playerTray.getWorldPosition(this.harvestTarget);
         this.harvestTarget.y += 0.18;
@@ -1033,6 +1061,8 @@ export class WorldRenderer {
 
   showEvent(event: GameEvent, time: number, lowPower: boolean, reducedMotion: boolean): boolean {
     if (!this.lastState) return false;
+    if (this.ap4View && event.handoff?.actor === 'player' && event.handoff.action !== 'take')
+      this.cancelPalletPickups(event.handoff.product);
     if (event.walkout) this.walkouts.add(event.walkout.customerId);
     if (event.walkHarvest) {
       const harvest = event.walkHarvest;
@@ -1100,6 +1130,7 @@ export class WorldRenderer {
         ),
         time,
         lowPower,
+        vault && Boolean(this.ap4View),
       );
     }
     if (event.handoff) {
@@ -1115,7 +1146,11 @@ export class WorldRenderer {
           : target;
       person?.setFacing(spot.x - position.x, spot.y - position.y);
       person?.reach(action);
-      const budget = (lowPower ? 4 : 8) - this.transfers.length;
+      const palletPickup = Boolean(
+        this.ap4View && kind === 'pick' && actor === 'player' && action === 'take',
+      );
+      const budget =
+        (lowPower ? 4 : 8) - this.transfers.length - Number(Boolean(this.ap4View) && !palletPickup);
       const count = Math.min(budget, kind ? Math.min(amount ?? 1, lowPower ? 1 : 3) : 1);
       const station = toWorld(
         spot,
@@ -1124,15 +1159,29 @@ export class WorldRenderer {
       const hand = toWorld(position, actor === 'player' ? PLAYER_HAND_HEIGHT : 0.42);
       for (let i = 0; i < count; i++) {
         const group = createProduce(product);
-        group.name = 'reward-handoff';
+        group.name = palletPickup ? 'ap4-pallet-pickup' : 'reward-handoff';
         group.scale.setScalar(kind ? 1.28 : 1.1);
         const source = station.clone().add(new Vector3((i - (count - 1) / 2) * 0.12, i * 0.055, 0));
         const destination = hand.clone().add(new Vector3(0, i * 0.08, 0));
         const from = action === 'take' ? source : destination;
-        const to = action === 'take' ? destination : source;
+        const to = palletPickup ? this.harvestTarget : action === 'take' ? destination : source;
         group.position.copy(from);
+        group.visible = !palletPickup || i === 0;
         this.scene.add(group);
-        this.transfers.push({ group, from, to, started: time });
+        const quantity = amount ?? 1;
+        this.transfers.push({
+          group,
+          from,
+          to,
+          started: time + (palletPickup ? i * 48 : 0),
+          palletPickup: palletPickup
+            ? {
+                product,
+                amount:
+                  Math.floor((quantity * (i + 1)) / count) - Math.floor((quantity * i) / count),
+              }
+            : undefined,
+        });
       }
     } else if (event.type === 'money' || event.type === 'checkout' || event.type === 'upgrade') {
       this.rewards.celebrate(event.type, toWorld(event, 0.5), time, lowPower);
@@ -1213,6 +1262,28 @@ export class WorldRenderer {
     this.camera.updateMatrixWorld();
   }
 
+  private nearestVisibleStand(player: Vec2): ProductId | undefined {
+    let nearest: ProductId | undefined;
+    let best = 220;
+    for (const stand of this.departmentStands.values()) {
+      const { x, y } = stand.position;
+      const distance = Math.hypot(x - player.x, y - player.y);
+      if (distance >= best) continue;
+      const screen = this.screenPosition(x + 44, y + 46, 0.63);
+      if (
+        !screen.visible ||
+        screen.x < 18 ||
+        screen.x > this.width - 18 ||
+        screen.y < 48 ||
+        screen.y > this.height - 70
+      )
+        continue;
+      nearest = stand.productId;
+      best = distance;
+    }
+    return nearest;
+  }
+
   // Shift only when the current crop would cut off the order or the start of a vault pickup.
   private fitCameraSubject(
     target: Vector3,
@@ -1232,23 +1303,37 @@ export class WorldRenderer {
 
   private visibleInventory(inventory: ItemCounts, time: number): ItemCounts {
     let shown = inventory;
-    for (const { harvest, started } of this.transfers) {
-      if (!harvest?.amount || time - started >= TRANSFER_MS) continue;
+    for (const flight of this.transfers) {
+      const pending = flight.palletPickup ?? flight.harvest;
+      if (!pending?.amount || time - flight.started >= transferDuration(flight)) continue;
       if (shown === inventory) shown = Object.assign(this.carriedItems, inventory);
-      shown[harvest.product] = Math.max(0, shown[harvest.product] - harvest.amount);
+      shown[pending.product] = Math.max(0, shown[pending.product] - pending.amount);
     }
     return shown;
   }
 
+  private cancelPalletPickups(product?: ProductId): void {
+    for (let index = this.transfers.length - 1; index >= 0; index--) {
+      const { group, palletPickup } = this.transfers[index];
+      if (palletPickup && (product === undefined || palletPickup.product === product)) {
+        group.removeFromParent();
+        this.transfers.splice(index, 1);
+      }
+    }
+  }
+
   private updateTransfers(time: number): void {
     for (let index = this.transfers.length - 1; index >= 0; index--) {
-      const { group, from, to, started, harvest, receivingCustomer } = this.transfers[index];
-      const progress = Math.max(0, (time - started) / TRANSFER_MS);
+      const flight = this.transfers[index];
+      const { group, from, to, started, harvest, palletPickup, receivingCustomer } = flight;
+      const progress = (time - started) / transferDuration(flight);
+      if (progress < 0) continue;
       if (progress >= 1) {
         this.scene.remove(group);
         this.transfers.splice(index, 1);
         continue;
       }
+      group.visible = true;
       if (receivingCustomer !== undefined) {
         const customer = this.customers.find(
           ({ id, model }) => id === receivingCustomer && model.group.visible,
@@ -1261,7 +1346,7 @@ export class WorldRenderer {
       const ease = progress * progress * (3 - 2 * progress);
       const arc = Math.sin(progress * Math.PI);
       group.position.lerpVectors(from, to, ease);
-      group.position.y += arc * (harvest ? 0.48 : 0.36);
+      group.position.y += arc * (palletPickup ? 0.65 : harvest ? 0.48 : 0.36);
       group.rotation.y = ease * 1.65;
       group.scale.setScalar(1.3 + arc * 0.27 - progress ** 4 * 0.45);
     }
@@ -1292,7 +1377,7 @@ export class WorldRenderer {
   }
 
   private drawEnvironment(compact: boolean, ap4: boolean): void {
-    block(this.scene, 0, -0.14, 0, 60, 0.2, 60, C.grass, false);
+    block(this.scene, 0, -0.14, 0, 60, 0.2, 60, ap4 ? ap4Material.turf : C.grass, false);
     const path = (x: number, y: number, width: number, depth: number) => {
       const p = toWorld({ x, y });
       block(this.scene, p.x, -0.015, p.z, width / 100, 0.06, depth / 100, 0xe8dfc7);
@@ -1472,10 +1557,24 @@ export class WorldRenderer {
     entrance.name = 'store-entrance';
     entrance.position.copy(toWorld(this.entrancePosition));
     this.scene.add(entrance);
-    block(entrance, 0, 0.035, 0.2, 1.65, 0.04, 0.7, C.green);
-    [-0.9, 0.9].forEach((x) => block(entrance, x, 0.7, 0, 0.14, 1.4, 0.18, C.cream));
-    block(entrance, 0, 1.45, 0, 1.94, 0.23, 0.22, C.green);
-    if (!addMarketProp(entrance, 'awning'))
+    const width = this.ap4Opening ?? 1.65;
+    block(entrance, 0, 0.035, 0.2, width, 0.04, 0.7, this.ap4Opening ? ap4Material.frame : C.green);
+    const jamb = this.ap4Opening ? width / 2 + 0.045 : 0.9;
+    [-jamb, jamb].forEach((x) =>
+      block(entrance, x, 0.7, 0, 0.14, 1.4, 0.18, this.ap4Opening ? ap4Material.clay : C.cream),
+    );
+    block(
+      entrance,
+      0,
+      1.45,
+      0,
+      this.ap4Opening ? width + 0.18 : 1.94,
+      0.23,
+      0.22,
+      this.ap4Opening ? ap4Material.frame : C.green,
+    );
+    if (this.ap4Opening) entrance.add(ap4Canopy(width));
+    else if (!addMarketProp(entrance, 'awning'))
       block(entrance, 0, 1.53, 0.22, 2.18, 0.12, 0.65, C.green);
     const sign = label(entrance, 'ENTRANCE / EXIT', 1.85, 0.25, {
       id: 'store:entrance',
@@ -1486,6 +1585,7 @@ export class WorldRenderer {
       border: false,
     });
     sign.object.position.set(0, 1.46, 0.56);
+    sign.object.visible = !this.ap4Opening;
     const left = new Group();
     const right = new Group();
     entrance.add(left, right);

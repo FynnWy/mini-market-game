@@ -163,9 +163,10 @@ export class ReceivingDisplays {
       x: (rack.left + rack.right) / 2,
       y: (rack.top + rack.bottom) / 2,
     });
-    art.box(center.x, 0.12, center.z, width, 0.15, depth, 0x729083);
-    art.box(center.x, 0.38, center.z, width, 0.08, depth, 0x879a8a);
-    art.box(center.x, 0.56, center.z - depth * 0.44, width, 0.39, 0.035, 0x597369);
+    art.box(center.x, 0.12, center.z, width, 0.15, depth, 0x385d54);
+    art.box(center.x, 0.38, center.z, width, 0.08, depth, 0xb9a584);
+    art.box(center.x, 0.56, center.z - depth * 0.44, width, 0.39, 0.035, 0x6a8a7b);
+    art.box(center.x, 0.345, center.z + depth * 0.46, width, 0.048, depth * 0.08, 0x355852);
     for (let x = rack.left + 5; x < rack.right; x += 65) {
       const at = worldPosition({ x, y: (rack.top + rack.bottom) / 2 });
       art.box(at.x, 0.28, at.z, 0.042, 0.47, depth, 0x567566);
@@ -182,6 +183,8 @@ export class ReceivingDisplays {
     crates.box(0, 0.435, 0, 0.55, 0.035, 0.35, 0xad8150);
     for (const x of [-0.265, 0.265]) crates.box(x, 0.475, 0, 0.035, 0.1, 0.34, 0xe7be82);
     crates.box(0, 0.476, 0.165, 0.54, 0.11, 0.035, 0xdbab70);
+    crates.box(0, 0.465, -0.162, 0.52, 0.097, 0.032, 0xbc8856);
+    for (const x of [-0.18, 0, 0.18]) crates.box(x, 0.453, 0.183, 0.083, 0.021, 0.012, 0x96643d);
     root.add(new Mesh(crates.finish(), departmentArtMaterial));
     const items = Array.from({ length: 6 }, (_, index) => {
       const item = createProduce(product);
