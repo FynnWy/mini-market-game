@@ -48,14 +48,17 @@ export type Layout9ModuleId =
   | 'k0f'
   | 'k1r'
   | 'k1b'
+  | 'k1a'
   | 'k1f'
   | 'k2r'
+  | 'k2rw'
   | 'k2b'
   | 'k2f'
   | 'front'
   | 'queue'
   | 'checkouts'
   | 'rBack'
+  | 'backAisle'
   | 'bakery'
   | 'dairy'
   | 'office'
@@ -108,11 +111,32 @@ const COLUMN_WIDTH = 360;
 export const LAYOUT9_RECEIVING = {
   top: 400,
   bottom: 500,
-  racks: { top: 410, bottom: 440 },
+  // 20 deep: 60 stay between the racks and the strip's south wall (from 490), wider than the
+  // player walking along the strip (56 across, LAYOUT9_FIGURES.player).
+  racks: { top: 410, bottom: 430 },
   pickY: 470,
 } as const;
 /** Back half (receiving, back counter, its aisle) and front half (front counter, front aisle). */
-const SPLIT = 810;
+/**
+ * The line between a column's back and front modules. A front module can open without its back
+ * one (a front product listed alone): the wall on this line (790–810) then stands clear of the
+ * front sections (from 814) and of the back aisle's walkers (lane 762, 25 each side).
+ */
+const SPLIT = 800;
+/**
+ * Top of column 1's aisle module (`k1a`, 80 deep). Listing a column-2 back product while column
+ * 1 shows only its front opens column 2's east strip half (18k), its back module (108k) and this
+ * aisle (28.8k): 154.8k, within the 165k step. Where the aisle meets column 2, 60 stay between
+ * its north wall (to 730) and the wall above column 2's closed front (from 790): more than the
+ * player's width (56).
+ */
+const K1_AISLE_TOP = 720;
+/**
+ * Column 2's receiving strip in two halves: the east half (strawberry and jam pallets, the door)
+ * opens with any column-2 product, the west half (carrots and juice) with the front products.
+ * Its wall (410–430) stands 30 from the jam pallet (460): a player (28 each side) still picks.
+ */
+const K2_STRIP_SPLIT = 420;
 const BACK_TOP = 520;
 const FRONT_TOP = 814;
 /** The outer front wall with the entrance and the exits. */
@@ -134,7 +158,16 @@ const FRONT_PRODUCTS: readonly (readonly ProductId[])[] = [
   ['carrot', 'carrotJuice'],
 ];
 /** The back row: bakery (wheat, bread) and dairy (milk, cheese). */
+/**
+ * The products of a column's back half (behind its front aisle): their listing opens the back
+ * module. A front product alone opens only the receiving strip and the front module, so no
+ * single purchase opens a whole column (AP4G-C1 follow-up: every step at most 165k).
+ */
+const BACK_PRODUCTS: readonly (readonly ProductId[])[] = COLUMN_PRODUCTS.map((ids, k) =>
+  ids.filter((id) => !FRONT_PRODUCTS[k].includes(id)),
+);
 const BACK_ROW_PRODUCTS: readonly ProductId[] = ['wheat', 'bread', 'milk', 'cheese'];
+const BAKERY_PRODUCTS: readonly ProductId[] = ['wheat', 'bread'];
 const DAIRY_PRODUCTS: readonly ProductId[] = ['milk', 'cheese'];
 
 /** Section centres of a column's counter, east section first, flush with the column's west wall. */
@@ -152,7 +185,8 @@ function counterCentres(k: number, back: boolean): [Vec2, Vec2] {
 export const LAYOUT9_BACK_ROW = {
   top: 165,
   bottom: 265,
-  racks: { top: 175, bottom: 205 },
+  // As the columns' strips: 60 free between the racks and the south wall (from 255).
+  racks: { top: 175, bottom: 195 },
   pickY: 235,
   /** Bottom of the bakery half (the queue hall begins here) and of the dairy's east part. */
   bakeryBottom: 510,
@@ -229,23 +263,50 @@ export const LAYOUT9_RETURN_POINT: Vec2 = { x: 1280, y: 560 };
 const columnModules = (k: number): Layout9Module[] => {
   const right = LAYOUT9_COLUMNS[k];
   const left = right - COLUMN_WIDTH;
-  const back: Layout9Trigger[] = k === 0 ? ['start'] : [...COLUMN_PRODUCTS[k]];
+  const strip: Layout9Trigger[] = k === 0 ? ['start'] : [...COLUMN_PRODUCTS[k]];
+  const back: Layout9Trigger[] = k === 0 ? ['start'] : [...BACK_PRODUCTS[k]];
   const front: Layout9Trigger[] = k === 0 ? ['start'] : [...FRONT_PRODUCTS[k]];
   const r = LAYOUT9_RECEIVING;
+  // Column 1's back module ends in an aisle of its own that column 2's back products open too:
+  // the way from column 2's back module to the shop floor while column 1 shows only its front.
+  const aisle = k === 1;
   return [
     {
       id: `k${k}r` as Layout9ModuleId,
       kind: 'receiving',
-      rects: [rect(left, right, r.top, r.bottom)],
-      opens: back,
-      racks: rect(left + 10, right - 10, r.racks.top, r.racks.bottom),
+      // The column's pallets. Without the back module (a front product listed alone) the strip
+      // is reached through the neighbouring strip.
+      rects: [rect(k === 2 ? K2_STRIP_SPLIT : left, right, r.top, r.bottom)],
+      opens: strip,
+      racks: rect(k === 2 ? K2_STRIP_SPLIT : left + 10, right - 10, r.racks.top, r.racks.bottom),
     },
+    ...(k === 2
+      ? [
+          {
+            id: 'k2rw' as const,
+            kind: 'receiving' as const,
+            rects: [rect(left, K2_STRIP_SPLIT, r.top, r.bottom)],
+            opens: front,
+            racks: rect(left + 10, K2_STRIP_SPLIT, r.racks.top, r.racks.bottom),
+          },
+        ]
+      : []),
     {
       id: `k${k}b` as Layout9ModuleId,
       kind: 'hall',
-      rects: [rect(left, right, r.bottom, SPLIT)],
+      rects: [rect(left, right, r.bottom, aisle ? K1_AISLE_TOP : SPLIT)],
       opens: back,
     },
+    ...(aisle
+      ? [
+          {
+            id: 'k1a' as const,
+            kind: 'hall' as const,
+            rects: [rect(left, right, K1_AISLE_TOP, SPLIT)],
+            opens: [...back, ...BACK_PRODUCTS[2]],
+          },
+        ]
+      : []),
     {
       id: `k${k}f` as Layout9ModuleId,
       kind: 'hall',
@@ -265,6 +326,8 @@ export const LAYOUT9_OFFICE = {
 const QUEUE_LINE = 730;
 /** Top of the checkout wing (and bottom of the annex). */
 const CHECKOUTS_TOP = 740;
+/** The east edge of the bread section: the back aisle runs from here to the dairy. */
+const BACK_AISLE_LEFT = 1610;
 
 export const LAYOUT9_MODULES: readonly Layout9Module[] = [
   ...columnModules(0),
@@ -305,12 +368,19 @@ export const LAYOUT9_MODULES: readonly Layout9Module[] = [
     opens: BACK_ROW_PRODUCTS,
     racks: rect(1330, 1950, LAYOUT9_BACK_ROW.racks.top, LAYOUT9_BACK_ROW.racks.bottom),
   },
-  // The bakery half holds the back row's receiving door: it also opens if the dairy comes first.
+  // The aisle between the bakery and the dairy holds the back row's receiving door: it opens
+  // with either, so the dairy alone does not open the bakery (AP4G-C1 follow-up).
+  {
+    id: 'backAisle',
+    kind: 'hall',
+    rects: [rect(BACK_AISLE_LEFT, 1680, LAYOUT9_BACK_ROW.bottom, LAYOUT9_BACK_ROW.bakeryBottom)],
+    opens: BACK_ROW_PRODUCTS,
+  },
   {
     id: 'bakery',
     kind: 'hall',
-    rects: [rect(1320, 1680, LAYOUT9_BACK_ROW.bottom, LAYOUT9_BACK_ROW.bakeryBottom)],
-    opens: BACK_ROW_PRODUCTS,
+    rects: [rect(1320, BACK_AISLE_LEFT, LAYOUT9_BACK_ROW.bottom, LAYOUT9_BACK_ROW.bakeryBottom)],
+    opens: BAKERY_PRODUCTS,
   },
   {
     id: 'dairy',
@@ -333,7 +403,8 @@ const receivingDoor = (k: number): Layout9Door => ({
   line: LAYOUT9_RECEIVING.bottom,
   from: LAYOUT9_COLUMNS[k] - 70,
   to: LAYOUT9_COLUMNS[k] - 10,
-  opens: k === 0 ? ['start'] : COLUMN_PRODUCTS[k],
+  // The door leads into the back module: it opens with it.
+  opens: k === 0 ? ['start'] : BACK_PRODUCTS[k],
 });
 export const LAYOUT9_DOORS: readonly Layout9Door[] = [
   {
@@ -936,12 +1007,28 @@ export const LAYOUT9_PADS = {
  * module in the nearest open one. Products not listed here only become available once their
  * module is open.
  */
-export const LAYOUT9_LISTING_GATES: Readonly<Partial<Record<ProductId, Vec2>>> = {
+export const LAYOUT9_LISTING_GATES: Readonly<Partial<Record<ProductId, readonly Vec2[]>>> = {
   // Beside the egg section, clear of the tomato paste's upgrade pad in the back aisle.
-  corn: { x: 1003, y: 890 },
-  strawberry: { x: 640, y: 760 },
-  wheat: { x: 1500, y: 548 },
-  bread: { x: 1500, y: 548 },
+  corn: [{ x: 1003, y: 890 }],
+  // In the nearest open module at column 2's back module: column 2's front (east gap, carrots
+  // listed), else column 1's aisle at the shared wall, else column 1's front (east gap, while
+  // column 1 shows only its front).
+  strawberry: [
+    { x: 560, y: 845 },
+    { x: 640, y: 760 },
+    { x: 920, y: 845 },
+  ],
+  wheat: [{ x: 1500, y: 548 }],
+  bread: [{ x: 1500, y: 548 }],
+};
+/** The first place of a product's listing gate that is open floor now. */
+const listingGate = (state: Layout9State, id: ProductId): Vec2 | undefined => {
+  const places = LAYOUT9_LISTING_GATES[id] ?? [];
+  const open = places.find((p) => {
+    const module = layout9ModuleAt(p);
+    return module !== undefined && layout9ModuleOpen(state, module);
+  });
+  return open ?? places[0];
 };
 /** A listing pad 41 in front of its section once the section's module is open. */
 export const layout9ListingPad = (id: ProductId): Vec2 =>
@@ -972,4 +1059,4 @@ export const layout9ListingPadAt = (state: Layout9State, id: ProductId): Vec2 =>
     ? layout9UpgradePad(id)
     : layout9SectionOpen(state, id) || !LAYOUT9_LISTING_GATES[id]
       ? layout9ListingPad(id)
-      : { ...LAYOUT9_LISTING_GATES[id]! };
+      : { ...listingGate(state, id)! };

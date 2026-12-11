@@ -201,7 +201,7 @@
             "left": 970,
             "right": 1310,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -212,7 +212,7 @@
               "left": 960,
               "right": 1320,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
@@ -227,7 +227,7 @@
             {
               "left": 960,
               "right": 1320,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -258,7 +258,7 @@
             "left": 610,
             "right": 950,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -269,15 +269,32 @@
               "left": 600,
               "right": 960,
               "top": 500,
-              "bottom": 810
+              "bottom": 720
+            }
+          ],
+          "open": false,
+          "opens": [
+            "corn",
+            "grilledCorn"
+          ]
+        },
+        {
+          "id": "k1a",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 600,
+              "right": 960,
+              "top": 720,
+              "bottom": 800
             }
           ],
           "open": false,
           "opens": [
             "corn",
             "grilledCorn",
-            "coffee",
-            "groundCoffee"
+            "strawberry",
+            "jam"
           ]
         },
         {
@@ -287,7 +304,7 @@
             {
               "left": 600,
               "right": 960,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -302,7 +319,7 @@
           "kind": "receiving",
           "rects": [
             {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
@@ -316,10 +333,33 @@
             "carrotJuice"
           ],
           "racks": {
-            "left": 250,
+            "left": 420,
             "right": 590,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
+          }
+        },
+        {
+          "id": "k2rw",
+          "kind": "receiving",
+          "rects": [
+            {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            }
+          ],
+          "open": false,
+          "opens": [
+            "carrot",
+            "carrotJuice"
+          ],
+          "racks": {
+            "left": 250,
+            "right": 420,
+            "top": 410,
+            "bottom": 430
           }
         },
         {
@@ -330,15 +370,13 @@
               "left": 240,
               "right": 600,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": false,
           "opens": [
             "strawberry",
-            "jam",
-            "carrot",
-            "carrotJuice"
+            "jam"
           ]
         },
         {
@@ -348,7 +386,7 @@
             {
               "left": 240,
               "right": 600,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -440,15 +478,15 @@
             "left": 1330,
             "right": 1950,
             "top": 175,
-            "bottom": 205
+            "bottom": 195
           }
         },
         {
-          "id": "bakery",
+          "id": "backAisle",
           "kind": "hall",
           "rects": [
             {
-              "left": 1320,
+              "left": 1610,
               "right": 1680,
               "top": 265,
               "bottom": 510
@@ -460,6 +498,23 @@
             "bread",
             "milk",
             "cheese"
+          ]
+        },
+        {
+          "id": "bakery",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 1320,
+              "right": 1610,
+              "top": 265,
+              "bottom": 510
+            }
+          ],
+          "open": false,
+          "opens": [
+            "wheat",
+            "bread"
           ]
         },
         {
@@ -524,7 +579,7 @@
             "left": 950,
             "right": 970,
             "top": 490,
-            "bottom": 820
+            "bottom": 810
           },
           {
             "left": 1310,
@@ -547,7 +602,7 @@
           {
             "left": 950,
             "right": 970,
-            "top": 800,
+            "top": 790,
             "bottom": 1110
           },
           {
@@ -1338,8 +1393,8 @@
                 }
               ],
               "listingPad": {
-                "x": 640,
-                "y": 760
+                "x": 560,
+                "y": 845
               }
             },
             {
@@ -1915,7 +1970,7 @@
               "left": 970,
               "right": 1310,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
@@ -1931,23 +1986,39 @@
               "left": 610,
               "right": 950,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": false
           },
           {
             "module": "k2r",
             "rect": {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
             },
             "racks": {
-              "left": 250,
+              "left": 420,
               "right": 590,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
+            },
+            "open": false
+          },
+          {
+            "module": "k2rw",
+            "rect": {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            },
+            "racks": {
+              "left": 250,
+              "right": 420,
+              "top": 410,
+              "bottom": 430
             },
             "open": false
           },
@@ -1963,7 +2034,7 @@
               "left": 1330,
               "right": 1950,
               "top": 175,
-              "bottom": 205
+              "bottom": 195
             },
             "open": false
           }
@@ -2079,7 +2150,7 @@
           },
           "open": false,
           "listed": false,
-          "module": "k2r"
+          "module": "k2rw"
         },
         "milk": {
           "pick": {
@@ -2151,7 +2222,7 @@
           },
           "open": false,
           "listed": false,
-          "module": "k2r"
+          "module": "k2rw"
         }
       },
       "checkout": {
@@ -3455,8 +3526,8 @@
           "y": 890
         },
         "strawberryBed": {
-          "x": 640,
-          "y": 760
+          "x": 560,
+          "y": 845
         },
         "wheatField": {
           "x": 1500,
@@ -3566,7 +3637,7 @@
             "left": 970,
             "right": 1310,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -3577,7 +3648,7 @@
               "left": 960,
               "right": 1320,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
@@ -3592,7 +3663,7 @@
             {
               "left": 960,
               "right": 1320,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -3623,7 +3694,7 @@
             "left": 610,
             "right": 950,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -3634,15 +3705,32 @@
               "left": 600,
               "right": 960,
               "top": 500,
-              "bottom": 810
+              "bottom": 720
+            }
+          ],
+          "open": false,
+          "opens": [
+            "corn",
+            "grilledCorn"
+          ]
+        },
+        {
+          "id": "k1a",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 600,
+              "right": 960,
+              "top": 720,
+              "bottom": 800
             }
           ],
           "open": false,
           "opens": [
             "corn",
             "grilledCorn",
-            "coffee",
-            "groundCoffee"
+            "strawberry",
+            "jam"
           ]
         },
         {
@@ -3652,7 +3740,7 @@
             {
               "left": 600,
               "right": 960,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -3667,7 +3755,7 @@
           "kind": "receiving",
           "rects": [
             {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
@@ -3681,10 +3769,33 @@
             "carrotJuice"
           ],
           "racks": {
-            "left": 250,
+            "left": 420,
             "right": 590,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
+          }
+        },
+        {
+          "id": "k2rw",
+          "kind": "receiving",
+          "rects": [
+            {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            }
+          ],
+          "open": false,
+          "opens": [
+            "carrot",
+            "carrotJuice"
+          ],
+          "racks": {
+            "left": 250,
+            "right": 420,
+            "top": 410,
+            "bottom": 430
           }
         },
         {
@@ -3695,15 +3806,13 @@
               "left": 240,
               "right": 600,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": false,
           "opens": [
             "strawberry",
-            "jam",
-            "carrot",
-            "carrotJuice"
+            "jam"
           ]
         },
         {
@@ -3713,7 +3822,7 @@
             {
               "left": 240,
               "right": 600,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -3805,15 +3914,15 @@
             "left": 1330,
             "right": 1950,
             "top": 175,
-            "bottom": 205
+            "bottom": 195
           }
         },
         {
-          "id": "bakery",
+          "id": "backAisle",
           "kind": "hall",
           "rects": [
             {
-              "left": 1320,
+              "left": 1610,
               "right": 1680,
               "top": 265,
               "bottom": 510
@@ -3825,6 +3934,23 @@
             "bread",
             "milk",
             "cheese"
+          ]
+        },
+        {
+          "id": "bakery",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 1320,
+              "right": 1610,
+              "top": 265,
+              "bottom": 510
+            }
+          ],
+          "open": false,
+          "opens": [
+            "wheat",
+            "bread"
           ]
         },
         {
@@ -3889,7 +4015,7 @@
             "left": 950,
             "right": 970,
             "top": 490,
-            "bottom": 820
+            "bottom": 810
           },
           {
             "left": 1310,
@@ -3912,7 +4038,7 @@
           {
             "left": 950,
             "right": 970,
-            "top": 800,
+            "top": 790,
             "bottom": 1110
           },
           {
@@ -4708,8 +4834,8 @@
                 }
               ],
               "listingPad": {
-                "x": 640,
-                "y": 760
+                "x": 560,
+                "y": 845
               }
             },
             {
@@ -5285,7 +5411,7 @@
               "left": 970,
               "right": 1310,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
@@ -5301,23 +5427,39 @@
               "left": 610,
               "right": 950,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": false
           },
           {
             "module": "k2r",
             "rect": {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
             },
             "racks": {
-              "left": 250,
+              "left": 420,
               "right": 590,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
+            },
+            "open": false
+          },
+          {
+            "module": "k2rw",
+            "rect": {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            },
+            "racks": {
+              "left": 250,
+              "right": 420,
+              "top": 410,
+              "bottom": 430
             },
             "open": false
           },
@@ -5333,7 +5475,7 @@
               "left": 1330,
               "right": 1950,
               "top": 175,
-              "bottom": 205
+              "bottom": 195
             },
             "open": false
           }
@@ -5449,7 +5591,7 @@
           },
           "open": false,
           "listed": false,
-          "module": "k2r"
+          "module": "k2rw"
         },
         "milk": {
           "pick": {
@@ -5521,7 +5663,7 @@
           },
           "open": false,
           "listed": false,
-          "module": "k2r"
+          "module": "k2rw"
         }
       },
       "checkout": {
@@ -6825,8 +6967,8 @@
           "y": 890
         },
         "strawberryBed": {
-          "x": 640,
-          "y": 760
+          "x": 560,
+          "y": 845
         },
         "wheatField": {
           "x": 1500,
@@ -6936,7 +7078,7 @@
             "left": 970,
             "right": 1310,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -6947,7 +7089,7 @@
               "left": 960,
               "right": 1320,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
@@ -6962,7 +7104,7 @@
             {
               "left": 960,
               "right": 1320,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -6993,7 +7135,7 @@
             "left": 610,
             "right": 950,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -7004,15 +7146,32 @@
               "left": 600,
               "right": 960,
               "top": 500,
-              "bottom": 810
+              "bottom": 720
+            }
+          ],
+          "open": true,
+          "opens": [
+            "corn",
+            "grilledCorn"
+          ]
+        },
+        {
+          "id": "k1a",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 600,
+              "right": 960,
+              "top": 720,
+              "bottom": 800
             }
           ],
           "open": true,
           "opens": [
             "corn",
             "grilledCorn",
-            "coffee",
-            "groundCoffee"
+            "strawberry",
+            "jam"
           ]
         },
         {
@@ -7022,7 +7181,7 @@
             {
               "left": 600,
               "right": 960,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -7037,7 +7196,7 @@
           "kind": "receiving",
           "rects": [
             {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
@@ -7051,10 +7210,33 @@
             "carrotJuice"
           ],
           "racks": {
-            "left": 250,
+            "left": 420,
             "right": 590,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
+          }
+        },
+        {
+          "id": "k2rw",
+          "kind": "receiving",
+          "rects": [
+            {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            }
+          ],
+          "open": false,
+          "opens": [
+            "carrot",
+            "carrotJuice"
+          ],
+          "racks": {
+            "left": 250,
+            "right": 420,
+            "top": 410,
+            "bottom": 430
           }
         },
         {
@@ -7065,15 +7247,13 @@
               "left": 240,
               "right": 600,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": false,
           "opens": [
             "strawberry",
-            "jam",
-            "carrot",
-            "carrotJuice"
+            "jam"
           ]
         },
         {
@@ -7083,7 +7263,7 @@
             {
               "left": 240,
               "right": 600,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -7175,15 +7355,15 @@
             "left": 1330,
             "right": 1950,
             "top": 175,
-            "bottom": 205
+            "bottom": 195
           }
         },
         {
-          "id": "bakery",
+          "id": "backAisle",
           "kind": "hall",
           "rects": [
             {
-              "left": 1320,
+              "left": 1610,
               "right": 1680,
               "top": 265,
               "bottom": 510
@@ -7195,6 +7375,23 @@
             "bread",
             "milk",
             "cheese"
+          ]
+        },
+        {
+          "id": "bakery",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 1320,
+              "right": 1610,
+              "top": 265,
+              "bottom": 510
+            }
+          ],
+          "open": false,
+          "opens": [
+            "wheat",
+            "bread"
           ]
         },
         {
@@ -7276,20 +7473,26 @@
           {
             "left": 950,
             "right": 970,
-            "top": 800,
+            "top": 790,
             "bottom": 1110
-          },
-          {
-            "left": 590,
-            "right": 970,
-            "top": 800,
-            "bottom": 820
           },
           {
             "left": 590,
             "right": 610,
             "top": 490,
-            "bottom": 820
+            "bottom": 730
+          },
+          {
+            "left": 590,
+            "right": 970,
+            "top": 790,
+            "bottom": 810
+          },
+          {
+            "left": 590,
+            "right": 610,
+            "top": 710,
+            "bottom": 810
           },
           {
             "left": 1330,
@@ -8707,7 +8910,7 @@
               "left": 970,
               "right": 1310,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
@@ -8723,23 +8926,39 @@
               "left": 610,
               "right": 950,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
           {
             "module": "k2r",
             "rect": {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
             },
             "racks": {
-              "left": 250,
+              "left": 420,
               "right": 590,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
+            },
+            "open": false
+          },
+          {
+            "module": "k2rw",
+            "rect": {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            },
+            "racks": {
+              "left": 250,
+              "right": 420,
+              "top": 410,
+              "bottom": 430
             },
             "open": false
           },
@@ -8755,7 +8974,7 @@
               "left": 1330,
               "right": 1950,
               "top": 175,
-              "bottom": 205
+              "bottom": 195
             },
             "open": false
           }
@@ -8871,7 +9090,7 @@
           },
           "open": false,
           "listed": false,
-          "module": "k2r"
+          "module": "k2rw"
         },
         "milk": {
           "pick": {
@@ -8943,7 +9162,7 @@
           },
           "open": false,
           "listed": false,
-          "module": "k2r"
+          "module": "k2rw"
         }
       },
       "checkout": {
@@ -10358,7 +10577,7 @@
             "left": 970,
             "right": 1310,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -10369,7 +10588,7 @@
               "left": 960,
               "right": 1320,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
@@ -10384,7 +10603,7 @@
             {
               "left": 960,
               "right": 1320,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -10415,7 +10634,7 @@
             "left": 610,
             "right": 950,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -10426,15 +10645,32 @@
               "left": 600,
               "right": 960,
               "top": 500,
-              "bottom": 810
+              "bottom": 720
+            }
+          ],
+          "open": true,
+          "opens": [
+            "corn",
+            "grilledCorn"
+          ]
+        },
+        {
+          "id": "k1a",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 600,
+              "right": 960,
+              "top": 720,
+              "bottom": 800
             }
           ],
           "open": true,
           "opens": [
             "corn",
             "grilledCorn",
-            "coffee",
-            "groundCoffee"
+            "strawberry",
+            "jam"
           ]
         },
         {
@@ -10444,7 +10680,7 @@
             {
               "left": 600,
               "right": 960,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -10459,7 +10695,7 @@
           "kind": "receiving",
           "rects": [
             {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
@@ -10473,10 +10709,33 @@
             "carrotJuice"
           ],
           "racks": {
-            "left": 250,
+            "left": 420,
             "right": 590,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
+          }
+        },
+        {
+          "id": "k2rw",
+          "kind": "receiving",
+          "rects": [
+            {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            }
+          ],
+          "open": false,
+          "opens": [
+            "carrot",
+            "carrotJuice"
+          ],
+          "racks": {
+            "left": 250,
+            "right": 420,
+            "top": 410,
+            "bottom": 430
           }
         },
         {
@@ -10487,15 +10746,13 @@
               "left": 240,
               "right": 600,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
           "opens": [
             "strawberry",
-            "jam",
-            "carrot",
-            "carrotJuice"
+            "jam"
           ]
         },
         {
@@ -10505,7 +10762,7 @@
             {
               "left": 240,
               "right": 600,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -10597,15 +10854,15 @@
             "left": 1330,
             "right": 1950,
             "top": 175,
-            "bottom": 205
+            "bottom": 195
           }
         },
         {
-          "id": "bakery",
+          "id": "backAisle",
           "kind": "hall",
           "rects": [
             {
-              "left": 1320,
+              "left": 1610,
               "right": 1680,
               "top": 265,
               "bottom": 510
@@ -10617,6 +10874,23 @@
             "bread",
             "milk",
             "cheese"
+          ]
+        },
+        {
+          "id": "bakery",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 1320,
+              "right": 1610,
+              "top": 265,
+              "bottom": 510
+            }
+          ],
+          "open": false,
+          "opens": [
+            "wheat",
+            "bread"
           ]
         },
         {
@@ -10704,20 +10978,26 @@
           {
             "left": 590,
             "right": 610,
-            "top": 800,
+            "top": 790,
             "bottom": 1110
           },
           {
             "left": 230,
+            "right": 430,
+            "top": 490,
+            "bottom": 510
+          },
+          {
+            "left": 230,
             "right": 610,
-            "top": 800,
-            "bottom": 820
+            "top": 790,
+            "bottom": 810
           },
           {
             "left": 230,
             "right": 250,
             "top": 490,
-            "bottom": 820
+            "bottom": 810
           },
           {
             "left": 1330,
@@ -10774,14 +11054,14 @@
             "bottom": 410
           },
           {
-            "left": 230,
+            "left": 410,
             "right": 610,
             "top": 390,
             "bottom": 410
           },
           {
-            "left": 230,
-            "right": 250,
+            "left": 410,
+            "right": 430,
             "top": 390,
             "bottom": 510
           }
@@ -10812,7 +11092,7 @@
             "bottom": 510
           },
           {
-            "left": 230,
+            "left": 410,
             "right": 530,
             "top": 490,
             "bottom": 510
@@ -12168,7 +12448,7 @@
               "left": 970,
               "right": 1310,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
@@ -12184,25 +12464,41 @@
               "left": 610,
               "right": 950,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
           {
             "module": "k2r",
             "rect": {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
             },
             "racks": {
-              "left": 250,
+              "left": 420,
               "right": 590,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
+          },
+          {
+            "module": "k2rw",
+            "rect": {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            },
+            "racks": {
+              "left": 250,
+              "right": 420,
+              "top": 410,
+              "bottom": 430
+            },
+            "open": false
           },
           {
             "module": "rBack",
@@ -12216,7 +12512,7 @@
               "left": 1330,
               "right": 1950,
               "top": 175,
-              "bottom": 205
+              "bottom": 195
             },
             "open": false
           }
@@ -12330,9 +12626,9 @@
             "x": 400,
             "y": 470
           },
-          "open": true,
+          "open": false,
           "listed": false,
-          "module": "k2r"
+          "module": "k2rw"
         },
         "milk": {
           "pick": {
@@ -12402,9 +12698,9 @@
             "x": 340,
             "y": 470
           },
-          "open": true,
+          "open": false,
           "listed": false,
-          "module": "k2r"
+          "module": "k2rw"
         }
       },
       "checkout": {
@@ -13819,7 +14115,7 @@
             "left": 970,
             "right": 1310,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -13830,7 +14126,7 @@
               "left": 960,
               "right": 1320,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
@@ -13845,7 +14141,7 @@
             {
               "left": 960,
               "right": 1320,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -13876,7 +14172,7 @@
             "left": 610,
             "right": 950,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -13887,15 +14183,32 @@
               "left": 600,
               "right": 960,
               "top": 500,
-              "bottom": 810
+              "bottom": 720
+            }
+          ],
+          "open": true,
+          "opens": [
+            "corn",
+            "grilledCorn"
+          ]
+        },
+        {
+          "id": "k1a",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 600,
+              "right": 960,
+              "top": 720,
+              "bottom": 800
             }
           ],
           "open": true,
           "opens": [
             "corn",
             "grilledCorn",
-            "coffee",
-            "groundCoffee"
+            "strawberry",
+            "jam"
           ]
         },
         {
@@ -13905,7 +14218,7 @@
             {
               "left": 600,
               "right": 960,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -13920,7 +14233,7 @@
           "kind": "receiving",
           "rects": [
             {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
@@ -13934,10 +14247,33 @@
             "carrotJuice"
           ],
           "racks": {
-            "left": 250,
+            "left": 420,
             "right": 590,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
+          }
+        },
+        {
+          "id": "k2rw",
+          "kind": "receiving",
+          "rects": [
+            {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            }
+          ],
+          "open": true,
+          "opens": [
+            "carrot",
+            "carrotJuice"
+          ],
+          "racks": {
+            "left": 250,
+            "right": 420,
+            "top": 410,
+            "bottom": 430
           }
         },
         {
@@ -13948,15 +14284,13 @@
               "left": 240,
               "right": 600,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
           "opens": [
             "strawberry",
-            "jam",
-            "carrot",
-            "carrotJuice"
+            "jam"
           ]
         },
         {
@@ -13966,7 +14300,7 @@
             {
               "left": 240,
               "right": 600,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -14058,15 +14392,15 @@
             "left": 1330,
             "right": 1950,
             "top": 175,
-            "bottom": 205
+            "bottom": 195
           }
         },
         {
-          "id": "bakery",
+          "id": "backAisle",
           "kind": "hall",
           "rects": [
             {
-              "left": 1320,
+              "left": 1610,
               "right": 1680,
               "top": 265,
               "bottom": 510
@@ -14078,6 +14412,23 @@
             "bread",
             "milk",
             "cheese"
+          ]
+        },
+        {
+          "id": "bakery",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 1320,
+              "right": 1610,
+              "top": 265,
+              "bottom": 510
+            }
+          ],
+          "open": true,
+          "opens": [
+            "wheat",
+            "bread"
           ]
         },
         {
@@ -14160,7 +14511,7 @@
             "left": 230,
             "right": 250,
             "top": 490,
-            "bottom": 820
+            "bottom": 810
           },
           {
             "left": 230,
@@ -14171,7 +14522,7 @@
           {
             "left": 230,
             "right": 250,
-            "top": 800,
+            "top": 790,
             "bottom": 1110
           },
           {
@@ -14205,16 +14556,16 @@
             "bottom": 750
           },
           {
-            "left": 1310,
-            "right": 1330,
-            "top": 255,
-            "bottom": 410
-          },
-          {
             "left": 1670,
             "right": 1690,
             "top": 255,
             "bottom": 520
+          },
+          {
+            "left": 1310,
+            "right": 1330,
+            "top": 255,
+            "bottom": 410
           },
           {
             "left": 950,
@@ -14229,8 +14580,14 @@
             "bottom": 410
           },
           {
-            "left": 230,
+            "left": 410,
             "right": 610,
+            "top": 390,
+            "bottom": 410
+          },
+          {
+            "left": 230,
+            "right": 430,
             "top": 390,
             "bottom": 410
           },
@@ -14315,7 +14672,7 @@
             "bottom": 510
           },
           {
-            "left": 230,
+            "left": 410,
             "right": 530,
             "top": 490,
             "bottom": 510
@@ -14323,6 +14680,12 @@
           {
             "left": 590,
             "right": 610,
+            "top": 490,
+            "bottom": 510
+          },
+          {
+            "left": 230,
+            "right": 430,
             "top": 490,
             "bottom": 510
           },
@@ -15739,7 +16102,7 @@
               "left": 970,
               "right": 1310,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
@@ -15755,23 +16118,39 @@
               "left": 610,
               "right": 950,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
           {
             "module": "k2r",
             "rect": {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
             },
             "racks": {
-              "left": 250,
+              "left": 420,
               "right": 590,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
+            },
+            "open": true
+          },
+          {
+            "module": "k2rw",
+            "rect": {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            },
+            "racks": {
+              "left": 250,
+              "right": 420,
+              "top": 410,
+              "bottom": 430
             },
             "open": true
           },
@@ -15787,7 +16166,7 @@
               "left": 1330,
               "right": 1950,
               "top": 175,
-              "bottom": 205
+              "bottom": 195
             },
             "open": true
           }
@@ -15903,7 +16282,7 @@
           },
           "open": true,
           "listed": true,
-          "module": "k2r"
+          "module": "k2rw"
         },
         "milk": {
           "pick": {
@@ -15975,7 +16354,7 @@
           },
           "open": true,
           "listed": true,
-          "module": "k2r"
+          "module": "k2rw"
         }
       },
       "checkout": {
@@ -17390,7 +17769,7 @@
             "left": 970,
             "right": 1310,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -17401,7 +17780,7 @@
               "left": 960,
               "right": 1320,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
@@ -17416,7 +17795,7 @@
             {
               "left": 960,
               "right": 1320,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -17447,7 +17826,7 @@
             "left": 610,
             "right": 950,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
           }
         },
         {
@@ -17458,15 +17837,32 @@
               "left": 600,
               "right": 960,
               "top": 500,
-              "bottom": 810
+              "bottom": 720
+            }
+          ],
+          "open": true,
+          "opens": [
+            "corn",
+            "grilledCorn"
+          ]
+        },
+        {
+          "id": "k1a",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 600,
+              "right": 960,
+              "top": 720,
+              "bottom": 800
             }
           ],
           "open": true,
           "opens": [
             "corn",
             "grilledCorn",
-            "coffee",
-            "groundCoffee"
+            "strawberry",
+            "jam"
           ]
         },
         {
@@ -17476,7 +17872,7 @@
             {
               "left": 600,
               "right": 960,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -17491,7 +17887,7 @@
           "kind": "receiving",
           "rects": [
             {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
@@ -17505,10 +17901,33 @@
             "carrotJuice"
           ],
           "racks": {
-            "left": 250,
+            "left": 420,
             "right": 590,
             "top": 410,
-            "bottom": 440
+            "bottom": 430
+          }
+        },
+        {
+          "id": "k2rw",
+          "kind": "receiving",
+          "rects": [
+            {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            }
+          ],
+          "open": true,
+          "opens": [
+            "carrot",
+            "carrotJuice"
+          ],
+          "racks": {
+            "left": 250,
+            "right": 420,
+            "top": 410,
+            "bottom": 430
           }
         },
         {
@@ -17519,15 +17938,13 @@
               "left": 240,
               "right": 600,
               "top": 500,
-              "bottom": 810
+              "bottom": 800
             }
           ],
           "open": true,
           "opens": [
             "strawberry",
-            "jam",
-            "carrot",
-            "carrotJuice"
+            "jam"
           ]
         },
         {
@@ -17537,7 +17954,7 @@
             {
               "left": 240,
               "right": 600,
-              "top": 810,
+              "top": 800,
               "bottom": 1100
             }
           ],
@@ -17629,15 +18046,15 @@
             "left": 1330,
             "right": 1950,
             "top": 175,
-            "bottom": 205
+            "bottom": 195
           }
         },
         {
-          "id": "bakery",
+          "id": "backAisle",
           "kind": "hall",
           "rects": [
             {
-              "left": 1320,
+              "left": 1610,
               "right": 1680,
               "top": 265,
               "bottom": 510
@@ -17649,6 +18066,23 @@
             "bread",
             "milk",
             "cheese"
+          ]
+        },
+        {
+          "id": "bakery",
+          "kind": "hall",
+          "rects": [
+            {
+              "left": 1320,
+              "right": 1610,
+              "top": 265,
+              "bottom": 510
+            }
+          ],
+          "open": true,
+          "opens": [
+            "wheat",
+            "bread"
           ]
         },
         {
@@ -17731,7 +18165,7 @@
             "left": 230,
             "right": 250,
             "top": 490,
-            "bottom": 820
+            "bottom": 810
           },
           {
             "left": 230,
@@ -17742,7 +18176,7 @@
           {
             "left": 230,
             "right": 250,
-            "top": 800,
+            "top": 790,
             "bottom": 1110
           },
           {
@@ -17800,8 +18234,14 @@
             "bottom": 410
           },
           {
-            "left": 230,
+            "left": 410,
             "right": 610,
+            "top": 390,
+            "bottom": 410
+          },
+          {
+            "left": 230,
+            "right": 430,
             "top": 390,
             "bottom": 410
           },
@@ -17874,7 +18314,7 @@
             "bottom": 510
           },
           {
-            "left": 230,
+            "left": 410,
             "right": 530,
             "top": 490,
             "bottom": 510
@@ -17882,6 +18322,12 @@
           {
             "left": 590,
             "right": 610,
+            "top": 490,
+            "bottom": 510
+          },
+          {
+            "left": 230,
+            "right": 430,
             "top": 490,
             "bottom": 510
           },
@@ -19320,7 +19766,7 @@
               "left": 970,
               "right": 1310,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
@@ -19336,23 +19782,39 @@
               "left": 610,
               "right": 950,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
             },
             "open": true
           },
           {
             "module": "k2r",
             "rect": {
-              "left": 240,
+              "left": 420,
               "right": 600,
               "top": 400,
               "bottom": 500
             },
             "racks": {
-              "left": 250,
+              "left": 420,
               "right": 590,
               "top": 410,
-              "bottom": 440
+              "bottom": 430
+            },
+            "open": true
+          },
+          {
+            "module": "k2rw",
+            "rect": {
+              "left": 240,
+              "right": 420,
+              "top": 400,
+              "bottom": 500
+            },
+            "racks": {
+              "left": 250,
+              "right": 420,
+              "top": 410,
+              "bottom": 430
             },
             "open": true
           },
@@ -19368,7 +19830,7 @@
               "left": 1330,
               "right": 1950,
               "top": 175,
-              "bottom": 205
+              "bottom": 195
             },
             "open": true
           }
@@ -19484,7 +19946,7 @@
           },
           "open": true,
           "listed": true,
-          "module": "k2r"
+          "module": "k2rw"
         },
         "milk": {
           "pick": {
@@ -19556,7 +20018,7 @@
           },
           "open": true,
           "listed": true,
-          "module": "k2r"
+          "module": "k2rw"
         }
       },
       "checkout": {

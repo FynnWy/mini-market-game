@@ -9,6 +9,7 @@
  * `UPDATE_LAYOUT9_FIXTURE=1` rewrites tests/fixtures/ap4gc/layout9-stages.json.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { AP4_PICK_RADIUS } from '../src/game/data/ap4Layout';
 import { dirname } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { ap4UpgradeLimit } from '../src/game/data/ap4Layout';
@@ -445,8 +446,18 @@ function grids(
   };
 }
 
-/** Every target of every walker in this state; `full`: the snake is occupied. */
-function checkReach(state: GameState, g: Grids, full: boolean): string[] {
+/**
+ * Every target of every walker in this state; `full`: the snake is occupied. `reach`: how close
+ * the player must come to a pallet place and to a pad's centre (6 and 5 for a 50-wide figure;
+ * the wider player picks within the pick radius, AP4_PICK_RADIUS, and buys standing on the inner
+ * half of a pad, PURCHASE_PAD.radius).
+ */
+function checkReach(
+  state: GameState,
+  g: Grids,
+  full: boolean,
+  reach: { pick: number; pad: number } = { pick: 6, pad: 5 },
+): string[] {
   const problems: string[] = [];
   const need = (ok: boolean, what: string) => {
     if (!ok) problems.push(what);
@@ -467,7 +478,7 @@ function checkReach(state: GameState, g: Grids, full: boolean): string[] {
   for (const id of state.unlockedProducts) {
     const pick = pickPosition(state, id);
     need(g.staff.reaches(pick, 6), `staff: ${id} pallet`);
-    need(g.manager.reaches(pick, 6), `player: ${id} pallet`);
+    need(g.manager.reaches(pick, reach.pick), `player: ${id} pallet`);
     need(!g.customers.reaches(pick, 30), `shoppers kept out of ${id} pallet`);
   }
   for (let id = 1; id <= 10; id++)
@@ -491,7 +502,8 @@ function checkReach(state: GameState, g: Grids, full: boolean): string[] {
   ];
   for (const apron of aprons)
     need(g.customers.reaches(apron, 4), `shoppers: leave apron ${apron.x}`);
-  for (const pad of padsShown(state)) need(g.manager.reaches(pad.at, 5), `player: pad ${pad.id}`);
+  for (const pad of padsShown(state))
+    need(g.manager.reaches(pad.at, reach.pad), `player: pad ${pad.id}`);
   for (const { id } of CASH_POINTS)
     if (cashPointOpen(state, id)) {
       need(g.manager.reaches(cashPosition(id), 6), `player: cash ${id}`);
@@ -601,6 +613,89 @@ function footprint(at: Vec2, facing: Facing, e: Envelope): Rect {
       };
   }
 }
+/**
+ * The cart poses proposed to AP4G-D for lines and paying (presentation only, the engine keeps its
+ * spots): with every slot and next spot of a full four-lane market occupied, each cart against
+ * every other body and cart, the counters and the solids. Measured, not asserted.
+ */
+function cartPoseProposal(
+  state: GameState,
+  lanes: ReturnType<typeof openCheckoutLanes>,
+  counters: readonly Rect[],
+): string {
+  const s = LAYOUT9_FIGURES.shopper;
+  const c = LAYOUT9_FIGURES.cart;
+  const long = c.front + c.back;
+  type Dir = Vec2;
+  /** f ahead of the feet, l to the figure's left (screen y points south). */
+  const box = (at: Vec2, d: Dir, f0: number, f1: number, l0: number, l1: number): Rect => {
+    const xs = [f0, f1].flatMap((f) => [l0, l1].map((l) => at.x + d.x * f + d.y * l));
+    const ys = [f0, f1].flatMap((f) => [l0, l1].map((l) => at.y + d.y * f - d.x * l));
+    return {
+      left: Math.min(...xs),
+      right: Math.max(...xs),
+      top: Math.min(...ys),
+      bottom: Math.max(...ys),
+    };
+  };
+  const toward = (from: Vec2, to: Vec2): Dir =>
+    Math.abs(to.x - from.x) >= Math.abs(to.y - from.y)
+      ? { x: Math.sign(to.x - from.x), y: 0 }
+      : { x: 0, y: Math.sign(to.y - from.y) };
+  /** Beside the body, parallel to it, on the world side `side` (south or north). */
+  const beside = (at: Vec2, d: Dir, south: boolean) => {
+    const left = d.x !== 0 ? d.x < 0 === south : false;
+    const [l0, l1] = left
+      ? [s.half + 0.5, s.half + 0.5 + 2 * c.half]
+      : [-s.half - 0.5 - 2 * c.half, -s.half - 0.5];
+    return box(at, d, -s.back - 1, -s.back - 1 + long, l0, l1);
+  };
+  /** Turned across in front of the body, where the cart ahead starts. */
+  const across = (at: Vec2, d: Dir) =>
+    box(at, d, -c.back, -c.back + 2 * c.half, -long / 2, long / 2);
+  const slotsAt = slots(state, GAME_CONFIG.customerMax);
+  const figures: Array<{ who: string; zone: string; body: Rect; cart: Rect }> = [];
+  const add = (who: string, zone: string, at: Vec2, d: Dir, cart: Rect) =>
+    figures.push({ who, zone, body: box(at, d, -s.back, s.front, -s.half, s.half), cart });
+  const turns = new Set([5, 10, LAYOUT9_QUEUE.firstBlock]);
+  for (const [i, at] of slotsAt.entries()) {
+    const d = i === 0 ? toward(at, lanes[0].counter) : toward(at, slotsAt[i - 1]);
+    if (i === 0) add('lane 1 pay', 'pay', at, d, beside(at, d, true));
+    else if (i < LAYOUT9_QUEUE.firstBlock) add(`slot ${i}`, 'first block', at, d, across(at, d));
+    else if (d.x === 0 || turns.has(i)) add(`slot ${i}`, 'hall turns', at, d, across(at, d));
+    else add(`slot ${i}`, 'hall rows', at, d, beside(at, d, true));
+  }
+  for (const lane of lanes.slice(1)) {
+    const d = toward(lane.pay, lane.counter);
+    add(`lane ${lane.id} pay`, 'pay', lane.pay, d, beside(lane.pay, d, false));
+    lane.next.forEach((at, i) => {
+      const ahead = toward(at, i === 0 ? lane.pay : lane.next[i - 1]);
+      add(`lane ${lane.id} next ${i}`, 'lane lines', at, ahead, across(at, ahead));
+    });
+  }
+  const solids = layoutSolids(state, 'customers');
+  const clearance = (a: Rect, b: Rect) =>
+    Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+  const zones = new Map<string, { least: number; overlap: string[]; touch: string[] }>();
+  for (const [i, figure] of figures.entries()) {
+    const others = [
+      ...figures.flatMap((other, j) => (j === i ? [] : [other.body, other.cart])),
+      ...counters,
+      ...solids,
+    ];
+    const least = Math.min(...others.map((other) => clearance(figure.cart, other)));
+    const zone = zones.get(figure.zone) ?? { least: Infinity, overlap: [], touch: [] };
+    zone.least = Math.min(zone.least, least);
+    if (least < 0) zone.overlap.push(`${figure.who} ${least.toFixed(1)}`);
+    else if (least < 0.5) zone.touch.push(figure.who);
+    zones.set(figure.zone, zone);
+  }
+  const parts = [...zones].map(
+    ([zone, { least, overlap, touch }]) =>
+      `${zone}: least ${least.toFixed(1)}${touch.length ? `, ${touch.length} touching (0)` : ''}${overlap.length ? `, overlapping: ${overlap.join(', ')}` : ''}`,
+  );
+  return `Cart poses proposed to AP4G-D (full four-lane market, every slot occupied; carts against every body, cart, counter and solid): hall rows beside the shopper on the south side, hall turns and lines across in front, paying beside the shopper away from its line. ${parts.join('; ')}.`;
+}
 /** A shopper and its cart, the cart ahead. */
 const shopperFootprint = (at: Vec2, facing: Facing): Rect[] => [
   footprint(at, facing, LAYOUT9_FIGURES.shopper),
@@ -707,6 +802,33 @@ describe('AP4G-C1 layout 9: stand crowds with the measured figures', () => {
         skeleton(state),
       ).toEqual([]);
   });
+  // AP4G-C1 follow-up: the player's real envelope (LAYOUT9_FIGURES.player, 56 across with arms
+  // and tray) is binding against walls, counters and racks: on empty floor it reaches all of its
+  // own targets (service spots, pallets within the pick radius, return point, the inner half of
+  // every pad, cash, vault) in every building state. The engine has no crowd collision for the
+  // player; where full pockets leave less than 56 is measured (docs/AP4GC_LAYOUT9.md §6).
+  /** The player's half width less the grid's slack, as HALF_FIGURE for a figure of 50. */
+  const PLAYER_HALF = LAYOUT9_FIGURES.player.half - 1.25;
+  const playerProblems = (state: GameState, occupied: readonly Vec2[], crowd: readonly Rect[]) =>
+    checkReach(state, grids(state, occupied, crowd, PLAYER_HALF), occupied.length > 0, {
+      pick: AP4_PICK_RADIUS - 10,
+      pad: PURCHASE_PAD.radius / 2,
+    }).filter((problem) => problem.startsWith('player:'));
+  it(`the player at its real width (56) reaches its targets in all ${REPRESENTATIVES.length} building states`, () => {
+    for (const state of REPRESENTATIVES)
+      expect(playerProblems(state, [], []), skeleton(state)).toEqual([]);
+    if (REPORT) {
+      const crowded = new Map<string, number>();
+      for (const state of REPRESENTATIVES)
+        for (const problem of playerProblems(state, [], crowdRects(state)))
+          crowded.set(problem, (crowded.get(problem) ?? 0) + 1);
+      findings.push(
+        crowded.size
+          ? `The player at its real width (56) past five waiting shoppers with carts at every section (no crowd collision in the engine; visual only): ${[...crowded].map(([problem, count]) => `${problem.replace('player: ', '')} (${count} of ${REPRESENTATIVES.length} states)`).join(', ')} need a narrower passage than 56.`
+          : `The player at its real width (56) passes five waiting shoppers with carts at every section in all ${REPRESENTATIVES.length} building states.`,
+      );
+    }
+  });
   it('checkouts: the counter envelope holds the AP4G-D belt; lines stand clear of counters and cashiers', () => {
     const state = REPRESENTATIVES.find((entry) => openCheckoutLanes(entry).length === 4)!;
     const lanes = openCheckoutLanes(state);
@@ -761,6 +883,7 @@ describe('AP4G-C1 layout 9: stand crowds with the measured figures', () => {
       findings.push(
         `Checkout, measured: slots 0–2 keep ${rectDistance(first[0], counters[0]).toFixed(1)} to lane 1's counter (shopper half width ${LAYOUT9_FIGURES.shopper.half}). A paying shopper faces the belt (renderer): its cart reaches ${(pay.right - counters[0].left).toFixed(1)} into the counter. In line, a cart reaches ${LAYOUT9_FIGURES.cart.front} ahead and a body ${LAYOUT9_FIGURES.shopper.back} behind: ${(LAYOUT9_FIGURES.cart.front + LAYOUT9_FIGURES.shopper.back - GAME_CONFIG.queueSpacing).toFixed(1)} more than the line pitch of ${GAME_CONFIG.queueSpacing}.`,
       );
+      findings.push(cartPoseProposal(state, lanes, counters));
     }
   });
 });
@@ -1249,7 +1372,7 @@ describe('AP4G-C1 layout 9: Plan D acceptance', () => {
     }
   });
 
-  it('every legal next purchase adds at most 165k, but an expansion that opens a whole column', () => {
+  it('every legal next purchase adds at most 165k of floor', () => {
     const index = new Map(SETS.map((p, i) => [purchaseKey(p), i]));
     const floor = STATES.map((state) => {
       const { hall, office } = floorArea(state);
@@ -1279,14 +1402,11 @@ describe('AP4G-C1 layout 9: Plan D acceptance', () => {
           over.set(key, { ...entry, added: Math.max(entry.added, added), count: entry.count + 1 });
         }
       }
-    // Known exceptions (docs/AP4GC_LAYOUT9.md §6): expansions 2, 3 and 4 list coffee, carrots and
-    // milk themselves. A market that has listed nothing else in that column (or row) yet opens it
-    // whole with the expansion: receiving, back and front at once.
-    expect(Object.fromEntries([...over].map(([key, { added }]) => [key, added]))).toEqual({
-      'expansion opening k1r+k1b+k1f': 252_000,
-      'expansion opening k2r+k2b+k2f': 252_000,
-      'expansion opening rBack+bakery+dairy': 228_800,
-    });
+    // AP4G-C1 follow-up: no exceptions. A front product listed alone opens only its column's
+    // strip and front module, column 2's back products open column 1's aisle (k1a) with them,
+    // and the dairy opens the back aisle without the bakery (docs/AP4GC_LAYOUT9.md §6).
+    expect(Object.fromEntries([...over].map(([key, { added }]) => [key, added]))).toEqual({});
+    expect(worst.added).toBeLessThanOrEqual(165_000);
     if (REPORT) {
       findings.push(
         `Every legal next purchase from every one of the ${SETS.length} states (${steps} steps): the largest adds ${Math.round(worst.added / 1000)}k (${worst.what}; expansion|listings|second checkout|office|lanes|carts).`,
