@@ -1,4 +1,3 @@
-import { AP4_PICKS } from '../data/ap4Layout';
 import { cashPointOpen, cashPosition } from '../data/cashPoints';
 import { standBuilt, openCheckoutLanes } from '../data/layout';
 import { palletReserved } from './SupplySystem';
@@ -6,7 +5,7 @@ import { ap1Enabled, departmentServicePosition } from '../data/departments';
 import { officeAt } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { PRODUCTS } from '../data/products';
-import { plotAt, standSpot } from '../data/layout';
+import { pickPosition, playerStockSpot, plotAt } from '../data/layout';
 import { businessMilestones, nextBusinessGoal } from '../data/career';
 import { cartCapacity, upgradeAvailable, upgradeLimit } from '../data/upgrades';
 import { itemCount } from './InventorySystem';
@@ -111,13 +110,16 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
     const carried = valid.find(
       ({ id }) => state.inventory[id] && state.shelves[id] < state.shelfCapacities[id],
     );
-    if (carried) return { position: standSpot(state, carried, 65), label: 'Stock shelf' };
+    if (carried) return { position: playerStockSpot(state, carried), label: 'Stock shelf' };
     const shopper = state.customers.find(
       ({ state: phase, targetProduct }) =>
         phase === 'WAITING_FOR_PRODUCT' && state.shelves[targetProduct] > 0,
     );
     if (shopper)
-      return { position: standSpot(state, shopper.targetProduct, 65), label: `Serve at the stand` };
+      return {
+        position: playerStockSpot(state, shopper.targetProduct),
+        label: `Serve at the stand`,
+      };
     if (itemCount(state.inventory) >= state.inventoryCapacity) return null;
     const supply = state.supply;
     const next = valid.find(
@@ -125,12 +127,14 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
         supply.stock[id] > palletReserved(state, id) &&
         state.shelves[id] < state.shelfCapacities[id],
     );
-    return next ? { position: AP4_PICKS[next.id], label: `Stop briefly to pick up` } : null;
+    return next
+      ? { position: pickPosition(state, next.id), label: `Stop briefly to pick up` }
+      : null;
   }
   if (state.tutorialStep < 2) return { position: plotAt(state, 'tomato', 0), label: 'Tomatoes' };
   if (state.tutorialStep === 2) {
     const item = PRODUCTS.find((p) => state.inventory[p.id] > 0);
-    if (item) return { position: standSpot(state, item, 65), label: 'Stock shelf' };
+    if (item) return { position: playerStockSpot(state, item), label: 'Stock shelf' };
     return { position: plotAt(state, 'tomato', 0), label: 'Harvest' };
   }
   if (
@@ -159,7 +163,7 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
       });
       if (nearby >= 0) return { position: plotAt(state, carried.id, nearby), label: 'Harvest' };
     }
-    if (carried) return { position: standSpot(state, carried, 65), label: 'Stock shelf' };
+    if (carried) return { position: playerStockSpot(state, carried), label: 'Stock shelf' };
     if (itemCount(state.inventory) >= state.inventoryCapacity) return null;
     const crop = PRODUCTS.find(
       (p) =>

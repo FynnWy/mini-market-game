@@ -322,9 +322,10 @@ export interface GameState {
   economyRevision?: number;
   /**
    * 6: Flight Edition and AP1C map. 7: AP1 compact growth map. 8: AP4 compact supermarket
-   * (see data/layout.ts and data/ap4Layout.ts).
+   * (see data/layout.ts and data/ap4Layout.ts). 9: AP4G production geometry (data/layout9.ts),
+   * opt-in engines only until the coordinated switch.
    */
-  layoutVersion: 6 | 7 | 8;
+  layoutVersion: 6 | 7 | 8 | 9;
   money: number;
   inventory: ItemCounts;
   inventoryCapacity: number;

@@ -1,13 +1,23 @@
 import { vaultAuthorized, vaultDoorAt, vaultRestrictedAt, type VaultAccess } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { geometryKey, layoutSolids, supermarketLayout, type WalkAudience } from '../data/layout';
+import {
+  geometryKey,
+  layoutSolids,
+  pocketZones,
+  supermarketLayout,
+  type WalkAudience,
+} from '../data/layout';
 import { ap4DeparturePath, ap4LeaveApron } from '../data/ap4Layout';
 import { crossesRect } from '../data/worldLayout';
 import type { Rect } from '../data/worldLayout';
 import type { CustomerData, GameState, Vec2 } from '../types';
 
 const distance = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
-type Graph = { solids: Rect[]; nodes: Vec2[]; edges: number[][] };
+/**
+ * `solids` decide where a walker may stand; `routing` adds layout 9's pocket zones, which routes
+ * go around (a shopper's own pocket is entered from the aisle, see walkRoute).
+ */
+type Graph = { solids: Rect[]; routing: Rect[]; zones: Rect[]; nodes: Vec2[]; edges: number[][] };
 let topologyKey = '';
 /**
  * One graph per kind of walker: shoppers and staff differ in layout 8 (the receiving room), the
@@ -35,7 +45,9 @@ function graph(state: GameState, access: VaultAccess) {
     ...layoutSolids(state, audience),
     ...(authorized ? [] : [vaultRestrictedAt(state)]),
   ];
-  const nodes = solids
+  const zones = pocketZones(state);
+  const routing = [...solids, ...zones];
+  const nodes = routing
     .flatMap((r) => [
       { x: r.left - 10, y: r.top - 10 },
       { x: r.right + 10, y: r.top - 10 },
@@ -48,16 +60,16 @@ function graph(state: GameState, access: VaultAccess) {
         p.x <= GAME_CONFIG.bounds.right &&
         p.y >= GAME_CONFIG.bounds.top &&
         p.y <= GAME_CONFIG.bounds.bottom &&
-        !solids.some((r) => crossesRect(p, p, r)),
+        !routing.some((r) => crossesRect(p, p, r)),
     );
   const edges = nodes.map(() => [] as number[]);
   for (let a = 0; a < nodes.length; a++)
     for (let b = a + 1; b < nodes.length; b++)
-      if (!solids.some((r) => crossesRect(nodes[a], nodes[b], r))) {
+      if (!routing.some((r) => crossesRect(nodes[a], nodes[b], r))) {
         edges[a].push(b);
         edges[b].push(a);
       }
-  const result = { solids, nodes, edges };
+  const result = { solids, routing, zones, nodes, edges };
   cached.set(cacheKey, result);
   return result;
 }
@@ -118,7 +130,14 @@ export function repairWalk(
     actor.path = walkRoute(state, actor, actor.path.at(-1)!, access);
 }
 
-/** Cached furniture visibility graph. A route is planned only when a destination changes. */
+/** Layout 9: the aisle point straight in front of a pocket zone (16 past the zone). */
+const laneExit = (zone: Rect, at: Vec2): Vec2 => ({ x: at.x, y: zone.bottom + 16 });
+
+/**
+ * Cached furniture visibility graph. A route is planned only when a destination changes.
+ * Layout 9: routes go around the pocket zones; a walker in a pocket first steps straight back
+ * into the aisle, and a walker bound for a pocket arrives from the aisle in front of it.
+ */
 export function walkRoute(
   state: GameState,
   from: Vec2,
@@ -126,7 +145,23 @@ export function walkRoute(
   access: VaultAccess = 'public',
 ): Vec2[] {
   const g = graph(state, access);
-  const clear = (a: Vec2, b: Vec2) => !g.solids.some((r) => crossesRect(a, b, r));
+  const inside = (p: Vec2) => g.zones.find((zone) => crossesRect(p, p, zone));
+  const leaving = inside(from);
+  const arriving = inside(to);
+  if (leaving || arriving) {
+    if (leaving && leaving === arriving) return [{ ...to }];
+    const start = leaving ? laneExit(leaving, from) : from;
+    const end = arriving ? laneExit(arriving, to) : to;
+    const same = start.x === end.x && start.y === end.y;
+    const middle = same ? [] : graphRoute(g, start, end);
+    if (!middle.length && !same) return [];
+    return [...(leaving ? [start] : []), ...middle, ...(arriving ? [{ ...to }] : [])];
+  }
+  return graphRoute(g, from, to);
+}
+
+function graphRoute(g: Graph, from: Vec2, to: Vec2): Vec2[] {
+  const clear = (a: Vec2, b: Vec2) => !g.routing.some((r) => crossesRect(a, b, r));
   if (clear(from, to)) return [{ ...to }];
   const nodes = [...g.nodes, { ...from }, { ...to }];
   const start = nodes.length - 2,
@@ -185,9 +220,9 @@ export function exitRoute(state: GameState, from: Vec2): Vec2[] {
  */
 export function leaveRoute(state: GameState, customer: CustomerData, lane: number | null): Vec2[] {
   if (!supermarketLayout(state) || customer.bay === undefined) return exitRoute(state, customer);
-  const apron = ap4LeaveApron(lane);
+  const apron = ap4LeaveApron(lane, state);
   const inside = walkRoute(state, customer, apron);
-  return [...(inside.length ? inside : [apron]), ...ap4DeparturePath(lane, customer.bay)];
+  return [...(inside.length ? inside : [apron]), ...ap4DeparturePath(lane, customer.bay, state)];
 }
 
 /** Access remains enforced even while an authorized visitor holds the door open. */
@@ -223,8 +258,7 @@ export function secureVaultVisitors(state: GameState): void {
         (p, i) => !vaultAccessAllows(i ? actor.path[i - 1] : actor, p, access, state),
       );
     if (!unsafe) continue;
-    const door = vaultDoorAt(state);
-    if (inside) Object.assign(actor, { x: door.x, y: door.y - 60 });
+    if (inside) Object.assign(actor, { ...vaultDoorAt(state).outside });
     actor.path = destination ? walkRoute(state, actor, destination, access) : [];
   }
 }

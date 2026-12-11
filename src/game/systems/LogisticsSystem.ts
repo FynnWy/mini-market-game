@@ -1,6 +1,13 @@
-import { AP4_PICKS, AP4_RETURN_POINT, ap4PickOpen } from '../data/ap4Layout';
 import { GAME_CONFIG } from '../data/gameConfig';
-import { geometryKey, helperHome, shelfPosition, standSpot } from '../data/layout';
+import {
+  geometryKey,
+  helperHome,
+  pickOpen,
+  pickPosition,
+  shelfPosition,
+  standSpot,
+  trashPosition,
+} from '../data/layout';
 import { PRODUCTS, emptyItems } from '../data/products';
 import type { GameEvent, GameState, ItemCounts, ProductId, Vec2, WorkerData } from '../types';
 import { InventorySystem, itemCount } from './InventorySystem';
@@ -22,7 +29,7 @@ interface Job {
 
 /** Where a worker gives goods of `id` back: its own pallet place, else the return point. */
 const returnPlace = (state: GameState, id: ProductId): Vec2 =>
-  ap4PickOpen(state, id) ? { ...AP4_PICKS[id] } : { ...AP4_RETURN_POINT };
+  pickOpen(state, id) ? pickPosition(state, id) : trashPosition(state);
 
 /**
  * AP4 logistics workers (docs/AP4A_LAYOUT_SUPPLY_CONTRACT.md §5): the existing helpers, with
@@ -110,13 +117,15 @@ export class LogisticsSystem {
   }
 
   private pickJob(worker: WorkerData, id: ProductId): Job | null {
-    if (!this.state.unlockedProducts.includes(id) || !ap4PickOpen(this.state, id)) return null;
+    if (!this.state.unlockedProducts.includes(id) || !pickOpen(this.state, id)) return null;
     const amount = Math.min(
       helperCapacity(this.state),
       this.available(id),
       this.standRoom(id, worker),
     );
-    return amount > 0 ? { task: 'pick', product: id, target: { ...AP4_PICKS[id] }, amount } : null;
+    return amount > 0
+      ? { task: 'pick', product: id, target: pickPosition(this.state, id), amount }
+      : null;
   }
 
   private chooseJob(worker: WorkerData): Job | null {
@@ -257,7 +266,7 @@ export class LogisticsSystem {
       worker.amount = undefined;
       worker.task = 'idle';
       const moved = this.supply.take(product, worker.basket, planned);
-      if (moved) this.handoff(worker, product, 'pick', moved, AP4_PICKS[product]);
+      if (moved) this.handoff(worker, product, 'pick', moved, pickPosition(this.state, product));
     } else if (worker.task === 'stock') {
       const moved = this.inventory.stockFrom(product, worker.basket, worker.basket[product]);
       if (moved) {
@@ -266,7 +275,7 @@ export class LogisticsSystem {
       }
     } else if (worker.task === 'return') {
       const moved = this.supply.giveBack(product, worker.basket);
-      if (moved) this.handoff(worker, product, 'return', moved, AP4_PICKS[product]);
+      if (moved) this.handoff(worker, product, 'return', moved, pickPosition(this.state, product));
     }
     this.idle(worker);
     // Carried goods go straight on: to the stand, or back where they came from.
