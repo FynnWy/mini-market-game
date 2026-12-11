@@ -482,4 +482,13 @@ export interface SaveRepository {
   /** AP4: the AP2 market an AP4 market was copied from, kept as it was for rollback. */
   writeImportSource?(value: string): void;
   readImportSource?(): string | null;
+  /**
+   * AP4G-C3: the byte-exact layout-8 original, copied once before the first layout-9 write
+   * (`<key>.pre-layout9`), and its metadata (`<key>.pre-layout9.meta`). A layout-9 build
+   * without them never migrates (Layout9Migration.preLayout9Storage provides them).
+   */
+  readPreLayout9?(): string | null;
+  writePreLayout9?(value: string): void;
+  readPreLayout9Meta?(): string | null;
+  writePreLayout9Meta?(value: string): void;
 }

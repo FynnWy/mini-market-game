@@ -40,6 +40,7 @@ import { RUSH } from './RushHourSystem';
 import { CUSTOMER_PATIENCE_MS, patienceLimit } from './PatienceSystem';
 import { LAYOUT_VERSION } from '../data/worldLayout';
 import {
+  AP4G_LAYOUT,
   COMPACT_LAYOUT,
   FLIGHT_LAYOUT,
   PARKING_BAYS,
@@ -54,12 +55,26 @@ import { migrateLayout } from './migrateLayout';
 import { createCareer, REGULARS } from '../data/career';
 import { importAp2Market } from './Ap4Import';
 import { validateCareer, workerPriority } from './validateCareer';
+import { cashLedger } from '../data/cashLedger';
+import {
+  layout9MigrationProblems,
+  migrateToLayout9,
+  layout8RollbackProblems,
+  preLayout9Intact,
+  preLayout9Meta,
+  readPreLayout9Meta,
+  rollbackToLayout8,
+  stateDifferences,
+  type PreLayout9Meta,
+} from './Layout9Migration';
 
 /**
  * Which saves a SaveSystem and validateSave accept: Flight/AP1 (versions 1–2), AP2 (3) or
  * AP4 (4).
  */
 export type SaveEconomy = 'flight' | 'ap2' | 'ap4';
+/** The layout of the AP4 saves a build reads and writes: 8, or 9 in a layout-9 build (AP4G-C3). */
+export type Ap4SaveLayout = typeof AP4_LAYOUT | typeof AP4G_LAYOUT;
 /**
  * The AP4 test build's storage key (docs/AP4A_LAYOUT_SUPPLY_CONTRACT.md §7.1), with `.backup`,
  * `.recovery` and `.import-source` beside it. The AP4 test build uses this key exclusively.
@@ -294,18 +309,23 @@ function restoreSupply(value: unknown, state: GameState): void {
  * data, of its own or an older curve revision.
  * Each refuses the other's saves, so no market changes economy silently.
  */
-export function saveMatchesEconomy(value: unknown, economy: SaveEconomy): boolean {
+export function saveMatchesEconomy(
+  value: unknown,
+  economy: SaveEconomy,
+  layout: Ap4SaveLayout = AP4_LAYOUT,
+): boolean {
   const raw = object(value);
   if (economy === 'flight')
     return (
       (raw.version === 1 || raw.version === 2) && raw.economy === undefined && raw.ap2 === undefined
     );
-  // AP4 (version 4) also needs layout 8 and its supply block; the AP2 build refuses it.
+  // AP4 (version 4) also needs the build's layout (8, or 9 for a layout-9 build, AP4G-C3) and
+  // its supply block. Any other layout is refused, never overwritten; the AP2 build refuses AP4.
   const ap4 = economy === 'ap4';
   return (
     raw.version === (ap4 ? 4 : 3) &&
     raw.economy === economy &&
-    (!ap4 || (raw.layoutVersion === AP4_LAYOUT && Object.keys(object(raw.supply)).length > 0)) &&
+    (!ap4 || (raw.layoutVersion === layout && Object.keys(object(raw.supply)).length > 0)) &&
     Object.keys(object(raw.ap2)).length > 0 &&
     typeof raw.economyRevision === 'number' &&
     Number.isSafeInteger(raw.economyRevision) &&
@@ -319,21 +339,26 @@ export function saveMatchesEconomy(value: unknown, economy: SaveEconomy): boolea
  * `economy` 'ap2' only AP2 markets load (saveMatchesEconomy); their department levels are
  * clamped to the current curves and they play on them from now on.
  */
-export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): GameState | null {
+export function validateSave(
+  value: unknown,
+  economy: SaveEconomy = 'flight',
+  layout: Ap4SaveLayout = AP4_LAYOUT,
+): GameState | null {
   const raw = object(value);
-  if (!saveMatchesEconomy(raw, economy)) return null;
+  if (!saveMatchesEconomy(raw, economy, layout)) return null;
   const ap4 = economy === 'ap4';
   const ap2 = economy === 'ap2' || ap4;
   const state = createInitialState(economy);
   // Layout 6 and 7 saves keep their layout here; the engine moves a save to its own layout
-  // once (GameEngine constructor). Older saves are moved onto layout 6 below. AP4 saves are
-  // always on layout 8 (saveMatchesEconomy).
+  // once (GameEngine constructor). Older saves are moved onto layout 6 below. AP4 saves are on
+  // the layout asked for (saveMatchesEconomy): 8, or 9 in a layout-9 build (AP4G-C3).
   const legacyLayout = !(
     raw.layoutVersion === FLIGHT_LAYOUT ||
     raw.layoutVersion === COMPACT_LAYOUT ||
-    (ap4 && raw.layoutVersion === AP4_LAYOUT)
+    (ap4 && raw.layoutVersion === layout)
   );
   if (raw.layoutVersion === COMPACT_LAYOUT) state.layoutVersion = COMPACT_LAYOUT;
+  if (ap4 && layout === AP4G_LAYOUT) state.layoutVersion = AP4G_LAYOUT;
   const upgrades = object(raw.upgrades);
   for (const upgrade of UPGRADES)
     state.upgrades[upgrade.id] = integer(
@@ -774,11 +799,65 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
 
 export type SaveStatus = 'idle' | 'loaded' | 'saved' | 'reset' | 'invalid' | 'unavailable';
 
+/** AP4G-C3: how a SaveSystem is built. */
+export interface SaveSystemOptions {
+  /**
+   * AP4 only: the layout this build reads and writes. 8 (default) is today's AP4 build: it
+   * refuses layout-9 saves without writing over them. 9 is the opt-in layout-9 build: it moves a
+   * layout-8 save to layout 9 once on load (backup first, docs/AP4GC_SAVES.md) and writes only
+   * layout 9. Run it with an engine on `{ economy: 'ap4', layout: 9 }`.
+   */
+  layout?: Ap4SaveLayout;
+  /** Tests only: replaces the 8 → 9 move, to show that a failed validation blocks it. */
+  migrate?: (state: GameState) => GameState;
+}
+
+/** AP4G-C3: what the last load of a layout-9 build did with a layout-8 save. */
+export interface Layout9MigrationReport {
+  /** `migrated`: backup verified, the layout-9 market is open and saves. `blocked`: nothing
+   * was written; the original stays untouched and this session does not save. */
+  status: 'migrated' | 'blocked';
+  /** The annex was granted free, a purchased one kept, or the market does not own one. */
+  annex: 'grant' | 'kept' | 'none';
+  /** The byte-exact original: copied now, copied before (kept), failed, or not reached. */
+  backup: 'written' | 'kept' | 'failed' | 'not-attempted';
+  /** Why the migration was blocked (empty when migrated). */
+  problems: string[];
+}
+
+/** AP4G-C3: the result of `rollbackLayout9`. */
+export type Layout9RollbackResult =
+  | { ok: true; refund: number }
+  | { ok: false; refund: 0; reason: 'not-layout9' | 'invalid' | 'storage'; problems?: string[] };
+
+/** AP4G-C3: the result of `restorePreLayout9`. */
+export type PreLayout9RestoreResult =
+  { ok: true } | { ok: false; reason: 'unconfirmed' | 'missing' | 'damaged' | 'storage' };
+
+/** The notice for a market that is open but not saved (already translated, export offered). */
+const UNSAVED =
+  'Storage is unavailable. Your current game is still open; download a backup before closing it.';
+
+const parse = (text: string): unknown => {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+};
+
 export class SaveSystem {
   lastError: string | null = null;
   lastWarning: string | null = null;
   status: SaveStatus = 'idle';
+  /** AP4G-C3: the 8 → 9 move of the last load in a layout-9 build, or null (none needed). */
+  migration: Layout9MigrationReport | null = null;
+  /** AP4 saves: 8, or 9 in the opt-in layout-9 build (SaveSystemOptions.layout). */
+  readonly layout: Ap4SaveLayout;
   private protectOriginal = false;
+  /** Layout-9 build: the stored market needs no pre-layout-9 copy before the next write. */
+  private originalSecured = false;
+  private readonly migrate: (state: GameState) => GameState;
   /**
    * `economy` 'ap2' makes an AP2 save system: it loads, imports and starts only AP2 markets
    * and refuses Flight/AP1 saves without touching them; the default refuses AP2 saves.
@@ -786,22 +865,44 @@ export class SaveSystem {
   constructor(
     private readonly repository: SaveRepository,
     private readonly economy: SaveEconomy = 'flight',
-  ) {}
+    options: SaveSystemOptions = {},
+  ) {
+    this.layout = economy === 'ap4' && options.layout === AP4G_LAYOUT ? AP4G_LAYOUT : AP4_LAYOUT;
+    this.migrate = options.migrate ?? migrateToLayout9;
+  }
+
+  private get layout9(): boolean {
+    return this.layout === AP4G_LAYOUT;
+  }
+
+  /** A new market of this build (a layout-9 build starts on layout 9). */
+  private fresh(): GameState {
+    const state = createInitialState(this.economy);
+    return this.layout9 ? migrateToLayout9(state) : state;
+  }
 
   load(): GameState {
+    this.migration = null;
+    this.originalSecured = false;
     try {
       const stored = this.repository.read();
       if (!stored) {
         this.protectOriginal = false;
+        this.originalSecured = true;
         this.status = 'idle';
         this.lastError = null;
-        return createInitialState(this.economy);
+        return this.fresh();
       }
-      const state = validateSave(JSON.parse(stored) as unknown, this.economy);
+      const raw = JSON.parse(stored) as unknown;
+      // Layout-9 build: a layout-8 AP4 market moves to layout 9 here, once (AP4G-C3).
+      if (this.layout9 && saveMatchesEconomy(raw, 'ap4', AP4_LAYOUT))
+        return this.migrateStored(stored, raw);
+      const state = validateSave(raw, this.economy, this.layout);
       if (!state)
         throw new Error('This save uses an unsupported version. A fresh market is ready.');
       this.status = 'loaded';
       this.protectOriginal = false;
+      this.originalSecured = true;
       this.lastError = null;
       return state;
     } catch (error) {
@@ -813,8 +914,137 @@ export class SaveSystem {
           : 'unavailable';
       this.lastError =
         error instanceof Error ? error.message : 'The saved market could not be read.';
-      return createInitialState(this.economy);
+      return this.fresh();
     }
+  }
+
+  /**
+   * AP4G-C3 (contract §4): a layout-8 market opened by a layout-9 build. The move is validated
+   * first (every balance, holder, good, level and total equal; only the annex grant and
+   * position repair differ; the result reloads as it is), then the stored text is copied
+   * byte-exact to `.pre-layout9` with its metadata and read back. Only then is the layout-9
+   * market returned for saving. If anything fails, nothing is written: the original stays,
+   * this session does not save (UNSAVED, export stays offered) and `migration` says why.
+   */
+  private migrateStored(stored: string, raw: unknown): GameState {
+    const before = validateSave(raw, 'ap4', AP4_LAYOUT);
+    if (!before) throw new Error('This save uses an unsupported version. A fresh market is ready.');
+    const { state, problems } = this.toLayout9(before);
+    const annex = before.officeAnnex ? 'kept' : state?.officeAnnex ? 'grant' : 'none';
+    if (!state || problems.length) {
+      this.blockMigration({ status: 'blocked', annex, backup: 'not-attempted', problems });
+      return before;
+    }
+    let backup: 'written' | 'kept';
+    try {
+      backup = this.secureOriginal(stored, before);
+    } catch (error) {
+      this.blockMigration({
+        status: 'blocked',
+        annex,
+        backup: 'failed',
+        problems: [error instanceof Error ? error.message : 'backup failed'],
+      });
+      return state;
+    }
+    this.migration = { status: 'migrated', annex, backup, problems: [] };
+    this.status = 'loaded';
+    this.protectOriginal = false;
+    this.originalSecured = true;
+    this.lastError = null;
+    return state;
+  }
+
+  private blockMigration(report: Layout9MigrationReport): void {
+    this.migration = report;
+    this.protectOriginal = true;
+    this.status = 'unavailable';
+    this.lastError = UNSAVED;
+  }
+
+  /**
+   * A layout-8 AP4 market on layout 9, as it reloads from storage, and every problem found:
+   * the move's own check (layout9MigrationProblems) and the round trip through validateSave.
+   */
+  private toLayout9(before: GameState): { state: GameState | null; problems: string[] } {
+    try {
+      const after = this.migrate(before);
+      const problems = layout9MigrationProblems(before, after);
+      const reloaded = validateSave(
+        JSON.parse(JSON.stringify(after)) as unknown,
+        'ap4',
+        AP4G_LAYOUT,
+      );
+      if (!reloaded) return { state: null, problems: [...problems, 'does not reload on layout 9'] };
+      problems.push(...stateDifferences(after, reloaded).map((entry) => `reload: ${entry}`));
+      if (JSON.stringify(reloaded.officeAnnex) !== JSON.stringify(after.officeAnnex))
+        problems.push('reload: officeAnnex changed');
+      if (JSON.stringify(cashLedger(reloaded)) !== JSON.stringify(cashLedger(after)))
+        problems.push('reload: cash ledger changed');
+      return { state: reloaded, problems };
+    } catch (error) {
+      return { state: null, problems: [error instanceof Error ? error.message : 'move failed'] };
+    }
+  }
+
+  /**
+   * The byte-exact copy of a layout-8 original before the first layout-9 write over it. The
+   * first time, `previous` is written to `.pre-layout9` with its metadata and both are read
+   * back. An intact copy is never written again: if it holds another text (an earlier move,
+   * rolled back), `previous` goes to the recovery copy instead, also read back. Throws (and has
+   * written no layout-9 text) when the storage cannot hold or return the copy.
+   */
+  private secureOriginal(previous: string, state: GameState): 'written' | 'kept' {
+    const repo = this.repository;
+    if (
+      !repo.readPreLayout9 ||
+      !repo.writePreLayout9 ||
+      !repo.readPreLayout9Meta ||
+      !repo.writePreLayout9Meta
+    )
+      throw new Error('This storage keeps no pre-layout-9 copy.');
+    const existing = repo.readPreLayout9();
+    const verify = (text: string) => {
+      const stored = repo.readPreLayout9!();
+      if (
+        stored !== text ||
+        !preLayout9Intact(stored, readPreLayout9Meta(repo.readPreLayout9Meta!()))
+      )
+        throw new Error('The pre-layout-9 copy could not be verified.');
+    };
+    if (existing === null) {
+      repo.writePreLayout9(previous);
+      repo.writePreLayout9Meta(JSON.stringify(preLayout9Meta(previous, state)));
+      verify(previous);
+      return 'written';
+    }
+    if (!preLayout9Intact(existing, readPreLayout9Meta(repo.readPreLayout9Meta()))) {
+      // A copy without valid metadata is kept; only its metadata is completed, and only if it
+      // is exactly the text being replaced.
+      if (existing !== previous) throw new Error('The pre-layout-9 copy is damaged.');
+      repo.writePreLayout9Meta(JSON.stringify(preLayout9Meta(previous, state)));
+      verify(previous);
+      return 'kept';
+    }
+    if (existing !== previous) {
+      if (!repo.backupRecovery || !repo.readRecovery)
+        throw new Error('This storage keeps no recovery copy.');
+      repo.backupRecovery(previous);
+      if (repo.readRecovery() !== previous)
+        throw new Error('The recovery copy could not be verified.');
+    }
+    return 'kept';
+  }
+
+  /**
+   * Layout-9 build: before writing a layout-9 market over `previous`, make sure a layout-8
+   * original has its copy (an import or a restore can replace a market that was never opened).
+   */
+  private beforeLayout9Write(previous: string | null): void {
+    if (!this.layout9 || this.originalSecured || !previous) return;
+    const raw = parse(previous);
+    if (saveMatchesEconomy(raw, 'ap4', AP4_LAYOUT))
+      this.secureOriginal(previous, validateSave(raw, 'ap4', AP4_LAYOUT) ?? this.fresh());
   }
 
   /**
@@ -824,7 +1054,7 @@ export class SaveSystem {
    */
   save(state: GameState): boolean {
     if (this.protectOriginal) return false;
-    if (!saveMatchesEconomy(state, this.economy)) {
+    if (!saveMatchesEconomy(state, this.economy, this.layout)) {
       this.status = 'invalid';
       this.lastError =
         this.economy === 'ap4'
@@ -837,6 +1067,7 @@ export class SaveSystem {
     try {
       const previous = this.repository.read();
       this.lastWarning = null;
+      this.beforeLayout9Write(previous);
       if (previous && this.repository.backup) {
         try {
           this.repository.backup(previous);
@@ -846,6 +1077,7 @@ export class SaveSystem {
         }
       }
       this.repository.write(JSON.stringify(state));
+      this.originalSecured = true;
       this.status = 'saved';
       this.lastError = null;
       return true;
@@ -908,11 +1140,19 @@ export class SaveSystem {
     )
       throw new Error('This is not a complete KurdMart backup. Your market has not changed.');
     // AP4: an AP2 backup is copied into a new AP4 market (explicit import, contract §7.2); its
-    // conversion summary is in `supply.conversion` for the confirmation.
-    const result =
+    // conversion summary is in `supply.conversion` for the confirmation. A layout-9 build moves
+    // an imported AP2 market and a layout-8 AP4 backup onto layout 9 (AP4G-C3).
+    let result =
       this.economy === 'ap4' && saveMatchesEconomy(candidate, 'ap2')
         ? importAp2Market(candidate)
-        : validateSave(candidate, this.economy);
+        : (validateSave(candidate, this.economy, this.layout) ??
+          (this.layout9 ? validateSave(candidate, 'ap4', AP4_LAYOUT) : null));
+    if (result && this.layout9 && result.layoutVersion === AP4_LAYOUT) {
+      const moved = this.toLayout9(result);
+      if (!moved.state || moved.problems.length)
+        throw new Error('This backup version is not supported. Your market has not changed.');
+      result = moved.state;
+    }
     if (!result)
       throw new Error(
         this.economy !== 'flight' && saveMatchesEconomy(candidate, 'flight')
@@ -947,8 +1187,15 @@ export class SaveSystem {
     }
     try {
       const text = source.read();
-      const state = text ? importAp2Market(JSON.parse(text) as unknown) : null;
+      let state = text ? importAp2Market(JSON.parse(text) as unknown) : null;
       if (!text || !state) throw new Error('There is no department market to copy.');
+      // A layout-9 build: the explicit import lands on layout 9 (contract §4, AP4G-C3).
+      if (this.layout9) {
+        const moved = this.toLayout9(state);
+        if (!moved.state || moved.problems.length)
+          throw new Error('The department market could not be copied.');
+        state = moved.state;
+      }
       this.replaceWith(state, text);
       return state;
     } catch (error) {
@@ -979,6 +1226,7 @@ export class SaveSystem {
   /** Writes a whole new market, keeping the one it replaces as the recovery copy. */
   private replaceWith(state: GameState, importSource: string | null): void {
     const previous = this.repository.read();
+    this.beforeLayout9Write(previous);
     if (previous && !this.protectOriginal) {
       // Keep pre-import recovery separate from rolling autosave backups.
       if (this.repository.backupRecovery) this.repository.backupRecovery(previous);
@@ -986,9 +1234,122 @@ export class SaveSystem {
     }
     if (importSource !== null) this.repository.writeImportSource?.(importSource);
     this.repository.write(JSON.stringify(state));
+    this.originalSecured = true;
     this.protectOriginal = false;
     this.status = 'saved';
     this.lastError = null;
+  }
+
+  /**
+   * AP4G-C3 (contract §4): move the stored layout-9 market back to layout 8, for the layout-8
+   * build. Only on an explicit call, never automatically. A purchased annex is refunded into
+   * the balance with exactly what was paid; a granted one refunds nothing. Everything else is
+   * validated equal (layout8RollbackProblems) and must reload on layout 8 before anything is
+   * written. The layout-9 text is kept as the recovery copy (read back) before the main save is
+   * replaced. A stored market that is not on layout 9 is left alone: a second rollback, or one
+   * after a reload, finds layout 8 and refunds nothing. This SaveSystem writes nothing more
+   * until the next `load()`, so the open layout-9 game cannot save over the rollback.
+   */
+  rollbackLayout9(): Layout9RollbackResult {
+    const refused = (
+      reason: 'not-layout9' | 'invalid' | 'storage',
+      problems?: string[],
+    ): Layout9RollbackResult => ({
+      ok: false,
+      refund: 0,
+      reason,
+      ...(problems ? { problems } : {}),
+    });
+    if (this.economy !== 'ap4') return refused('not-layout9');
+    let stored: string | null;
+    try {
+      stored = this.repository.read();
+    } catch {
+      return refused('storage');
+    }
+    const raw = stored ? parse(stored) : null;
+    if (!stored || !saveMatchesEconomy(raw, 'ap4', AP4G_LAYOUT)) return refused('not-layout9');
+    const before = validateSave(raw, 'ap4', AP4G_LAYOUT);
+    if (!before) return refused('invalid');
+    let rolled: { state: GameState; refund: number };
+    try {
+      rolled = rollbackToLayout8(before);
+    } catch (error) {
+      return refused('invalid', [error instanceof Error ? error.message : 'rollback failed']);
+    }
+    const problems = layout8RollbackProblems(before, rolled.state, rolled.refund);
+    const reloaded = validateSave(
+      JSON.parse(JSON.stringify(rolled.state)) as unknown,
+      'ap4',
+      AP4_LAYOUT,
+    );
+    if (!reloaded) problems.push('does not reload on layout 8');
+    else {
+      problems.push(...stateDifferences(rolled.state, reloaded).map((entry) => `reload: ${entry}`));
+      if (JSON.stringify(cashLedger(reloaded)) !== JSON.stringify(cashLedger(rolled.state)))
+        problems.push('reload: cash ledger changed');
+    }
+    if (!reloaded || problems.length) return refused('invalid', problems);
+    try {
+      const repo = this.repository;
+      if (!repo.backupRecovery || !repo.readRecovery) return refused('storage');
+      repo.backupRecovery(stored);
+      if (repo.readRecovery() !== stored) return refused('storage');
+      const text = JSON.stringify(reloaded);
+      repo.write(text);
+      if (repo.read() !== text) return refused('storage');
+    } catch {
+      return refused('storage');
+    }
+    this.protectOriginal = true;
+    this.status = 'saved';
+    this.lastError = null;
+    return { ok: true, refund: rolled.refund };
+  }
+
+  /** AP4G-C3: the pre-layout-9 original's metadata (for the restore warning), or null. */
+  preLayout9Backup(): { meta: PreLayout9Meta | null; intact: boolean } | null {
+    try {
+      const text = this.repository.readPreLayout9?.() ?? null;
+      if (text === null) return null;
+      const meta = readPreLayout9Meta(this.repository.readPreLayout9Meta?.());
+      return { meta, intact: preLayout9Intact(text, meta) };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * AP4G-C3 (contract §4): put the byte-exact pre-layout-9 original back as the main save. Only
+   * with `confirmed === true`, after the player was warned that progress since the update is
+   * lost (preLayout9Backup gives what the copy holds). The market it replaces is kept as the
+   * recovery copy first (read back); the original copy stays. Nothing is written when the copy
+   * is missing or does not match its metadata. This SaveSystem writes nothing more until the
+   * next `load()`.
+   */
+  restorePreLayout9(confirmed: boolean): PreLayout9RestoreResult {
+    if (confirmed !== true) return { ok: false, reason: 'unconfirmed' };
+    const repo = this.repository;
+    try {
+      const original = repo.readPreLayout9?.() ?? null;
+      if (original === null) return { ok: false, reason: 'missing' };
+      if (!preLayout9Intact(original, readPreLayout9Meta(repo.readPreLayout9Meta?.())))
+        return { ok: false, reason: 'damaged' };
+      const current = repo.read();
+      if (current !== null && current !== original) {
+        if (!repo.backupRecovery || !repo.readRecovery) return { ok: false, reason: 'storage' };
+        repo.backupRecovery(current);
+        if (repo.readRecovery() !== current) return { ok: false, reason: 'storage' };
+      }
+      repo.write(original);
+      if (repo.read() !== original) return { ok: false, reason: 'storage' };
+    } catch {
+      return { ok: false, reason: 'storage' };
+    }
+    this.protectOriginal = true;
+    this.status = 'saved';
+    this.lastError = null;
+    return { ok: true };
   }
 
   previousBackup(): string | null {
