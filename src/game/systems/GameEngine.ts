@@ -36,7 +36,7 @@ import { EconomySystem } from './EconomySystem';
 import { FarmingSystem } from './FarmingSystem';
 import { InventorySystem } from './InventorySystem';
 import { createInitialState } from './SaveSystem';
-import { UpgradeSystem } from './UpgradeSystem';
+import { UpgradeSystem, type OfficePurchaseResult } from './UpgradeSystem';
 import { MachineSystem } from './MachineSystem';
 import { WorkerSystem } from './WorkerSystem';
 import { ProgressionSystem } from './ProgressionSystem';
@@ -48,7 +48,8 @@ import { PatienceSystem } from './PatienceSystem';
 import { DemandMonitor } from './DemandMonitor';
 import type { DemandView, ParkingView } from '../data/demandEconomy';
 import { CareerSystem } from './CareerSystem';
-import { PurchasePadSystem } from './PurchasePadSystem';
+import { PurchasePadSystem, type OfficeOfferView } from './PurchasePadSystem';
+import { cashLedger, type CashLedgerView } from '../data/cashLedger';
 import { DepartmentSystem } from './DepartmentSystem';
 import type {
   DepartmentCommandResult,
@@ -202,7 +203,11 @@ export class GameEngine {
     this.office = new OfficeSystem(state, emit);
     this.driveThrough = new DriveThroughSystem(state, this.inventory, this.economy, emit);
     this.cashCollection = new CashCollectionSystem(state, this.economy, emit);
-    this.pads = new PurchasePadSystem(state, (id, at) => this.purchaseUpgrade(id, at));
+    this.pads = new PurchasePadSystem(
+      state,
+      (id, at) => this.purchaseUpgrade(id, at),
+      (at) => this.purchaseOffice(at).ok,
+    );
     this.departments = new DepartmentSystem(state, this.inventory, this.economy, emit);
     this.supply = new SupplySystem(state, this.inventory, emit);
     this.logistics = new LogisticsSystem(state, this.inventory, this.supply, emit);
@@ -222,11 +227,43 @@ export class GameEngine {
 
   purchaseUpgrade(id: UpgradeId, at?: Vec2): boolean {
     const purchased = this.upgrades.purchase(id, at);
+    if (purchased) this.afterBuild(id);
+    return purchased;
+  }
+  /**
+   * AP4G-C2: buys the office annex of an AP4 market on layout 9 (contract §3). `quote` is the
+   * price the caller showed (`getOfficeOffer().price`): the purchase happens only at that price.
+   * The annex's walls appear at once; anyone standing in them steps aside.
+   */
+  purchaseOffice(at?: Vec2, quote?: number): OfficePurchaseResult {
+    const result = this.upgrades.purchaseOffice(at, quote);
+    if (result.ok) this.afterBuild(null);
+    return result;
+  }
+  /**
+   * AP4G-C2: the office annex for sale, read-only: price now (2.5 income minutes at the player's
+   * level), the gate still missing, the pad and its hold. Null while the market cannot buy one
+   * (not an AP4 market on layout 9, or the annex is owned); `visible` is false before expansion 3.
+   */
+  getOfficeOffer(): OfficeOfferView | null {
+    return this.pads.officeView();
+  }
+  /**
+   * AP4G-C2: every holder of the market's money (balance, cash piles, the accountant's bag, the
+   * vault, a running thief) and their sum. Read-only, for the cash feedback and for tests: the
+   * sum changes only by sales and purchases (and a thief's escape).
+   */
+  getCashLedger(): CashLedgerView {
+    return cashLedger(this.state);
+  }
+  /** New walls of a purchase: the player and every walker step out of them. */
+  private afterBuild(id: UpgradeId | null): void {
     // Management can construct a processor where the player is standing.
     // Place them at its loading side instead of trapping them inside new collision geometry.
-    if (purchased && !this.canWalk(this.state.player)) {
+    if (!this.canWalk(this.state.player)) {
       // AP4 builds no processors: its unlock ids list a product at the stand.
-      const machine = !this.state.supply && MACHINES.find((entry) => entry.upgrade === id);
+      const machine =
+        id !== null && !this.state.supply && MACHINES.find((entry) => entry.upgrade === id);
       const loadingSide = machine && machineLoadingSpot(this.state, machine);
       // Layout 7: a zone's new wall or stand moves the player one step aside, not to the start.
       const aside = compactLayout(this.state)
@@ -237,7 +274,7 @@ export class GameEngine {
           ? loadingSide
           : (aside ?? { ...GAME_CONFIG.playerStart });
     }
-    if (purchased) {
+    {
       const { customers, workers, security } = this.state;
       for (const actor of [
         ...customers,
@@ -250,7 +287,6 @@ export class GameEngine {
       for (const worker of workers) repairWalk(this.state, worker, 'staff');
       repairWalk(this.state, this.state.office.accountant, 'accountant');
     }
-    return purchased;
   }
   /**
    * Read-only department views for the UI (contract v2). AP1: the tomato stand; AP2: every

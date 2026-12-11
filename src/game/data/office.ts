@@ -171,7 +171,7 @@ export interface VaultDoor {
 }
 /** The office geometry needs the purchases in layout 9 (the annex exists only once owned). */
 export type OfficeLayoutState = Pick<GameState, 'layoutVersion'> &
-  Partial<Pick<GameState, 'upgrades' | 'unlockedProducts'>>;
+  Partial<Pick<GameState, 'upgrades' | 'unlockedProducts' | 'officeAnnex'>>;
 
 /**
  * The office in a layout. Layout 8 (AP4) moves the whole office east with the hall's west wall
@@ -281,11 +281,14 @@ function layout9Office(owned: boolean, walls: readonly Rect[]): OfficeLayout {
 const OFFICE_LAYOUTS = { flight: officeLayout(0), ap4: officeLayout(AP4_OFFICE_SHIFT) };
 const officeLayoutOf = (state: OfficeLayoutState): OfficeLayout => {
   if (state.layoutVersion === LAYOUT9) {
-    const owned = state.upgrades !== undefined && layout9OfficeOwned({ upgrades: state.upgrades });
+    const owned =
+      state.upgrades !== undefined &&
+      layout9OfficeOwned({ upgrades: state.upgrades, officeAnnex: state.officeAnnex });
     if (!owned || !state.unlockedProducts) return layout9Office(owned, []);
     const walls = layout9Walls({
       upgrades: state.upgrades!,
       unlockedProducts: state.unlockedProducts,
+      officeAnnex: state.officeAnnex,
     });
     return layout9Office(true, [...walls.office, ...walls.vault]);
   }

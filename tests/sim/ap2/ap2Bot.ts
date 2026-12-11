@@ -24,11 +24,16 @@ import {
 import type { DemandStage } from '../../../src/game/data/demandEconomy';
 import type { DepartmentId, DepartmentUpgrade } from '../../../src/game/data/departments';
 import { GAME_CONFIG } from '../../../src/game/data/gameConfig';
-import { farmSpot, machineSpot, standSpot, trashPosition } from '../../../src/game/data/layout';
+import {
+  farmSpot,
+  machineSpot,
+  pickPosition,
+  standSpot,
+  trashPosition,
+} from '../../../src/game/data/layout';
 import { AP2_MILESTONES } from '../../../src/game/data/laterGoals';
 import { MACHINES } from '../../../src/game/data/machines';
 import { officeAt } from '../../../src/game/data/office';
-import { AP4_PICKS } from '../../../src/game/data/ap4Layout';
 import { palletReserved } from '../../../src/game/systems/SupplySystem';
 import { PRODUCTS, plotCount } from '../../../src/game/data/products';
 import {
@@ -303,7 +308,8 @@ export function playAp2Market({
     if (!carried && !roomLeft) return trashPosition(state);
     if (!carried) harvesting = true;
     if ((!crop && !output && !pallet) || !roomLeft) harvesting = false;
-    if (harvesting && pallet) return AP4_PICKS[pallet];
+    // The layout's own pallet place (layout 8 or 9).
+    if (harvesting && pallet) return pickPosition(state, pallet);
     if (harvesting && output) return machineSpot(state, output);
     if (harvesting && crop) {
       const plot = state.farms[crop.id].plots.findIndex((entry) => entry.ready > 0);

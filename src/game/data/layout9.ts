@@ -27,7 +27,8 @@ import type { GameState, ProductId, Vec2 } from '../types';
 export const LAYOUT9 = 9 as const;
 
 /** The purchases layout 9 reads. */
-export type Layout9State = Pick<GameState, 'upgrades' | 'unlockedProducts'>;
+export type Layout9State = Pick<GameState, 'upgrades' | 'unlockedProducts'> &
+  Partial<Pick<GameState, 'officeAnnex'>>;
 
 /** What opens a part of the building. */
 export type Layout9Trigger =
@@ -409,12 +410,14 @@ export const LAYOUT9_DOCK = {
 // Open parts in a state.
 
 /**
- * The market owns the office annex: `upgrades.office` (AP4G-C2 sells it, AP4G-C3 grants it to
- * existing offices). An accountant always implies it: no market has an accountant without a desk.
+ * The market owns the office annex: `officeAnnex` (AP4G-C2 sells it, officePurchase.ts; AP4G-C3
+ * grants it to existing offices). An accountant always implies it: no market has an accountant
+ * without a desk.
  */
-export const layout9OfficeOwned = (state: Pick<GameState, 'upgrades'>): boolean =>
-  ((state.upgrades as Partial<Record<string, number>>).office ?? 0) > 0 ||
-  state.upgrades.accountant > 0;
+export type Layout9OfficeState = Pick<GameState, 'upgrades'> &
+  Partial<Pick<GameState, 'officeAnnex'>>;
+export const layout9OfficeOwned = (state: Layout9OfficeState): boolean =>
+  state.officeAnnex !== undefined || state.upgrades.accountant > 0;
 
 export function layout9Trigger(state: Layout9State, trigger: Layout9Trigger): boolean {
   const { upgrades } = state;

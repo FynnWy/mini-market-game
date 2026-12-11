@@ -6,8 +6,37 @@ import {
   type PurchasePadId,
   type PurchasePadView,
 } from '../data/purchasePads';
-import { upgradeAvailable, upgradeCost } from '../data/upgrades';
+import {
+  officePrice,
+  officeRequirement,
+  officeVisible,
+  officeOffered,
+  upgradeAvailable,
+  upgradeCost,
+} from '../data/upgrades';
+import { LAYOUT9_OFFICE_SPOTS } from '../data/layout9';
 import type { GameState, UpgradeId, Vec2 } from '../types';
+
+/**
+ * AP4G-C2: the office annex for sale (GameEngine.getOfficeOffer). Its pad works like every
+ * purchase pad: stand on it for `PURCHASE_PAD.holdMs`, and it re-arms only after the player
+ * stepped off. The renderer draws it from this view; the engine owns price, gate and money.
+ */
+export interface OfficeOfferView {
+  title: 'Office';
+  /** The pad shows from expansion 3 (before it, the annex is not for sale yet). */
+  visible: boolean;
+  position: Vec2;
+  /** Price now: 2.5 income minutes at the player's level (at least 15); `quote` for a purchase. */
+  price: number;
+  status: 'ready' | 'saving' | 'locked';
+  /** 'Locked' before expansion 3, 'Level 15' below player level 15, else null. */
+  requirement: string | null;
+  /** Wallet progress toward the price, 0–1. */
+  savings: number;
+  /** Purchase process while the player stands on the pad, 0–1. */
+  hold: number;
+}
 
 interface PadRuntime {
   /** Set again only once the player has stepped clearly off the pad. */
@@ -25,10 +54,15 @@ interface PadRuntime {
 export class PurchasePadSystem {
   private readonly pads = new Map<PurchasePadId, PadRuntime>();
 
+  /** AP4G-C2: the office annex pad, alive while the annex is for sale and visible. */
+  private office: PadRuntime | null = null;
+
   constructor(
     private readonly state: GameState,
     /** Runs the existing upgrade purchase with feedback placed on the pad. */
     private readonly purchase: (id: UpgradeId, at: Vec2) => boolean,
+    /** AP4G-C2: buys the office annex with feedback placed on the pad. */
+    private readonly buyOffice: (at: Vec2) => boolean = () => false,
   ) {}
 
   update(deltaMs: number): void {
@@ -69,6 +103,54 @@ export class PurchasePadSystem {
       runtime.holdMs = 0;
       this.purchase(pad.upgrade, position);
     }
+    this.updateOffice(deltaMs);
+  }
+
+  private updateOffice(deltaMs: number): void {
+    if (!officeVisible(this.state)) {
+      this.office = null;
+      return;
+    }
+    const position = { ...LAYOUT9_OFFICE_SPOTS.purchasePad };
+    const { player } = this.state;
+    const distance = Math.hypot(player.x - position.x, player.y - position.y);
+    // Like an upgrade pad: a pad seen for the first time never fires under a standing player.
+    this.office ??= { armed: distance > PURCHASE_PAD.radius, holdMs: 0, position };
+    const runtime = this.office;
+    if (distance > PURCHASE_PAD.leaveRadius) runtime.armed = true;
+    if (distance > PURCHASE_PAD.radius || !runtime.armed) {
+      runtime.holdMs = 0;
+      return;
+    }
+    if (officeRequirement(this.state) || this.state.money < officePrice(this.state)) {
+      // One explanation per entry: the purchase reports the gate or the gap.
+      runtime.armed = false;
+      runtime.holdMs = 0;
+      this.buyOffice(position);
+      return;
+    }
+    runtime.holdMs += deltaMs;
+    if (runtime.holdMs < PURCHASE_PAD.holdMs) return;
+    runtime.armed = false;
+    runtime.holdMs = 0;
+    this.buyOffice(position);
+  }
+
+  /** AP4G-C2: the office annex offer, or null while the market cannot buy one. */
+  officeView(): OfficeOfferView | null {
+    if (!officeOffered(this.state)) return null;
+    const price = officePrice(this.state);
+    const requirement = officeRequirement(this.state);
+    return {
+      title: 'Office',
+      visible: officeVisible(this.state),
+      position: { ...LAYOUT9_OFFICE_SPOTS.purchasePad },
+      price,
+      status: requirement ? 'locked' : this.state.money >= price ? 'ready' : 'saving',
+      requirement,
+      savings: price > 0 ? Math.min(1, this.state.money / price) : 1,
+      hold: Math.min(1, (this.office?.holdMs ?? 0) / PURCHASE_PAD.holdMs),
+    };
   }
 
   views(): PurchasePadView[] {

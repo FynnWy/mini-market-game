@@ -19,8 +19,23 @@ import {
   playerLevel,
   SHELF_COLUMNS,
   upgradeLimit,
+  officeOffered,
+  officePrice,
+  officeRequirement,
 } from '../data/upgrades';
+import { AP4G_S7 } from '../data/ap4Economy';
+import { LAYOUT9_OFFICE_SPOTS } from '../data/layout9';
 import type { GameEvent, GameState, UpgradeId, Vec2, WorkerData } from '../types';
+
+/**
+ * AP4G-C2: the result of an office purchase. `cost` is what was debited. A refusal debits
+ * nothing: `unavailable` (not an S7 market, or the annex is owned), `locked` (expansion 3 or
+ * player level 15 missing), `changed` (the price differs from the quote the caller showed) or
+ * `money`.
+ */
+export type OfficePurchaseResult =
+  | { ok: true; cost: number }
+  | { ok: false; reason: 'unavailable' | 'locked' | 'changed' | 'money'; cost: number };
 import { EconomySystem } from './EconomySystem';
 import { refreshFarmTotals } from './FarmingSystem';
 
@@ -135,5 +150,45 @@ export class UpgradeSystem {
       ...(at ? { padPurchase: { amount: cost } } : {}),
     });
     return true;
+  }
+
+  /**
+   * AP4G-C2: buys the office annex of an S7 market (contract §3) at `officePrice`, through the
+   * ledger like every upgrade. With `quote` (the price the caller showed), it buys only at that
+   * price. The market records the amount paid (`officeAnnex.paid`), so AP4G-C3 can refund
+   * exactly that, once.
+   */
+  purchaseOffice(at?: Vec2, quote?: number): OfficePurchaseResult {
+    const cost = officePrice(this.state);
+    if (!officeOffered(this.state)) return { ok: false, reason: 'unavailable', cost };
+    const { x, y } = at ?? LAYOUT9_OFFICE_SPOTS.purchasePad;
+    if (officeRequirement(this.state)) {
+      this.emit({
+        type: 'notice',
+        text:
+          this.state.upgrades.expansion < AP4G_S7.office.expansion
+            ? 'Unlock the required area or staff first'
+            : `Reach player level ${AP4G_S7.office.playerLevel} to unlock this upgrade`,
+        x,
+        y,
+      });
+      return { ok: false, reason: 'locked', cost };
+    }
+    if (quote !== undefined && quote !== cost) return { ok: false, reason: 'changed', cost };
+    if (!Number.isSafeInteger(cost) || !this.economy.spend(cost)) {
+      this.emit({ type: 'notice', text: `Need $${cost - this.state.money} more`, x, y });
+      return { ok: false, reason: 'money', cost };
+    }
+    this.state.officeAnnex = { source: 'purchase', paid: cost, at: this.state.elapsed };
+    this.state.career.firstActions.upgrade ??= this.state.elapsed;
+    applyUpgradeEffects(this.state);
+    this.emit({
+      type: 'upgrade',
+      text: 'Office · level 1',
+      x,
+      y,
+      ...(at ? { padPurchase: { amount: cost } } : {}),
+    });
+    return { ok: true, cost };
   }
 }

@@ -4,6 +4,7 @@ import { formatMoney } from '../data/currency';
 import {
   AP3C_CURVES,
   assistScanMs,
+  checkoutCurves,
   extraLaneCost,
   laneScanMs,
   personalScanMs,
@@ -324,11 +325,13 @@ export class CheckoutSystem {
   /** How long the lane takes for this order now, in ms (§4.5, §4.6). */
   private orderMs(staffed: boolean, playerHere: boolean, items: number): number {
     const multiplier = cashierSpeedMultiplier(this.state.upgrades.cashier);
-    if (!staffed) return personalScanMs(items, multiplier);
-    const cashier = laneScanMs(items, multiplier);
+    // AP4G-C2: an S7 market pays faster from expansion 1 (checkoutCurves).
+    const curves = checkoutCurves(this.state);
+    if (!staffed) return personalScanMs(items, multiplier, curves);
+    const cashier = laneScanMs(items, multiplier, curves);
     if (!playerHere) return cashier;
     // The player's register works beside the cashier's on the same order.
-    return 1 / (1 / cashier + 1 / assistScanMs(items, multiplier));
+    return 1 / (1 / cashier + 1 / assistScanMs(items, multiplier, curves));
   }
 
   private serveLane(
@@ -498,7 +501,12 @@ export class CheckoutSystem {
     fraction: number,
     personal: boolean,
   ): void {
-    const index = scanItemIndex(scanOrder(customer.basket).length, fraction, personal);
+    const index = scanItemIndex(
+      scanOrder(customer.basket).length,
+      fraction,
+      personal,
+      checkoutCurves(this.state),
+    );
     const current = this.laneItem.get(lane);
     if (index === null || (current?.customerId === customer.id && current.index === index)) return;
     this.laneItem.set(lane, { customerId: customer.id, index, startedAt: this.state.elapsed });
@@ -514,7 +522,7 @@ export class CheckoutSystem {
       serving === null ? undefined : this.state.customers.find((entry) => entry.id === serving);
     if (!customer) return null;
     const order = scanOrder(customer.basket);
-    const index = scanItemIndex(order.length, fraction, personal);
+    const index = scanItemIndex(order.length, fraction, personal, checkoutCurves(this.state));
     if (index === null) return null;
     const tracked = this.laneItem.get(lane);
     return {

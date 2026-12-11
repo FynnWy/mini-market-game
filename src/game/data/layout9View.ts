@@ -362,7 +362,10 @@ export function layout9View(state: Layout9ViewState, openBays: number): Layout9V
 export interface Layout9Stage {
   id: 'start' | 'egg' | 'expansion1' | 'expansion2' | 'expansion3' | 'final';
   title: string;
-  /** Owned levels; every other upgrade is 0. `office` is the annex (AP4G-C2). */
+  /**
+   * Owned levels; every other upgrade is 0. `office` is the annex: `layout9StageState` turns it
+   * into the market's `officeAnnex` (AP4G-C2).
+   */
   upgrades: Partial<Record<UpgradeId | 'office', number>>;
   listed: ProductId[];
   /** AP2 checkout lanes 3 and 4 bought. */
@@ -479,11 +482,14 @@ export function layout9StageState(stage: Layout9Stage): Layout9ViewState {
     UpgradeId,
     number
   >;
-  Object.assign(upgrades, stage.upgrades);
+  const { office, ...levels } = stage.upgrades;
+  Object.assign(upgrades, levels);
   return {
     upgrades,
     unlockedProducts: [...stage.listed],
     ap2: { checkoutLanes: stage.lanes } as GameState['ap2'],
+    // `office` names the annex: a market owns it as `officeAnnex` (AP4G-C2).
+    ...(office ? { officeAnnex: { source: 'grant' as const, paid: 0, at: 0 } } : {}),
   };
 }
 export const layout9StageView = (id: Layout9Stage['id']): Layout9View => {

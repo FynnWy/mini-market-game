@@ -83,7 +83,7 @@ export const SUPERMARKET_LAYOUT = AP4_LAYOUT;
 export const AP4G_LAYOUT = LAYOUT9;
 
 type LayoutState = Pick<GameState, 'layoutVersion' | 'upgrades' | 'unlockedProducts'> &
-  Partial<Pick<GameState, 'ap2'>>;
+  Partial<Pick<GameState, 'ap2' | 'officeAnnex'>>;
 
 export const layoutVersionOf = (state: Pick<GameState, 'layoutVersion'>): LayoutVersion =>
   state.layoutVersion === COMPACT_LAYOUT ||

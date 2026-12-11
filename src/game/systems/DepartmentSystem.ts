@@ -724,7 +724,14 @@ export class DepartmentSystem {
         open: this.state.unlockedProducts.includes(productId),
         price: {
           from: salePrice(this.state, productById(productId)!),
-          to: ap2SalePrice({ ap2: afterMarket }, productId)!,
+          to: ap2SalePrice(
+            {
+              ap2: afterMarket,
+              supply: this.state.supply,
+              layoutVersion: this.state.layoutVersion,
+            },
+            productId,
+          )!,
         },
       })),
       itemServiceMs: change(({ speed }) => departmentItemMs(id, speed)),

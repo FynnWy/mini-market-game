@@ -101,7 +101,7 @@ export function stateOf(purchases: Purchases): GameState {
   for (const id of purchases.listings) state.upgrades[id] = 1;
   state.upgrades.cashier = 1;
   state.upgrades.secondCashier = purchases.secondCashier ? 1 : 0;
-  if (purchases.office) (state.upgrades as Record<string, number>).office = 1;
+  if (purchases.office) state.officeAnnex = { source: 'grant', paid: 0, at: 0 };
   state.upgrades.carts = purchases.longQueue
     ? AP3C_CURVES.bays.start === 8
       ? 8

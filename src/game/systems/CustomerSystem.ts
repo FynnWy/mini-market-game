@@ -1,3 +1,4 @@
+import { AP4G_S7, s7Market } from '../data/ap4Economy';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { AP1_ENGAGEMENT, DEPARTMENT_CONFIG, ap1Enabled } from '../data/departments';
 import { ap2StaffedStand } from '../data/departmentEconomy';
@@ -71,10 +72,14 @@ export const baseSpawnInterval = (state: GameState): number =>
   ap1Enabled(state) ? AP1_ENGAGEMENT.spawnIntervalMs : GAME_CONFIG.customerSpawnInterval;
 /**
  * Shoppers who may head for one stand at the same time. Layout 9 has five pockets per section
- * (layout9ShopperSpot): never more.
+ * (layout9ShopperSpot): never more. AP4G-C2: an S7 market (AP4 on layout 9) sends five.
  */
 export const shoppersPerStand = (state: GameState): number => {
-  const limit = ap1Enabled(state) ? AP1_ENGAGEMENT.shoppersPerStand : 3;
+  const limit = s7Market(state)
+    ? AP4G_S7.perStand
+    : ap1Enabled(state)
+      ? AP1_ENGAGEMENT.shoppersPerStand
+      : 3;
   return ap4gLayout(state) ? Math.min(LAYOUT9_POCKETS_PER_STAND, limit) : limit;
 };
 /**

@@ -23,8 +23,8 @@ import {
   requiredPlayerLevel,
   upgradeById,
   upgradeCost,
+  upgradeGateMet,
   upgradeLimit,
-  upgradePrerequisitesMet,
 } from './upgrades';
 import type { Rect } from './worldLayout';
 import type { GameState, ProductId, UpgradeId, Vec2 } from '../types';
@@ -321,12 +321,12 @@ export const LOCKED_AREAS: readonly LockedArea[] = [
 
 export const purchasePadActive = (state: GameState, pad: PurchasePadDefinition): boolean =>
   state.upgrades[pad.upgrade] < Math.min(pad.untilLevel, upgradeLimit(state, pad.upgrade)) &&
-  upgradePrerequisitesMet(state, pad.upgrade) &&
+  upgradeGateMet(state, pad.upgrade) &&
   (pad.when?.(state) ?? true);
 
 /** Why the next level cannot be bought yet, as short sign copy, or null when it is open. */
 export function purchasePadRequirement(state: GameState, id: UpgradeId): string | null {
-  if (!upgradePrerequisitesMet(state, id)) return 'Locked';
+  if (!upgradeGateMet(state, id)) return 'Locked';
   const level = requiredPlayerLevel(state, id);
   if (playerLevel(state.xp) < level) return `Level ${level}`;
   const orders = requiredOrders(state, id);
