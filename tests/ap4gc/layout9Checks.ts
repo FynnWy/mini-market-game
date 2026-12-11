@@ -64,6 +64,30 @@ export function allPurchaseSets(): Purchases[] {
   return result;
 }
 
+/**
+ * Every single purchase a market owning `p` can make next, as the purchases it then owns: an
+ * expansion, a listing its requirements allow, the second checkout, the annex, a checkout lane,
+ * or (before expansion 1) carts past the first snake block.
+ */
+export function nextPurchases(p: Purchases): Array<{ what: string; next: Purchases }> {
+  const result: Array<{ what: string; next: Purchases }> = [];
+  if (p.expansion < 4)
+    result.push({
+      what: 'expansion',
+      next: { ...p, expansion: p.expansion + 1, longQueue: false },
+    });
+  for (const id of AP4_LISTING_UPGRADES)
+    if (!p.listings.includes(id) && listingAllowed(id, p.expansion, p.listings))
+      result.push({ what: id, next: { ...p, listings: [...p.listings, id] } });
+  if (!p.secondCashier) result.push({ what: 'secondCashier', next: { ...p, secondCashier: true } });
+  if (!p.office) result.push({ what: 'office', next: { ...p, office: true } });
+  if (p.secondCashier && p.expansion >= 4 && p.lanes < 2)
+    result.push({ what: `lane ${p.lanes + 3}`, next: { ...p, lanes: p.lanes + 1 } });
+  if (p.expansion === 0 && !p.longQueue)
+    result.push({ what: 'carts', next: { ...p, longQueue: true } });
+  return result;
+}
+
 const BASE = (() => {
   const state = createInitialState('ap4');
   state.layoutVersion = 9;
@@ -116,7 +140,12 @@ export interface Reach {
  * filled from `start`. A target counts as reached when a reached cell lies within `tolerance`
  * of it (a stand's service spot lies closer to its counter than half a figure).
  */
-export function reachGrid(floor: readonly Rect[], solids: readonly Rect[], start: Vec2): Reach {
+export function reachGrid(
+  floor: readonly Rect[],
+  solids: readonly Rect[],
+  start: Vec2,
+  half: number = HALF_FIGURE,
+): Reach {
   const blocked = new Uint8Array(COLUMNS * ROWS).fill(1);
   const mark = (r: Rect, value: 0 | 1, grow: number) => {
     const i0 = Math.max(0, columnOf(r.left - grow) - 1);
@@ -141,7 +170,7 @@ export function reachGrid(floor: readonly Rect[], solids: readonly Rect[], start
   // Floor is inclusive (cells on the line between two floor rects are floor); solids are grown
   // round, like a figure turning a corner.
   for (const r of floor) mark(r, 0, 0);
-  for (const r of solids) mark(r, 1, HALF_FIGURE);
+  for (const r of solids) mark(r, 1, half);
   const reached = new Uint8Array(COLUMNS * ROWS);
   const nearestFree = (p: Vec2, radius: number): number | null => {
     let best: number | null = null;

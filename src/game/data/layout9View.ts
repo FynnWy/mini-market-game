@@ -15,6 +15,7 @@ import { GAME_CONFIG } from './gameConfig';
 import {
   AP4G_LAYOUT,
   CHECKOUT_LANES,
+  checkoutCounterRect,
   openCheckoutLanes,
   queueSlot,
   standBuilt,
@@ -45,7 +46,11 @@ import {
   layout9SectionRect,
   layout9SellerSpots,
   layout9ShopperSpot,
+  layout9PocketZone,
+  LAYOUT9_POCKETS_PER_STAND,
+  LAYOUT9_FIGURES,
   layout9StandSpot,
+  layout9StockFacing,
   layout9Walls,
   type Layout9DoorId,
   type Layout9ModuleId,
@@ -63,6 +68,11 @@ export interface Layout9View {
   version: 9;
   /** Bounding box of the fully built building (every module), for framing. */
   footprint: Rect;
+  /**
+   * Figure envelopes the geometry is checked against (LAYOUT9_FIGURES): half width across the
+   * facing, and depth behind (`back`) and ahead (`front`) of the feet. Keep the models inside.
+   */
+  figures: typeof LAYOUT9_FIGURES;
   /** Every module, open or not. A closed module is not floor: show at most its outline. */
   modules: Array<{
     id: Layout9ModuleId;
@@ -105,15 +115,22 @@ export interface Layout9View {
       listed: boolean;
       /** Listed and its module open: a solid, stocked and served. */
       built: boolean;
-      /** Where the player serves and stocks (the engine's stand spot), 6 in front. */
+      /** The player's circle: in the aisle behind the pockets (94 in front, 10 east of the middle). */
       serviceSpot: Vec2;
-      /** Where a stock worker stands to stock (21 in front). */
+      /** Where a stock worker stands to stock: beside the service spot, east (88 in front). */
       stockSpot: Vec2;
-      /** Shopper waiting spots, in order (rows of five from 31 in front). */
+      /** Which way a stock worker at `stockSpot` faces (the egg section's stands beside it). */
+      stockFacing: 'north' | 'west';
+      /** Five shopper pockets (the most shoppers a stand takes), first row first. */
       pockets: Vec2[];
+      /** Where waiting shoppers and their carts stand while the section is built; routes go around it. */
+      pocketZone: Rect | null;
       /** Presentation only: up to four sellers behind the display, inside the envelope. */
       sellerSpots: Vec2[];
-      /** Where its listing pad stands in this state (at the section, or at its module's gate). */
+      /**
+       * Where its listing pad stands in this state: at its module's gate, 41 in front of the
+       * section, or once listed in the aisle at the section's west end (further levels).
+       */
       listingPad: Vec2;
     }>;
     /** The bakery's oven: presentation only, inside the bread section. */
@@ -208,6 +225,7 @@ export function layout9View(state: Layout9ViewState, openBays: number): Layout9V
   return {
     version: AP4G_LAYOUT,
     footprint: span(LAYOUT9_MODULES.flatMap((module) => module.rects)),
+    figures: LAYOUT9_FIGURES,
     modules: LAYOUT9_MODULES.map((module) => ({
       id: module.id,
       kind: module.kind,
@@ -244,7 +262,11 @@ export function layout9View(state: Layout9ViewState, openBays: number): Layout9V
           built,
           serviceSpot: layout9StandSpot(product),
           stockSpot: layout9StandSpot(product, 65),
-          pockets: Array.from({ length: 10 }, (_, index) => layout9ShopperSpot(product, index)),
+          stockFacing: layout9StockFacing(product),
+          pockets: Array.from({ length: LAYOUT9_POCKETS_PER_STAND }, (_, index) =>
+            layout9ShopperSpot(product, index),
+          ),
+          pocketZone: built ? layout9PocketZone(product) : null,
           sellerSpots: layout9SellerSpots(product),
           listingPad: layout9ListingPadAt(state, product),
         };
@@ -286,12 +308,7 @@ export function layout9View(state: Layout9ViewState, openBays: number): Layout9V
       lanes: CHECKOUT_LANES.map((lane) => ({
         ...structuredClone(lane),
         open: lanes.includes(lane.id),
-        counterRect: {
-          left: lane.counter.x - 37,
-          right: lane.counter.x + 37,
-          top: lane.counter.y - 53,
-          bottom: lane.counter.y + 35,
-        },
+        counterRect: checkoutCounterRect(layout, lane.counter),
       })),
       cash: { store: { ...GAME_CONFIG.storeCash }, second: { ...GAME_CONFIG.secondCash } },
     },

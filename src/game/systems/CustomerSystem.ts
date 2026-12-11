@@ -19,8 +19,10 @@ import {
 } from '../data/demandEconomy';
 import { REGULARS } from '../data/career';
 import { ap4ArrivalPath, ap4Bay } from '../data/ap4Layout';
+import { LAYOUT9_POCKETS_PER_STAND } from '../data/layout9';
 import {
   PARKING_BAYS,
+  ap4gLayout,
   supermarketLayout,
   flightQueueSlot,
   openCheckoutLanes,
@@ -67,9 +69,14 @@ export const remainingCustomerNeed = (customer: CustomerData): number =>
 /** Base arrival interval before marketing and rush hours; AP1 brings shoppers twice as often. */
 export const baseSpawnInterval = (state: GameState): number =>
   ap1Enabled(state) ? AP1_ENGAGEMENT.spawnIntervalMs : GAME_CONFIG.customerSpawnInterval;
-/** Shoppers who may head for one stand at the same time. */
-export const shoppersPerStand = (state: GameState): number =>
-  ap1Enabled(state) ? AP1_ENGAGEMENT.shoppersPerStand : 3;
+/**
+ * Shoppers who may head for one stand at the same time. Layout 9 has five pockets per section
+ * (layout9ShopperSpot): never more.
+ */
+export const shoppersPerStand = (state: GameState): number => {
+  const limit = ap1Enabled(state) ? AP1_ENGAGEMENT.shoppersPerStand : 3;
+  return ap4gLayout(state) ? Math.min(LAYOUT9_POCKETS_PER_STAND, limit) : limit;
+};
 /**
  * Staffed stands hand out the goods; shoppers no longer self-serve there. AP2: every stand of a
  * department (departmentEconomy.ts). AP1: the tomato stand.

@@ -48,6 +48,7 @@ import {
   layout9HelperHome,
   layout9OfficeOwned,
   layout9OpenModules,
+  layout9PocketZone,
   layout9PickOpen,
   layout9QueueApproach,
   layout9QueueSlot,
@@ -289,7 +290,7 @@ export const shelfPosition = (
 };
 /**
  * Where the player's stocking reach is measured from: the stand's centre, and in layout 9 a point
- * behind the section's service spot as far as a layout-8 stand's centre lies behind its own.
+ * in front of the section within reach of its service and stock spots (layout9StockAnchor).
  */
 export const stockReachAnchor = (
   state: Pick<GameState, 'layoutVersion'>,
@@ -396,6 +397,14 @@ export const standSpot = (
   if (facing === 'west') return { x: x - offset, y };
   return { x, y: y + offset };
 };
+/**
+ * Where hints send the player to stock or serve a stand: the stock spot (65), and in layout 9,
+ * whose stock workers stand apart, the service spot, within stocking reach as well.
+ */
+export const playerStockSpot = (
+  state: Pick<GameState, 'layoutVersion'>,
+  entry: ProductDefinition | ProductId,
+): Vec2 => (ap4gLayout(state) ? standSpot(state, entry) : standSpot(state, entry, 65));
 export const machineSpot = (
   state: Pick<GameState, 'layoutVersion'>,
   entry: MachineDefinition | MachineId,
@@ -649,7 +658,22 @@ export function layoutSolids(state: LayoutState, audience: WalkAudience = 'staff
   return solids;
 }
 
-/** Counter solids of the open checkout lanes (lane 1 always). */
+/**
+ * Counter solids of the open checkout lanes (lane 1 always). Layout 9: the AP4G-D counter with
+ * its belt (72.8 × 90, centred on the counter) inside 74 × 90; layouts 6–8 keep their envelope.
+ */
+export const checkoutCounterRect = (
+  state: Pick<GameState, 'layoutVersion'>,
+  counter: Vec2,
+): Rect => {
+  const [top, bottom] = ap4gLayout(state) ? [45, 45] : [53, 35];
+  return {
+    left: counter.x - 37,
+    right: counter.x + 37,
+    top: counter.y - top,
+    bottom: counter.y + bottom,
+  };
+};
 const checkoutSolids = (state: LayoutState): Rect[] =>
   [
     GAME_CONFIG.checkout,
@@ -657,12 +681,7 @@ const checkoutSolids = (state: LayoutState): Rect[] =>
     ...openCheckoutLanes(state)
       .filter((lane) => lane.id > 2)
       .map((lane) => lane.counter),
-  ].map((counter) => ({
-    left: counter.x - 37,
-    right: counter.x + 37,
-    top: counter.y - 53,
-    bottom: counter.y + 35,
-  }));
+  ].map((counter) => checkoutCounterRect(state, counter));
 
 /**
  * Layout 9: walls (outer, receiving, annex, vault), racks, listed counter sections, checkout
@@ -686,6 +705,18 @@ function layout9Solids(state: LayoutState, audience: WalkAudience): Rect[] {
   if (audience === 'customers') solids.push(...layout9StaffOnly(state));
   return solids;
 }
+
+/**
+ * Layout 9: the pocket zones in front of listed sections (shoppers waiting with their carts).
+ * Routed walkers plan around them and enter or leave a pocket straight from the aisle; standing
+ * in them stays allowed. Empty elsewhere.
+ */
+export const pocketZones = (state: LayoutState): Rect[] =>
+  ap4gLayout(state)
+    ? PRODUCTS.filter((definition) => standBuilt(state, definition)).map((definition) =>
+        layout9PocketZone(definition.id),
+      )
+    : [];
 
 /**
  * Every input of layoutSolids: layout version, open zones (layout 9: open modules and the

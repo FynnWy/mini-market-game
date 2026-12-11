@@ -509,7 +509,7 @@ export class GameEngine {
         }
       }
       const shelf = shelfPosition(this.state, product);
-      // Layout 9's counters are deeper: reach is measured from behind the service spot.
+      // Layout 9: reach is measured from a point in front of the section (layout9StockAnchor).
       const reach = stockReachAnchor(this.state, product);
       if (
         distance(this.state.player, reach) <= GAME_CONFIG.interactionRadius &&

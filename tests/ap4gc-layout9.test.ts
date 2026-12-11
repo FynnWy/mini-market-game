@@ -20,33 +20,42 @@ import {
 } from '../src/game/data/cashPoints';
 import { GAME_CONFIG } from '../src/game/data/gameConfig';
 import {
+  checkoutCounterRect,
   geometryKey,
   helperHome,
   layoutSolids,
   openCheckoutLanes,
   pickOpen,
   pickPosition,
+  playerStockSpot,
+  pocketZones,
   queueApproach,
   queueSlot,
   shopperSpot,
   standBuilt,
   standSpot,
+  stockReachAnchor,
   trashPosition,
   type WalkAudience,
 } from '../src/game/data/layout';
 import {
+  LAYOUT9_FIGURES,
   LAYOUT9_HELPER_HUB,
   LAYOUT9_INSIDE,
   LAYOUT9_MODULES,
   LAYOUT9_OFFICE_SPOTS,
+  LAYOUT9_POCKETS_PER_STAND,
   LAYOUT9_QUEUE,
   layout9Floor,
   layout9Module,
   layout9ModuleOpen,
   layout9OfficeOwned,
   layout9OpenModules,
+  layout9PocketLane,
   layout9SectionModule,
   layout9SectionRect,
+  layout9SellerSpots,
+  layout9StockFacing,
   layout9WallList,
 } from '../src/game/data/layout9';
 import {
@@ -57,7 +66,7 @@ import {
 } from '../src/game/data/layout9View';
 import { officeAt, vaultRestrictedAt, type VaultAccess } from '../src/game/data/office';
 import { PRODUCTS } from '../src/game/data/products';
-import { PURCHASE_PADS, purchasePadActive } from '../src/game/data/purchasePads';
+import { PURCHASE_PAD, PURCHASE_PADS, purchasePadActive } from '../src/game/data/purchasePads';
 import { upgradePrerequisitesMet } from '../src/game/data/upgrades';
 import type { Rect } from '../src/game/data/worldLayout';
 import { GameEngine } from '../src/game/systems/GameEngine';
@@ -70,6 +79,7 @@ import {
   allPurchaseSets,
   narrowGaps,
   narrowestOn,
+  nextPurchases,
   pathLength,
   reachGrid,
   segmentDistance,
@@ -86,6 +96,8 @@ const REPORT = process.env.AP4GC_REPORT;
 const FIXTURE = 'tests/fixtures/ap4gc/layout9-stages.json';
 const lines: string[] = [];
 const out = (line = '') => lines.push(line);
+/** Findings of the checks, written after the tables. */
+const findings: string[] = [];
 
 const overlaps = (a: Rect, b: Rect): boolean =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -388,8 +400,17 @@ interface Grids {
   manager: Reach;
   accountant: Reach | null;
 }
-function grids(state: GameState, occupied: readonly Vec2[] = []): Grids {
-  const bodies = occupied.map((slot) => square(slot, 22));
+/**
+ * Reach grids. `occupied`: snake slots taken (bodies of 44); `crowd`: further occupied
+ * footprints; `half`: the walker's half width (default: a figure of 50).
+ */
+function grids(
+  state: GameState,
+  occupied: readonly Vec2[] = [],
+  crowd: readonly Rect[] = [],
+  half?: number,
+): Grids {
+  const bodies = [...occupied.map((slot) => square(slot, 22)), ...crowd];
   const customersFloor = floorOf(state, 'customers');
   const staffFloor = floorOf(state, 'staff');
   const owned = layout9OfficeOwned(state);
@@ -398,18 +419,27 @@ function grids(state: GameState, occupied: readonly Vec2[] = []): Grids {
       customersFloor,
       [...solidsFor(state, 'public'), ...bodies],
       LAYOUT9_INSIDE,
+      half,
     ),
-    staff: reachGrid(staffFloor, [...solidsFor(state, 'staff'), ...bodies], LAYOUT9_HELPER_HUB),
+    staff: reachGrid(
+      staffFloor,
+      [...solidsFor(state, 'staff'), ...bodies],
+      LAYOUT9_HELPER_HUB,
+      half,
+    ),
     manager: reachGrid(
       staffFloor,
       [...solidsFor(state, 'manager'), ...bodies],
-      GAME_CONFIG.playerStart,
+      // The player's start lies among the egg section's pockets: count from the aisle then.
+      crowd.length ? LAYOUT9_INSIDE : GAME_CONFIG.playerStart,
+      half,
     ),
     accountant: owned
       ? reachGrid(
           staffFloor,
           [...solidsFor(state, 'accountant'), ...bodies],
           LAYOUT9_OFFICE_SPOTS.accountantSeat,
+          half,
         )
       : null,
   };
@@ -423,11 +453,14 @@ function checkReach(state: GameState, g: Grids, full: boolean): string[] {
   };
   const lanes = openCheckoutLanes(state);
   for (const id of built(state)) {
-    for (let pocket = 0; pocket < 6; pocket++)
+    // A shopper enters its pocket straight from the aisle in front of it (Navigation.walkRoute).
+    for (let pocket = 0; pocket < LAYOUT9_POCKETS_PER_STAND; pocket++) {
+      const spot = shopperSpot(state, id, pocket);
       need(
-        g.customers.reaches(shopperSpot(state, id, pocket), 4),
+        g.customers.reaches({ x: spot.x, y: layout9PocketLane(id) }, 10),
         `shoppers: ${id} pocket ${pocket}`,
       );
+    }
     need(g.staff.reaches(standSpot(state, id, 65), 6), `staff: ${id} stock spot`);
     need(g.manager.reaches(standSpot(state, id), 20), `player: ${id} service spot`);
   }
@@ -480,9 +513,255 @@ describe('AP4G-C1 layout 9: figure-width reachability (50 wide)', () => {
     for (const state of REPRESENTATIVES)
       expect(checkReach(state, grids(state), false), skeleton(state)).toEqual([]);
   });
+  it('no stranded pads: every pad any purchase state shows is reachable by the player', () => {
+    // A group's representative has every solid of its members (they build subsets), so a pad
+    // reached there is reached in each member.
+    const pads = new Map<string, Map<string, Vec2>>();
+    for (const state of STATES) {
+      const key = skeleton(state);
+      const shown = pads.get(key) ?? new Map<string, Vec2>();
+      for (const pad of padsShown(state)) shown.set(`${pad.id} at ${pad.at.x},${pad.at.y}`, pad.at);
+      pads.set(key, shown);
+    }
+    let checked = 0;
+    for (const [key, shown] of pads) {
+      const representative = REPRESENTATIVES.find((state) => skeleton(state) === key)!;
+      const manager = grids(representative).manager;
+      const stranded = [...shown]
+        .filter(([, at]) => !manager.reaches(at, 5))
+        .map(([label]) => label);
+      checked += shown.size;
+      expect(stranded, key).toEqual([]);
+    }
+    expect(checked).toBeGreaterThan(100);
+  });
+  it('pads shown together never overlap; no pad within reach of a service spot or a pocket zone', () => {
+    const radius = PURCHASE_PAD.radius;
+    const seen = new Set<string>();
+    for (const state of STATES) {
+      const pads = padsShown(state);
+      const services = built(state).map((id) => ({ id, at: standSpot(state, id) }));
+      const zones = pocketZones(state);
+      for (let a = 0; a < pads.length; a++) {
+        for (let b = a + 1; b < pads.length; b++)
+          if (distance(pads[a].at, pads[b].at) < 2 * radius) {
+            const label = `${pads[a].id} × ${pads[b].id} (${skeleton(state)})`;
+            if (!seen.has(label)) seen.add(label);
+          }
+        for (const service of services)
+          if (distance(pads[a].at, service.at) <= radius + 8)
+            seen.add(`${pads[a].id} × ${service.id} service spot`);
+        for (const zone of zones)
+          if (rectDistance(pads[a].at, zone) === 0) seen.add(`${pads[a].id} in a pocket zone`);
+      }
+    }
+    expect([...seen]).toEqual([]);
+  });
   it('with all open snake slots occupied, everything but the snake stays reachable', () => {
     for (const state of REPRESENTATIVES)
       expect(checkReach(state, grids(state, slots(state)), true), skeleton(state)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Stand crowds with the measured figures (LAYOUT9_FIGURES, AP4G-D art).
+
+type Facing = 'north' | 'south' | 'east' | 'west';
+type Envelope = { half: number; back: number; front: number };
+/** A figure's footprint: `half` across its facing, `back` behind its feet, `front` ahead. */
+function footprint(at: Vec2, facing: Facing, e: Envelope): Rect {
+  switch (facing) {
+    case 'north':
+      return {
+        left: at.x - e.half,
+        right: at.x + e.half,
+        top: at.y - e.front,
+        bottom: at.y + e.back,
+      };
+    case 'south':
+      return {
+        left: at.x - e.half,
+        right: at.x + e.half,
+        top: at.y - e.back,
+        bottom: at.y + e.front,
+      };
+    case 'east':
+      return {
+        left: at.x - e.back,
+        right: at.x + e.front,
+        top: at.y - e.half,
+        bottom: at.y + e.half,
+      };
+    case 'west':
+      return {
+        left: at.x - e.front,
+        right: at.x + e.back,
+        top: at.y - e.half,
+        bottom: at.y + e.half,
+      };
+  }
+}
+/** A shopper and its cart, the cart ahead. */
+const shopperFootprint = (at: Vec2, facing: Facing): Rect[] => [
+  footprint(at, facing, LAYOUT9_FIGURES.shopper),
+  footprint(at, facing, LAYOUT9_FIGURES.cart),
+];
+/** Strictly apart: at least `gap` between them. */
+const apart = (a: Rect, b: Rect, gap = 0.5) =>
+  !overlaps(
+    { left: a.left - gap, right: a.right + gap, top: a.top - gap, bottom: a.bottom + gap },
+    b,
+  );
+const inside = (inner: Rect, outer: Rect) =>
+  inner.left >= outer.left &&
+  inner.right <= outer.right &&
+  inner.top >= outer.top &&
+  inner.bottom <= outer.bottom;
+/** Every built section's five waiting shoppers, facing their counter. */
+const crowdOf = (state: GameState) =>
+  built(state).flatMap((id) =>
+    Array.from({ length: LAYOUT9_POCKETS_PER_STAND }, (_, pocket) => ({
+      who: `${id} pocket ${pocket}`,
+      rects: shopperFootprint(shopperSpot(state, id, pocket), 'north'),
+    })),
+  );
+const crowdRects = (state: GameState) => crowdOf(state).flatMap((entry) => entry.rects);
+/** A shopper or staff figure walking past: 31 wide (LAYOUT9_FIGURES) plus 1 each side. */
+const NPC_HALF = LAYOUT9_FIGURES.staff.half;
+
+function crowdProblems(state: GameState): string[] {
+  const problems: string[] = [];
+  const crowd = crowdOf(state);
+  for (let a = 0; a < crowd.length; a++)
+    for (let b = a + 1; b < crowd.length; b++)
+      if (crowd[a].rects.some((ra) => crowd[b].rects.some((rb) => !apart(ra, rb))))
+        problems.push(`${crowd[a].who} × ${crowd[b].who}`);
+  const customerSolids = layoutSolids(state, 'customers');
+  for (const entry of crowd)
+    if (entry.rects.some((r) => customerSolids.some((solid) => overlaps(r, solid))))
+      problems.push(`${entry.who} × a solid`);
+  const staffSolids = layoutSolids(state, 'staff');
+  const staff = built(state).flatMap((id) => [
+    { who: `${id} player`, rect: footprint(standSpot(state, id), 'north', LAYOUT9_FIGURES.player) },
+    {
+      who: `${id} stock worker`,
+      rect: footprint(standSpot(state, id, 65), layout9StockFacing(id), LAYOUT9_FIGURES.staff),
+    },
+  ]);
+  for (let a = 0; a < staff.length; a++) {
+    if (staffSolids.some((solid) => overlaps(staff[a].rect, solid)))
+      problems.push(`${staff[a].who} × a solid`);
+    for (const entry of crowd)
+      if (entry.rects.some((r) => !apart(r, staff[a].rect)))
+        problems.push(`${staff[a].who} × ${entry.who}`);
+    for (let b = a + 1; b < staff.length; b++)
+      if (!apart(staff[a].rect, staff[b].rect)) problems.push(`${staff[a].who} × ${staff[b].who}`);
+  }
+  for (const id of built(state)) {
+    const sellers = layout9SellerSpots(id).map((at) =>
+      footprint(at, 'south', LAYOUT9_FIGURES.staff),
+    );
+    sellers.forEach((rect, a) => {
+      if (!inside(rect, layout9SectionRect(id)))
+        problems.push(`${id} seller ${a} outside its section`);
+      for (let b = a + 1; b < sellers.length; b++)
+        if (!apart(rect, sellers[b])) problems.push(`${id} sellers ${a} × ${b}`);
+    });
+  }
+  return problems;
+}
+
+describe('AP4G-C1 layout 9: stand crowds with the measured figures', () => {
+  it(`five shoppers with carts at every section, the player, a stock worker and four sellers: no two overlap, in all ${BY_GEOMETRY.size} geometries`, () => {
+    for (const state of BY_GEOMETRY.values())
+      expect(crowdProblems(state), skeleton(state)).toEqual([]);
+  });
+  it('the player stocks and serves from its service spot, the spot hints send it to', () => {
+    const state = REPRESENTATIVES.reduce((best, next) =>
+      built(next).length > built(best).length ? next : best,
+    );
+    for (const { id } of PRODUCTS) {
+      const service = standSpot(state, id);
+      expect(playerStockSpot(state, id), id).toEqual(service);
+      expect(distance(service, stockReachAnchor(state, id)), id).toBeLessThanOrEqual(
+        GAME_CONFIG.interactionRadius - 20,
+      );
+      if (id !== 'egg')
+        expect(
+          distance(standSpot(state, id, 65), stockReachAnchor(state, id)),
+          id,
+        ).toBeLessThanOrEqual(GAME_CONFIG.interactionRadius - 15);
+    }
+  });
+  it('with every pocket occupied, shoppers and staff (33 wide) still reach every spot', () => {
+    for (const state of REPRESENTATIVES)
+      expect(
+        checkReach(state, grids(state, [], crowdRects(state), NPC_HALF), false),
+        skeleton(state),
+      ).toEqual([]);
+  });
+  it('with every pocket and every snake slot occupied, too', () => {
+    for (const state of REPRESENTATIVES)
+      expect(
+        checkReach(state, grids(state, slots(state), crowdRects(state), NPC_HALF), true),
+        skeleton(state),
+      ).toEqual([]);
+  });
+  it('checkouts: the counter envelope holds the AP4G-D belt; lines stand clear of counters and cashiers', () => {
+    const state = REPRESENTATIVES.find((entry) => openCheckoutLanes(entry).length === 4)!;
+    const lanes = openCheckoutLanes(state);
+    expect(lanes).toHaveLength(4);
+    const counters = lanes.map((lane) => checkoutCounterRect(state, lane.counter));
+    for (const [i, lane] of lanes.entries()) {
+      // AP4G-D's counter and belt top: 72.8 × 90, centred on the counter.
+      const belt = {
+        left: lane.counter.x - 36.4,
+        right: lane.counter.x + 36.4,
+        top: lane.counter.y - 45,
+        bottom: lane.counter.y + 45,
+      };
+      expect(inside(belt, counters[i]), `lane ${lane.id} envelope`).toBe(true);
+      const cashier = footprint(lane.cashier, 'west', LAYOUT9_FIGURES.staff);
+      expect(
+        counters.every((counter) => apart(cashier, counter, 0)),
+        `lane ${lane.id} cashier`,
+      ).toBe(true);
+    }
+    // Shoppers in line face the shopper ahead: the snake's first block runs south to slot 0, the
+    // lines of lanes 2–4 north to their paying spot.
+    const first = slots(state, 3);
+    const lines = [
+      ...first.map((at, index) => ({ who: `slot ${index}`, rects: shopperFootprint(at, 'south') })),
+      ...lanes.flatMap((lane) =>
+        lane.next.map((at, index) => ({
+          who: `lane ${lane.id} next ${index}`,
+          rects: shopperFootprint(at, 'north'),
+        })),
+      ),
+    ];
+    const cashiers = lanes.map((lane) => footprint(lane.cashier, 'west', LAYOUT9_FIGURES.staff));
+    for (const { who, rects } of lines)
+      for (const rect of rects) {
+        expect(
+          counters.every((counter) => apart(rect, counter)),
+          `${who} × counter`,
+        ).toBe(true);
+        expect(
+          cashiers.every((cashier) => apart(rect, cashier)),
+          `${who} × cashier`,
+        ).toBe(true);
+      }
+    // Slots 0–2 beside lane 1's counter: a shopper's half width (15.5) inside the 20 they keep.
+    for (const at of first)
+      expect(rectDistance(at, counters[0])).toBeGreaterThanOrEqual(
+        LAYOUT9_FIGURES.shopper.half + 4,
+      );
+    if (REPORT) {
+      const pay = shopperFootprint(lanes[0].pay, 'east')[1];
+      findings.push(
+        `Checkout, measured: slots 0–2 keep ${rectDistance(first[0], counters[0]).toFixed(1)} to lane 1's counter (shopper half width ${LAYOUT9_FIGURES.shopper.half}). A paying shopper faces the belt (renderer): its cart reaches ${(pay.right - counters[0].left).toFixed(1)} into the counter. In line, a cart reaches ${LAYOUT9_FIGURES.cart.front} ahead and a body ${LAYOUT9_FIGURES.shopper.back} behind: ${(LAYOUT9_FIGURES.cart.front + LAYOUT9_FIGURES.shopper.back - GAME_CONFIG.queueSpacing).toFixed(1)} more than the line pitch of ${GAME_CONFIG.queueSpacing}.`,
+      );
+    }
   });
 });
 
@@ -835,6 +1114,32 @@ const emptyPlaces = (state: GameState): ProductId[] =>
     ({ id }) => layout9ModuleOpen(state, layout9SectionModule(id)) && !standBuilt(state, id),
   ).map(({ id }) => id);
 
+/** Length along `path` (from `from`) until it first comes within `radius` of `anchor`. */
+function lengthUntilWithin(from: Vec2, path: readonly Vec2[], anchor: Vec2, radius: number) {
+  let total = 0;
+  let at = from;
+  if (distance(at, anchor) <= radius) return 0;
+  for (const next of path) {
+    const dx = next.x - at.x;
+    const dy = next.y - at.y;
+    const length = Math.hypot(dx, dy);
+    // First t in [0, 1] with |at + t·d − anchor| ≤ radius.
+    const fx = at.x - anchor.x;
+    const fy = at.y - anchor.y;
+    const a = dx * dx + dy * dy;
+    const b = 2 * (fx * dx + fy * dy);
+    const c = fx * fx + fy * fy - radius * radius;
+    const disc = b * b - 4 * a * c;
+    if (a > 0 && disc >= 0) {
+      const t = (-b - Math.sqrt(disc)) / (2 * a);
+      if (t >= 0 && t <= 1) return total + t * length;
+    }
+    total += length;
+    at = next;
+  }
+  return total;
+}
+
 function measure(state: GameState) {
   const sections = built(state);
   const staffGaps = narrowGaps(layoutSolids(state, 'staff'));
@@ -844,11 +1149,24 @@ function measure(state: GameState) {
     const width = narrowestOn([from, ...path], gaps);
     if (width !== null) narrow.push(`${what} (${width})`);
   };
+  // Layout 8's staff spot is both the service and the stock spot; layout 9 separates them (five
+  // pockets stand between counter and aisle). Supply is measured to the stock spot, where goods
+  // are handed over; the player hands over from anywhere within reach of the stock anchor.
   const supply = sections.map((id) => {
     const from = pickPosition(state, id);
-    const route = routeOf(state, from, standSpot(state, id), 'manager');
+    const route = routeOf(state, from, standSpot(state, id, 65), 'staff');
     note(`supply ${id}`, from, route.path, staffGaps);
     return route.length;
+  });
+  const delivery = sections.map((id) => {
+    const from = pickPosition(state, id);
+    const route = routeOf(state, from, standSpot(state, id), 'manager');
+    return lengthUntilWithin(
+      from,
+      route.path,
+      stockReachAnchor(state, id),
+      GAME_CONFIG.interactionRadius,
+    );
   });
   const head = queueSlot(state, 0);
   const shopping = sections.map((id) => {
@@ -887,6 +1205,7 @@ function measure(state: GameState) {
     ...floorArea(state),
     supply: mean(supply),
     supplyMax: Math.max(0, ...supply),
+    delivery: mean(delivery),
     shopping: mean(shopping),
     loop,
     vaultWalk: vaultWalk?.length ?? null,
@@ -930,10 +1249,64 @@ describe('AP4G-C1 layout 9: Plan D acceptance', () => {
     }
   });
 
+  it('every legal next purchase adds at most 165k, but an expansion that opens a whole column', () => {
+    const index = new Map(SETS.map((p, i) => [purchaseKey(p), i]));
+    const floor = STATES.map((state) => {
+      const { hall, office } = floorArea(state);
+      return hall + office;
+    });
+    const opened = (a: GameState, b: GameState) => {
+      const before = new Set(layout9OpenModules(a).map((module) => module.id));
+      return layout9OpenModules(b)
+        .map((module) => module.id)
+        .filter((id) => !before.has(id))
+        .join('+');
+    };
+    let worst = { added: 0, what: '' };
+    let steps = 0;
+    const over = new Map<string, { added: number; count: number; example: string }>();
+    for (const [i, owned] of SETS.entries())
+      for (const { what, next } of nextPurchases(owned)) {
+        const j = index.get(purchaseKey(next));
+        expect(j, `${purchaseKey(owned)} + ${what} is enumerated`).toBeDefined();
+        const added = floor[j!] - floor[i];
+        expect(added, `${purchaseKey(owned)} + ${what}`).toBeGreaterThanOrEqual(0);
+        steps++;
+        if (added > worst.added) worst = { added, what: `${what} at ${purchaseKey(owned)}` };
+        if (added > 165_000) {
+          const key = `${what} opening ${opened(STATES[i], STATES[j!])}`;
+          const entry = over.get(key) ?? { added, count: 0, example: purchaseKey(owned) };
+          over.set(key, { ...entry, added: Math.max(entry.added, added), count: entry.count + 1 });
+        }
+      }
+    // Known exceptions (docs/AP4GC_LAYOUT9.md §6): expansions 2, 3 and 4 list coffee, carrots and
+    // milk themselves. A market that has listed nothing else in that column (or row) yet opens it
+    // whole with the expansion: receiving, back and front at once.
+    expect(Object.fromEntries([...over].map(([key, { added }]) => [key, added]))).toEqual({
+      'expansion opening k1r+k1b+k1f': 252_000,
+      'expansion opening k2r+k2b+k2f': 252_000,
+      'expansion opening rBack+bakery+dairy': 228_800,
+    });
+    if (REPORT) {
+      findings.push(
+        `Every legal next purchase from every one of the ${SETS.length} states (${steps} steps): the largest adds ${Math.round(worst.added / 1000)}k (${worst.what}; expansion|listings|second checkout|office|lanes|carts).`,
+      );
+      for (const [key, { added, count, example }] of over)
+        findings.push(
+          `Over 165k: ${key}, ${Math.round(added / 1000)}k, ${count} of the ${steps} steps (for example from ${example}). Every other step adds at most 165k.`,
+        );
+    }
+  });
   it('opening loop ≤ 1650, supply walk ≤ 1.2 × layout 8, vault walk ≤ 600, vault round ≤ 1.1 × piles', () => {
     expect(results[0].layout9.loop).toBeLessThanOrEqual(1650);
     results.forEach(({ stage, layout9 }, i) =>
       expect(layout9.supply / LAYOUT8_SUPPLY[i], `${stage.short} supply`).toBeLessThanOrEqual(1.2),
+    );
+    // The player's carry to the point it can stock from holds the same bound.
+    results.forEach(({ stage, layout9 }, i) =>
+      expect(layout9.delivery / LAYOUT8_SUPPLY[i], `${stage.short} delivery`).toBeLessThanOrEqual(
+        1.2,
+      ),
     );
     const office = results.at(-1)!.layout9;
     expect(office.vaultWalk!).toBeLessThanOrEqual(600);
@@ -964,14 +1337,14 @@ describe('AP4G-C1 layout 9: Plan D acceptance', () => {
     );
     out();
     out(
-      '| Stage | Sections | Empty places | Hall (Plan D) | Δ | Annex | Supply mean / max (layout 8) | ×L8 | Shopping (Plan D) | Front aisle | Loop | Vault walk | Vault / piles round |',
+      '| Stage | Sections | Empty places | Hall (Plan D) | Δ | Annex | Supply to the stock spot, mean / max (layout 8) | ×L8 | Player delivery mean | ×L8 | Shopping (Plan D) | Front aisle | Loop | Vault walk | Vault / piles round |',
     );
     out(
-      '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     );
     results.forEach(({ stage, layout9, plan }, i) =>
       out(
-        `| ${stage.short} | ${layout9.sections} | ${layout9.emptyPlaces.join(', ') || '–'} | ${k(layout9.hall)} (${k(plan.hall)}) | ${(100 * (layout9.hall / plan.hall - 1)).toFixed(1)} % | ${layout9.office ? k(layout9.office) : '–'} | ${Math.round(layout9.supply)} / ${Math.round(layout9.supplyMax)} (${LAYOUT8_SUPPLY[i]}) | ${(layout9.supply / LAYOUT8_SUPPLY[i]).toFixed(2)} | ${Math.round(layout9.shopping)} (${Math.round(plan.shopping)}) | ${layout9.frontAisle} | ${Math.round(layout9.loop)} | ${layout9.vaultWalk === null ? '–' : Math.round(layout9.vaultWalk)} | ${layout9.vaultRound === null ? '–' : `${Math.round(layout9.vaultRound)} / ${Math.round(layout9.piles)} = ${(layout9.vaultRound / layout9.piles).toFixed(2)}×`} |`,
+        `| ${stage.short} | ${layout9.sections} | ${layout9.emptyPlaces.join(', ') || '–'} | ${k(layout9.hall)} (${k(plan.hall)}) | ${(100 * (layout9.hall / plan.hall - 1)).toFixed(1)} % | ${layout9.office ? k(layout9.office) : '–'} | ${Math.round(layout9.supply)} / ${Math.round(layout9.supplyMax)} (${LAYOUT8_SUPPLY[i]}) | ${(layout9.supply / LAYOUT8_SUPPLY[i]).toFixed(2)} | ${Math.round(layout9.delivery)} | ${(layout9.delivery / LAYOUT8_SUPPLY[i]).toFixed(2)} | ${Math.round(layout9.shopping)} (${Math.round(plan.shopping)}) | ${layout9.frontAisle} | ${Math.round(layout9.loop)} | ${layout9.vaultWalk === null ? '–' : Math.round(layout9.vaultWalk)} | ${layout9.vaultRound === null ? '–' : `${Math.round(layout9.vaultRound)} / ${Math.round(layout9.piles)} = ${(layout9.vaultRound / layout9.piles).toFixed(2)}×`} |`,
       ),
     );
     out();
@@ -991,6 +1364,9 @@ describe('AP4G-C1 layout 9: Plan D acceptance', () => {
     }
     out(steps.join(', '));
     out();
+    out('Findings of the checks:');
+    out();
+    for (const finding of findings) out(`- ${finding}`);
     mkdirSync(dirname(REPORT!), { recursive: true });
     writeFileSync(REPORT!, `${lines.join('\n')}\n`);
   });

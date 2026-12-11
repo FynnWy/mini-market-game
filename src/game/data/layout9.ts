@@ -20,6 +20,7 @@
  */
 import { GAME_CONFIG } from './gameConfig';
 import { AP3C_CURVES } from './demandEconomy';
+import { PRODUCTS } from './products';
 import type { Rect } from './worldLayout';
 import type { GameState, ProductId, Vec2 } from '../types';
 
@@ -113,7 +114,7 @@ export const LAYOUT9_RECEIVING = {
 /** Back half (receiving, back counter, its aisle) and front half (front counter, front aisle). */
 const SPLIT = 810;
 const BACK_TOP = 520;
-const FRONT_TOP = 830;
+const FRONT_TOP = 814;
 /** The outer front wall with the entrance and the exits. */
 export const LAYOUT9_FRONT = 1100;
 /** AP4G-B produce display 2.68 × 1.52 m: product sections of 135 × 150 (half sizes). */
@@ -610,36 +611,114 @@ export const layout9StaffOnly = (state: Layout9State): Rect[] =>
 // ---------------------------------------------------------------------------------------------
 // Spots at a counter section. All sections face south.
 
-/** Staff and service spot: 6 in front of the section (`offset` 50; stock workers use 65). */
-export const layout9StandSpot = (id: ProductId, offset = 50): Vec2 => ({
-  x: LAYOUT9_SECTIONS[id].x,
-  y: layout9SectionFront(id) + offset - 44,
-});
 /**
- * The point the player's stocking reach (GAME_CONFIG.interactionRadius) is measured from: as far
- * behind the service spot as a layout-8 stand's centre is, so reach works as before.
+ * Figure envelopes, measured from the production art (AP4G-D, 1 unit = 1 cm) and shared with it:
+ * a rectangle across × along the figure's facing, `back` behind its feet and `front` ahead.
+ * Shoppers push their cart ahead of them and face their counter while they wait (the renderer's
+ * WAITING_FOR_PRODUCT pose), so a waiting shopper and its cart reach 39 towards the counter.
  */
-export const layout9StockAnchor = (id: ProductId): Vec2 => ({
-  x: LAYOUT9_SECTIONS[id].x,
-  y: layout9SectionFront(id) - 44,
-});
+export const LAYOUT9_FIGURES = {
+  /** Shopper body and arms (customer model at the AP4 scale 1.05). */
+  shopper: { half: 15.5, back: 9, front: 14 },
+  /** The push cart ahead of a shopper. */
+  cart: { half: 9.5, back: -10, front: 39 },
+  /** Sellers, cashiers, stock workers and the accountant. */
+  staff: { half: 16.5, back: 12, front: 10 },
+  /** The player (AP4 scale 1.65), arms and carry tray included. */
+  player: { half: 28, back: 13.5, front: 18.5 },
+} as const;
+
 /**
- * Shopper pockets: rows of five, 31 in front of the section, 22 between rows. The outer pockets
- * keep a figure (±23) inside the section's width, so a section flush with a wall keeps its
- * pockets off the wall.
+ * Shopper pockets: five per section in two interleaved rows facing the counter. Row 1 stands
+ * with its carts 2 off the counter (41), row 2 25 behind it with its carts between row 1's
+ * shoppers. Offsets are 26 apart (a shopper's half width plus a cart's, plus 1): 0 and ±52 in
+ * one row, ±26 in the other. Neighbouring sections alternate (`LAYOUT9_POCKET_ROW_ONE`), so two
+ * shoppers at a shared section edge never stand in the same row. A layout-9 stand takes at most
+ * five shoppers (CustomerSystem.shoppersPerStand); a sixth index would stand in a third row.
  */
-export const LAYOUT9_POCKET = { front: 31, row: 22, offsets: [0, -22, 22, -44, 44] } as const;
+export const LAYOUT9_POCKETS_PER_STAND = 5;
+export const LAYOUT9_POCKET = {
+  rows: [41, 66, 91],
+  /** Offsets in the row with three shoppers and in the row with two. */
+  three: [0, -52, 52],
+  two: [-26, 26],
+  /** The free aisle starts here: the back of row 2 plus 1. */
+  depth: 76,
+} as const;
+/**
+ * Sections whose first row has three shoppers (the east section of each counter and the egg
+ * section); every other section has two in its first row.
+ */
+export const LAYOUT9_POCKET_ROW_ONE_THREE: readonly ProductId[] = [
+  'tomato',
+  'egg',
+  'corn',
+  'coffee',
+  'strawberry',
+  'carrot',
+  'bread',
+  'cheese',
+];
+const pocketOffsets = (id: ProductId): [readonly number[], readonly number[]] =>
+  LAYOUT9_POCKET_ROW_ONE_THREE.includes(id)
+    ? [LAYOUT9_POCKET.three, LAYOUT9_POCKET.two]
+    : [LAYOUT9_POCKET.two, LAYOUT9_POCKET.three];
 export const layout9ShopperSpot = (id: ProductId, index: number): Vec2 => {
   const safe = Math.max(0, Math.floor(index));
-  const { offsets } = LAYOUT9_POCKET;
-  return {
-    x: LAYOUT9_SECTIONS[id].x + offsets[safe % offsets.length],
-    y:
-      layout9SectionFront(id) +
-      LAYOUT9_POCKET.front +
-      Math.floor(safe / offsets.length) * LAYOUT9_POCKET.row,
-  };
+  const [first, second] = pocketOffsets(id);
+  const front = layout9SectionFront(id);
+  const at = LAYOUT9_SECTIONS[id].x;
+  if (safe < first.length) return { x: at + first[safe], y: front + LAYOUT9_POCKET.rows[0] };
+  if (safe < 5) return { x: at + second[safe - first.length], y: front + LAYOUT9_POCKET.rows[1] };
+  return { x: at + first[(safe - 5) % first.length], y: front + LAYOUT9_POCKET.rows[2] };
 };
+/**
+ * The pockets' zone in front of a listed section: shoppers waiting there and their carts.
+ * Routed walkers (shoppers, staff) go around it and enter or leave a pocket straight from the
+ * aisle (`layout9PocketLane`).
+ */
+export const layout9PocketZone = (id: ProductId): Rect => {
+  const front = layout9SectionFront(id);
+  const half = layout9SectionHalf(id).x;
+  const at = LAYOUT9_SECTIONS[id].x;
+  return rect(at - half, at + half, front, front + LAYOUT9_POCKET.depth);
+};
+/** Where the aisle in front of a section's pockets runs: 92 in front of the section. */
+export const layout9PocketLane = (id: ProductId): number => layout9SectionFront(id) + 92;
+
+/**
+ * The cheese section ends 67.5 from the dairy's east wall: its spots and pad shift west so the
+ * stock worker keeps clear of that wall.
+ */
+const SPOT_SHIFT: Readonly<Partial<Record<ProductId, number>>> = { cheese: -16 };
+const spotShift = (id: ProductId): number => SPOT_SHIFT[id] ?? 0;
+/**
+ * Service spot (the player's circle, `offset` below 60) and stock spot (stock workers, 60 and
+ * more). The service spot stands in the aisle behind the pockets (94 in front of the section),
+ * the stock worker (33 wide) beside it at the section's east end, nearest the receiving doors,
+ * 3.5 clear of the player (56) and 2 clear of the pockets (88 in front). The egg section stands
+ * alone in its counter run with open floor east of it: its stock worker stands beside the
+ * counter's east end instead (`layout9StockFacing`), off the long way round its pockets.
+ */
+export const layout9StandSpot = (id: ProductId, offset = 50): Vec2 => {
+  const at = LAYOUT9_SECTIONS[id];
+  if (offset < 60) return { x: at.x + 10 + spotShift(id), y: layout9SectionFront(id) + 94 };
+  if (id === 'egg') return { x: at.x + LAYOUT9_SECTION.x + 24, y: at.y };
+  return { x: at.x + 58 + spotShift(id), y: layout9SectionFront(id) + 88 };
+};
+/** Which way a stock worker at the stock spot faces: towards the counter. */
+export const layout9StockFacing = (id: ProductId): 'north' | 'west' =>
+  id === 'egg' ? 'west' : 'north';
+/**
+ * The point the player's stocking reach (GAME_CONFIG.interactionRadius, 70) is measured from:
+ * 50 in front of the section, 24 east of its middle. Both spots in the aisle lie within reach
+ * (46 and 51 from it), and so does the aisle up to 78 east of the middle, where the walk from
+ * the receiving doors arrives.
+ */
+export const layout9StockAnchor = (id: ProductId): Vec2 => ({
+  x: LAYOUT9_SECTIONS[id].x + 24 + spotShift(id),
+  y: layout9SectionFront(id) + 50,
+});
 /**
  * Presentation only: where up to four sellers stand inside the section's envelope, behind its
  * display (the bread section's sellers stand in front of the oven). Never floor.
@@ -648,7 +727,8 @@ export const layout9SellerSpots = (id: ProductId): Vec2[] => {
   const at = LAYOUT9_SECTIONS[id];
   const top = at.y - layout9SectionHalf(id).y;
   const y = top + (id === 'bread' ? 72 : 28);
-  return [-42, 42, -14, 14].map((dx) => ({ x: at.x + dx, y }));
+  // A staff figure is 33 wide: four fit side by side in a section's 135, 0.5 apart.
+  return [-50.25, 50.25, -16.75, 16.75].map((dx) => ({ x: at.x + dx, y }));
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -664,7 +744,7 @@ export function layout9HelperHome(id: number): Vec2 {
 }
 export const LAYOUT9_HELPER_HUB: Vec2 = { x: 1035, y: LAYOUT9_RECEIVING.pickY - 5 };
 /** The first step inside the entrance: ENTERING ends here. */
-export const LAYOUT9_INSIDE: Vec2 = { x: 1120, y: 1060 };
+export const LAYOUT9_INSIDE: Vec2 = { x: 1120, y: 1072 };
 export const LAYOUT9_LEAVE_APRON_Y = 1075;
 
 // ---------------------------------------------------------------------------------------------
@@ -822,7 +902,8 @@ export const LAYOUT9_OFFICE_SPOTS: Layout9OfficeSpots = {
   vaultCollect: { x: 1925, y: 650 },
   entrance: { x: 1775, y: 615 },
   accountantPad: { x: 1840, y: 705 },
-  purchasePad: { x: 1760, y: 548 },
+  // West of the snake: the back row's spots and pads fill the queue hall's north lane.
+  purchasePad: { x: 1290, y: 640 },
   vaultDoor: {
     axis: 'vertical',
     x: 1960,
@@ -856,7 +937,8 @@ export const LAYOUT9_PADS = {
  * module is open.
  */
 export const LAYOUT9_LISTING_GATES: Readonly<Partial<Record<ProductId, Vec2>>> = {
-  corn: { x: 1000, y: 800 },
+  // Beside the egg section, clear of the tomato paste's upgrade pad in the back aisle.
+  corn: { x: 1003, y: 890 },
   strawberry: { x: 640, y: 760 },
   wheat: { x: 1500, y: 548 },
   bread: { x: 1500, y: 548 },
@@ -866,7 +948,28 @@ export const layout9ListingPad = (id: ProductId): Vec2 =>
   id === 'egg'
     ? { ...LAYOUT9_PADS.egg }
     : { x: LAYOUT9_SECTIONS[id].x, y: layout9SectionFront(id) + 41 };
+/**
+ * The pad for a listed section's further levels: in the aisle behind its pockets, at the
+ * section's west end, 55 from its service spot (more than a pad's radius, 46, so serving never
+ * starts a purchase).
+ * The egg pad already stands beside its section.
+ */
+export const layout9UpgradePad = (id: ProductId): Vec2 =>
+  id === 'egg'
+    ? { ...LAYOUT9_PADS.egg }
+    : { x: LAYOUT9_SECTIONS[id].x - 45 + spotShift(id), y: layout9PocketLane(id) };
+/** A section is listed (a solid with shoppers) once its product is on sale and its module open. */
+export const layout9SectionListed = (state: Layout9State, id: ProductId): boolean => {
+  const product = PRODUCTS.find((entry) => entry.id === id)!;
+  return (
+    state.upgrades.expansion >= product.area &&
+    (!product.buildOnPurchase || state.unlockedProducts.includes(id)) &&
+    layout9SectionOpen(state, id)
+  );
+};
 export const layout9ListingPadAt = (state: Layout9State, id: ProductId): Vec2 =>
-  layout9SectionOpen(state, id) || !LAYOUT9_LISTING_GATES[id]
-    ? layout9ListingPad(id)
-    : { ...LAYOUT9_LISTING_GATES[id]! };
+  layout9SectionListed(state, id)
+    ? layout9UpgradePad(id)
+    : layout9SectionOpen(state, id) || !LAYOUT9_LISTING_GATES[id]
+      ? layout9ListingPad(id)
+      : { ...LAYOUT9_LISTING_GATES[id]! };
