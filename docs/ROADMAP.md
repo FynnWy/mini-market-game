@@ -1,3 +1,20 @@
+# Current priority amendment — 2026-12-11
+
+AP4G-A2 (PR #40) and AP4G-B2 (PR #39) merged. Fynn approved B2 visuals on Dec 10 and all recommended product decisions on Dec 11: Plan D / Layout 9, S7, later office, central vault, automatic banking only in AP6. [Binding AP4G product and implementation contract](AP4G_PRODUCT_QUALITY.md) takes precedence over all older proposals and the historical roadmap below.
+
+| Order | Work package | Owner | Status |
+| --- | --- | --- | --- |
+| 1 | AP4G-A/B concept and evidence | Both | Merged, PO approved |
+| 2 | AP4G-C1/C2/C3 | Claude | Authorized: layout/view contract first, economy/office, migration/recovery |
+| 3 | AP4G-D1/D2/D3 | ChatGPT | Authorized in parallel: art/UI/animation components; production integration after shared interface acceptance |
+| 4 | AP4G-E | Both / coordinator / PO | Integration, technical acceptance, separately approved private build and physical iPhone test |
+| 5 | AP5 | Both | Deferred until AP4G acceptance |
+| 6 | AP6–AP9 | Both | Proposals only; banking belongs to AP6 |
+
+No publication authorization. AP4E/F live test version remains unchanged. Preserve all saves, editions and offline capability; no unnecessary CI or simulations.
+
+---
+
 # Development roadmap — current priority (2026-12-09)
 
 AP4D integrated in PR #35, baseline f1e075ae3650f447e66086410b77700024e5f07b. Initial owner physical playtest confirms positive core loop and identifies patience, staff prices, cash carry and tap-to-upgrade improvements. Development acceptance only; extended human playtest and measured device performance remain open. Existing editions and saves remain protected.
