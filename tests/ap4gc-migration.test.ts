@@ -53,18 +53,36 @@ const OTHER_KEYS = [
 const UNSAVED =
   'Storage is unavailable. Your current game is still open; download a backup before closing it.';
 
-/** A Web Storage stand-in; `failSet` and `alterGet` simulate a failing or corrupting store. */
+/**
+ * A Web Storage stand-in. `failSet` and `alterGet` simulate a failing or corrupting store;
+ * `afterWrite` lets a write to one key succeed and then breaks every read of it (throws or
+ * returns an altered text), as an uncertain commit.
+ */
 class FakeStorage {
   readonly map = new Map<string, string>();
   failSet: (key: string) => boolean = () => false;
   alterGet: (key: string, value: string) => string = (_key, value) => value;
+  afterWrite: { key: string; read: 'throw' | 'alter' } | null = null;
+  private broken = new Set<string>();
   getItem(key: string): string | null {
+    if (this.broken.has(key)) {
+      if (this.afterWrite?.read === 'throw') throw new Error(`SecurityError: ${key}`);
+      return `${this.map.get(key) ?? ''}!`;
+    }
     const value = this.map.get(key);
     return value === undefined ? null : this.alterGet(key, value);
   }
   setItem(key: string, value: string): void {
     if (this.failSet(key)) throw new Error(`QuotaExceededError: ${key}`);
     this.map.set(key, value);
+    if (this.afterWrite?.key === key) this.broken.add(key);
+  }
+  /** Storage works again (a reload in a healthy browser). */
+  heal(): void {
+    this.failSet = () => false;
+    this.alterGet = (_key, value) => value;
+    this.afterWrite = null;
+    this.broken.clear();
   }
   removeItem(key: string): void {
     this.map.delete(key);
@@ -496,7 +514,7 @@ describe('AP4G-C3 rollback 9 → 8 and restore', () => {
     const before = validateSave(JSON.parse(stored9), 'ap4', AP4G_LAYOUT)!;
 
     const result = saves.rollbackLayout9();
-    expect(result).toEqual({ ok: true, refund: price });
+    expect(result).toEqual({ ok: true, refund: price, flushed: false });
     const rolled = loaded8(store.map.get(KEY)!);
     expect(rolled.layoutVersion).toBe(SUPERMARKET_LAYOUT);
     expect(rolled.officeAnnex).toBeUndefined();
@@ -508,9 +526,14 @@ describe('AP4G-C3 rollback 9 → 8 and restore', () => {
     expect(saves.save(engine.state)).toBe(false);
     const rolledText = store.map.get(KEY)!;
 
-    // Again, and from a fresh start: nothing on layout 9 is left to refund.
-    expect(saves.rollbackLayout9()).toMatchObject({ ok: false, refund: 0, reason: 'not-layout9' });
-    expect(layout9(store).rollbackLayout9()).toMatchObject({ ok: false, refund: 0 });
+    // Again: this session is locked; a new one finds nothing on layout 9 to refund.
+    expect(saves.rollbackLayout9()).toMatchObject({ ok: false, refund: 0, reason: 'locked' });
+    expect(layout9(store).rollbackLayout9()).toMatchObject({
+      ok: false,
+      refund: 0,
+      outcome: 'unchanged',
+      reason: 'not-layout9',
+    });
     expect(store.map.get(KEY)).toBe(rolledText);
 
     // The layout-8 build plays on from it; its saves keep the refunded balance.
@@ -530,7 +553,7 @@ describe('AP4G-C3 rollback 9 → 8 and restore', () => {
     expect(store.map.get(`${KEY}${PRE_LAYOUT9_SUFFIX}`)).toBe(copy);
     expect(store.map.get(`${KEY}.recovery`)).toBe(store.map.get(KEY));
     expect(again.save(remigrated)).toBe(true);
-    expect(again.rollbackLayout9()).toEqual({ ok: true, refund: 0 });
+    expect(again.rollbackLayout9()).toEqual({ ok: true, refund: 0, flushed: false });
     expect(loaded8(store.map.get(KEY)!).money).toBe(before.money + price);
   });
 
@@ -539,7 +562,7 @@ describe('AP4G-C3 rollback 9 → 8 and restore', () => {
     const saves = layout9(store);
     const state = saves.load();
     expect(saves.save(state)).toBe(true);
-    expect(saves.rollbackLayout9()).toEqual({ ok: true, refund: 0 });
+    expect(saves.rollbackLayout9()).toEqual({ ok: true, refund: 0, flushed: false });
     const rolled = loaded8(store.map.get(KEY)!);
     expect(holders(rolled)).toEqual(holders(state));
     expect(rolled.security).toMatchObject({ lost: 1_234, recovered: 567 });
@@ -585,7 +608,11 @@ describe('AP4G-C3 rollback 9 → 8 and restore', () => {
       { read: () => store.getItem(KEY), write: (v) => store.setItem(KEY, v), clear: () => {} },
       'ap4',
     );
-    expect(bare.rollbackLayout9()).toMatchObject({ ok: false, reason: 'storage' });
+    expect(bare.rollbackLayout9()).toMatchObject({
+      ok: false,
+      outcome: 'unchanged',
+      reason: 'storage',
+    });
     expect(store.map.get(KEY)).toBe(stored);
   });
 
@@ -604,9 +631,13 @@ describe('AP4G-C3 rollback 9 → 8 and restore', () => {
     expect(info.meta?.elapsed).toBe(loaded8(original).elapsed);
     expect(info.meta!.elapsed).toBeLessThan(engine.state.elapsed);
 
-    expect(saves.restorePreLayout9(false)).toEqual({ ok: false, reason: 'unconfirmed' });
+    expect(saves.restorePreLayout9(false)).toEqual({
+      ok: false,
+      outcome: 'unchanged',
+      reason: 'unconfirmed',
+    });
     expect(store.map.get(KEY)).toBe(current);
-    expect(saves.restorePreLayout9(true)).toEqual({ ok: true });
+    expect(saves.restorePreLayout9(true)).toEqual({ ok: true, flushed: false });
     expect(store.map.get(KEY)).toBe(original);
     expect(store.map.get(`${KEY}.recovery`)).toBe(current);
     expect(store.map.get(`${KEY}${PRE_LAYOUT9_SUFFIX}`)).toBe(original);
@@ -616,10 +647,10 @@ describe('AP4G-C3 rollback 9 → 8 and restore', () => {
     // A damaged or missing copy restores nothing.
     store.setItem(`${KEY}${PRE_LAYOUT9_SUFFIX}`, `${original} `);
     store.setItem(KEY, current);
-    expect(layout9(store).restorePreLayout9(true)).toEqual({ ok: false, reason: 'damaged' });
+    expect(layout9(store).restorePreLayout9(true)).toMatchObject({ ok: false, reason: 'damaged' });
     expect(store.map.get(KEY)).toBe(current);
     const empty = storeWith(current);
-    expect(layout9(empty).restorePreLayout9(true)).toEqual({ ok: false, reason: 'missing' });
+    expect(layout9(empty).restorePreLayout9(true)).toMatchObject({ ok: false, reason: 'missing' });
     expect(empty.map.get(KEY)).toBe(current);
   });
 });
@@ -647,5 +678,342 @@ describe('AP4G-C3 equality checks', () => {
       change(broken);
       expect(layout9MigrationProblems(before, broken).length, name).toBeGreaterThan(0);
     }
+  });
+});
+
+const COPY = `${KEY}${PRE_LAYOUT9_SUFFIX}`;
+const META = `${KEY}${PRE_LAYOUT9_META_SUFFIX}`;
+const RECOVERY = `${KEY}.recovery`;
+
+/** A layout-9 session that bought its office and saved: store, session, engine and price. */
+function purchased() {
+  const store = storeWith(officeReadyMarket());
+  const saves = layout9(store);
+  const engine = new GameEngine(saves.load(), { economy: 'ap4', layout: AP4G_LAYOUT });
+  const price = officePrice(engine.state);
+  expect(engine.purchaseOffice().ok).toBe(true);
+  expect(saves.save(engine.state)).toBe(true);
+  return { store, saves, engine, price, stored: store.map.get(KEY)! };
+}
+
+describe('AP4G-C3 write boundary: no cached approval', () => {
+  it('checks the original copy again at the first layout-9 write', () => {
+    const original = holderMarket();
+    // Copy removed after the load: written again from the unchanged original, then saved.
+    let store = storeWith(original);
+    let saves = layout9(store);
+    let state = saves.load();
+    store.removeItem(COPY);
+    store.removeItem(META);
+    expect(saves.save(state)).toBe(true);
+    expect(store.map.get(COPY)).toBe(original);
+    expect(readPreLayout9Meta(store.map.get(META))?.hash).toBe(textHash(original));
+
+    // Copy altered after the load: no write, the copy and the original stay; retries refuse.
+    store = storeWith(original);
+    saves = layout9(store);
+    state = saves.load();
+    store.setItem(COPY, `${original} `);
+    expect(saves.save(state)).toBe(false);
+    expect(saves.status).toBe('unavailable');
+    expect(saves.lastError).toBe(UNSAVED);
+    expect(saves.save(state)).toBe(false);
+    expect(store.map.get(KEY)).toBe(original);
+    expect(store.map.get(COPY)).toBe(`${original} `);
+    expect(store.map.has(`${KEY}.backup`)).toBe(false);
+
+    // Metadata missing or invalid, copy intact: completed for exactly that text, then saved.
+    for (const meta of [null, '{"format":"other"}', '{broken']) {
+      store = storeWith(original);
+      saves = layout9(store);
+      state = saves.load();
+      if (meta === null) store.removeItem(META);
+      else store.setItem(META, meta);
+      expect(saves.save(state), String(meta)).toBe(true);
+      expect(readPreLayout9Meta(store.map.get(META))?.length, String(meta)).toBe(original.length);
+      expect(store.map.get(COPY)).toBe(original);
+    }
+
+    // Copy storage failing at the write: refused, nothing written.
+    store = storeWith(original);
+    saves = layout9(store);
+    state = saves.load();
+    store.removeItem(COPY);
+    store.failSet = (key) => key === COPY;
+    expect(saves.save(state)).toBe(false);
+    expect(store.map.get(KEY)).toBe(original);
+  });
+
+  it('keeps the replaced text as verified recovery when the copy holds an earlier original', () => {
+    const { store, saves, price } = purchased();
+    expect(saves.rollbackLayout9()).toMatchObject({ ok: true, refund: price });
+    const rolled = store.map.get(KEY)!;
+    const again = layout9(store);
+    const state = again.load();
+    expect(again.migration).toMatchObject({ backup: 'kept' });
+    // Something replaced the recovery copy before the first write: it is written again.
+    store.setItem(RECOVERY, 'other');
+    expect(again.save(state)).toBe(true);
+    expect(store.map.get(RECOVERY)).toBe(rolled);
+    // A recovery copy that cannot be written refuses the write.
+    const blocked = storeWith(rolled);
+    blocked.setItem(COPY, store.map.get(COPY)!);
+    blocked.setItem(META, store.map.get(META)!);
+    const session = layout9(blocked);
+    const opened = session.load();
+    expect(session.migration?.status).toBe('migrated');
+    blocked.failSet = (key) => key === RECOVERY;
+    expect(session.save(opened)).toBe(false);
+    expect(blocked.map.get(KEY)).toBe(rolled);
+  });
+});
+
+describe('AP4G-C3 stale sessions (same origin, one storage)', () => {
+  it('an open layout-8 session cannot overwrite a market migrated meanwhile', () => {
+    const original = holderMarket();
+    const ap2 = readFileSync('tests/fixtures/ap4a/ap3c-20.json', 'utf8');
+    const store = storeWith(original);
+    const old = layout8(store);
+    const oldState = old.load();
+    expect(old.writable).toBe(true);
+    const newer = layout9(store);
+    expect(newer.save(newer.load())).toBe(true);
+    const stored9 = store.map.get(KEY)!;
+
+    expect(old.save(oldState)).toBe(false);
+    expect(old.lock).toBe('stale');
+    expect(old.status).toBe('unavailable');
+    expect(old.lastError).toBe(UNSAVED);
+    expect(old.reset()).toBe(false);
+    expect(old.restore(original)).toBe(false);
+    expect(old.importFrom({ read: () => ap2 })).toBeNull();
+    expect(old.rollbackLayout9()).toMatchObject({ ok: false, reason: 'locked' });
+    expect(store.map.get(KEY)).toBe(stored9);
+    // Loaded again, the layout-8 build refuses the layout-9 market as before.
+    const reopened = old.load();
+    expect(old.lock).toBe('unreadable');
+    expect(old.save(reopened)).toBe(false);
+    expect(store.map.get(KEY)).toBe(stored9);
+  });
+
+  it('an older layout-9 session cannot undo a rollback or a restore', () => {
+    for (const replace of ['rollback', 'restore'] as const) {
+      const store = storeWith(holderMarket());
+      const first = layout9(store);
+      expect(first.save(first.load())).toBe(true);
+      const open = layout9(store);
+      const state = open.load();
+      const other = replace === 'rollback' ? layout8(store) : layout9(store);
+      other.load();
+      const result =
+        replace === 'rollback' ? other.rollbackLayout9() : other.restorePreLayout9(true);
+      expect(result.ok, replace).toBe(true);
+      const replaced = store.map.get(KEY)!;
+      expect(open.save(state), replace).toBe(false);
+      expect(open.lock, replace).toBe('stale');
+      expect(open.rollbackLayout9(state), replace).toMatchObject({ ok: false, reason: 'locked' });
+      expect(open.restorePreLayout9(true, state), replace).toMatchObject({ reason: 'locked' });
+      expect(open.reset(), replace).toBe(false);
+      expect(store.map.get(KEY), replace).toBe(replaced);
+    }
+  });
+
+  it('two sessions of the same build: the first write wins, the other stops saving', () => {
+    const store = storeWith(holderMarket());
+    const a = layout9(store);
+    const b = layout9(store);
+    const stateA = a.load();
+    const stateB = b.load();
+    expect(a.save(stateA)).toBe(true);
+    const written = store.map.get(KEY);
+    expect(b.save(stateB)).toBe(false);
+    expect(b.lock).toBe('stale');
+    expect(store.map.get(KEY)).toBe(written);
+    expect(a.save(stateA)).toBe(true);
+    // A session that never loaded does not autosave over a market of another layout.
+    const blind = layout8(store);
+    expect(blind.save(createInitialState('ap4'))).toBe(false);
+    expect(blind.lock).toBe('stale');
+    expect(store.map.get(KEY)).toBe(written);
+  });
+});
+
+describe('AP4G-C3 rollback and restore: safe failure or uncertain result', () => {
+  it('fails safely before the primary write; the session saves on', () => {
+    // The recovery copy cannot be written.
+    let { store, saves, engine, stored } = purchased();
+    store.failSet = (key) => key === RECOVERY;
+    expect(saves.rollbackLayout9()).toEqual({
+      ok: false,
+      refund: 0,
+      outcome: 'unchanged',
+      reason: 'storage',
+    });
+    expect(store.map.get(KEY)).toBe(stored);
+    expect(saves.writable).toBe(true);
+    store.heal();
+    expect(saves.save(engine.state)).toBe(true);
+
+    // The main write throws and storage verifiably holds the old market.
+    ({ store, saves, engine, stored } = purchased());
+    store.failSet = (key) => key === KEY;
+    expect(saves.rollbackLayout9()).toMatchObject({ outcome: 'unchanged', reason: 'storage' });
+    expect(store.map.get(KEY)).toBe(stored);
+    expect(store.map.get(RECOVERY)).toBe(stored);
+    expect(saves.writable).toBe(true);
+    store.heal();
+    expect(saves.save(engine.state)).toBe(true);
+  });
+
+  it('a write followed by a failed or altered read-back is uncertain and stops saving', () => {
+    for (const read of ['throw', 'alter'] as const) {
+      const { store, saves, engine, price, stored } = purchased();
+      store.afterWrite = { key: KEY, read };
+      expect(saves.rollbackLayout9(), read).toEqual({
+        ok: false,
+        refund: 0,
+        outcome: 'uncertain',
+        reason: 'storage',
+      });
+      expect(saves.lock, read).toBe('uncertain');
+      expect(saves.lastError, read).toBe(UNSAVED);
+      expect(saves.save(engine.state), read).toBe(false);
+      expect(saves.rollbackLayout9(), read).toMatchObject({ reason: 'locked' });
+      expect(saves.export(engine.state), read).toContain('KurdMart-backup');
+      // Recovery kept the layout-9 market; loading again shows what landed (here: the
+      // rollback, with its single refund) and a second rollback refunds nothing.
+      expect(store.map.get(RECOVERY), read).toBe(stored);
+      store.heal();
+      const old = layout8(store);
+      expect(old.load().money, read).toBe(
+        validateSave(JSON.parse(stored), 'ap4', 9)!.money + price,
+      );
+      expect(old.rollbackLayout9(), read).toMatchObject({ refund: 0, reason: 'not-layout9' });
+    }
+    // The main write throws and storage cannot be read: uncertain as well.
+    const { store, saves } = purchased();
+    store.failSet = (key) => key === KEY;
+    store.alterGet = (key, value) => {
+      if (key === KEY && store.map.get(RECOVERY) === value) throw new Error('read failed');
+      return value;
+    };
+    expect(saves.rollbackLayout9()).toMatchObject({ outcome: 'uncertain', reason: 'storage' });
+    expect(saves.lock).toBe('uncertain');
+  });
+
+  it('flushes the open game first and reports whether that worked', () => {
+    const { store, saves, engine, price } = purchased();
+    for (let t = 0; t < 10_000; t += 100) engine.update(100);
+    const latest = structuredClone(engine.state);
+    expect(saves.rollbackLayout9(engine.state)).toEqual({ ok: true, refund: price, flushed: true });
+    expect(loaded8(store.map.get(KEY)!).money).toBe(latest.money + price);
+    expect(loaded8(store.map.get(KEY)!).elapsed).toBe(latest.elapsed);
+
+    // A session that cannot save (the layout-8 build on a layout-9 market) cannot flush:
+    // nothing happens, and the caller may roll back the stored market without it.
+    const other = purchased();
+    const old = layout8(other.store);
+    old.load();
+    expect(old.rollbackLayout9(createInitialState('ap4'))).toMatchObject({
+      ok: false,
+      outcome: 'unchanged',
+      reason: 'flush',
+    });
+    expect(other.store.map.get(KEY)).toBe(other.stored);
+    expect(old.rollbackLayout9()).toMatchObject({ ok: true, flushed: false });
+
+    // A flush whose read-back fails is uncertain; nothing more is written.
+    const third = purchased();
+    third.store.afterWrite = { key: KEY, read: 'alter' };
+    expect(third.saves.rollbackLayout9(third.engine.state)).toMatchObject({
+      outcome: 'uncertain',
+      reason: 'flush',
+    });
+    expect(third.saves.lock).toBe('uncertain');
+    expect(third.store.map.has(RECOVERY)).toBe(false);
+  });
+
+  it('refuses a rollback or restore whose stored market changed under the session', () => {
+    const { store, saves, engine } = purchased();
+    const other = layout9(store);
+    expect(other.save(other.load())).toBe(true);
+    const written = store.map.get(KEY);
+    expect(saves.rollbackLayout9()).toMatchObject({ outcome: 'unchanged', reason: 'stale' });
+    expect(saves.lock).toBe('stale');
+    expect(saves.restorePreLayout9(true, engine.state)).toMatchObject({ reason: 'locked' });
+    expect(store.map.get(KEY)).toBe(written);
+
+    // The same with the open game passed in: its flush is refused as stale, nothing written.
+    for (const action of ['rollback', 'restore'] as const) {
+      const next = purchased();
+      const meanwhile = layout9(next.store);
+      expect(meanwhile.save(meanwhile.load())).toBe(true);
+      const now = next.store.map.get(KEY);
+      const result =
+        action === 'rollback'
+          ? next.saves.rollbackLayout9(next.engine.state)
+          : next.saves.restorePreLayout9(true, next.engine.state);
+      expect(result, action).toMatchObject({ ok: false, outcome: 'unchanged', reason: 'stale' });
+      expect(next.saves.lock, action).toBe('stale');
+      expect(next.store.map.get(KEY), action).toBe(now);
+      expect(next.store.map.has(RECOVERY), action).toBe(false);
+    }
+  });
+
+  it('restores only a valid layout-8 original matching its metadata; uncertain stays locked', () => {
+    const { store, saves, engine, stored } = purchased();
+    const original = store.map.get(COPY)!;
+    const meta = store.map.get(META)!;
+    // A layout-9 text with matching length and hash: not a layout-8 original.
+    store.setItem(COPY, stored);
+    store.setItem(
+      META,
+      JSON.stringify({ ...JSON.parse(meta), length: stored.length, hash: textHash(stored) }),
+    );
+    expect(saves.restorePreLayout9(true)).toMatchObject({
+      outcome: 'unchanged',
+      reason: 'invalid-original',
+    });
+    // The original with metadata for another balance.
+    store.setItem(COPY, original);
+    store.setItem(META, JSON.stringify({ ...JSON.parse(meta), money: 1 }));
+    expect(saves.restorePreLayout9(true)).toMatchObject({ reason: 'invalid-original' });
+    // Metadata missing: damaged. Nothing was written by any of these.
+    store.removeItem(META);
+    expect(saves.restorePreLayout9(true)).toMatchObject({ reason: 'damaged' });
+    expect(store.map.get(KEY)).toBe(stored);
+    expect(saves.writable).toBe(true);
+
+    // With valid metadata: the open game is flushed into recovery, the original written; a
+    // failed read-back is uncertain and locks the session. The copy never changes.
+    store.setItem(META, meta);
+    store.afterWrite = { key: KEY, read: 'throw' };
+    expect(saves.restorePreLayout9(true, engine.state)).toEqual({
+      ok: false,
+      outcome: 'uncertain',
+      reason: 'flush',
+    });
+    store.heal();
+    // The primary write lands but reads back altered: uncertain, locked, recovery and copy kept.
+    const second = purchased();
+    const secondCopy = second.store.map.get(COPY);
+    second.store.afterWrite = { key: KEY, read: 'alter' };
+    expect(second.saves.restorePreLayout9(true)).toEqual({
+      ok: false,
+      outcome: 'uncertain',
+      reason: 'storage',
+    });
+    expect(second.saves.lock).toBe('uncertain');
+    expect(second.saves.save(second.engine.state)).toBe(false);
+    expect(second.store.map.get(RECOVERY)).toBe(second.stored);
+    expect(second.store.map.get(COPY)).toBe(secondCopy);
+
+    const retry = layout9(store);
+    retry.load();
+    expect(retry.restorePreLayout9(true)).toEqual({ ok: true, flushed: false });
+    expect(store.map.get(KEY)).toBe(original);
+    expect(store.map.get(RECOVERY)).toBe(JSON.stringify(engine.state));
+    expect(store.map.get(COPY)).toBe(original);
+    expect(store.map.get(META)).toBe(meta);
   });
 });
