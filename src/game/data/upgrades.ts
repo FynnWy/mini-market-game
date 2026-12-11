@@ -4,9 +4,10 @@ import { farmStandSpot, machineStandSpot } from './standSpots';
 import { GAME_CONFIG } from './gameConfig';
 import { AP1_ENGAGEMENT, ap1Enabled, qualityPriceMultiplier } from './departments';
 import { ap2SalePrice } from './departmentEconomy';
-import { AP3C_CURVES, incomeScale } from './demandEconomy';
+import { AP3C_CURVES, bayCurves, incomeScale } from './demandEconomy';
 import { ap4Limit } from './supplyEconomy';
-import { AP4_ECONOMY } from './ap4Economy';
+import { AP4_ECONOMY, AP4G_S7, s7Market } from './ap4Economy';
+import { layout9OfficeOwned } from './layout9';
 import type { GameState, ProductDefinition, UpgradeDefinition, UpgradeId } from '../types';
 export const UPGRADES: UpgradeDefinition[] = [
   {
@@ -529,15 +530,18 @@ export const upgradeCost = (state: GameState, id: UpgradeId): number => {
     state.ap2 && AP2_CAPACITY.has(id)
       ? Math.max(
           flight,
-          Math.round(capacityMinutes(id) * incomeScale(requiredPlayerLevel(state, id))),
+          Math.round(capacityMinutes(state, id) * incomeScale(requiredPlayerLevel(state, id))),
         )
       : flight;
   return state.supply ? ap4StaffCost(state, id, ap2) : ap2;
 };
-const capacityMinutes = (id: UpgradeId): number =>
-  id === 'secondCashier'
-    ? AP3C_CURVES.capacityPrice.laneMinutes
-    : AP3C_CURVES.capacityPrice.minutes;
+/** Checkout 2 at the lane minutes (S7: 3; lanes 3 and 4 keep theirs, extraLaneCost). */
+const capacityMinutes = (state: GameState, id: UpgradeId): number =>
+  id !== 'secondCashier'
+    ? AP3C_CURVES.capacityPrice.minutes
+    : s7Market(state)
+      ? AP4G_S7.secondCheckout.laneMinutes
+      : AP3C_CURVES.capacityPrice.laneMinutes;
 /**
  * AP4E BAL-02: AP4 markets hire staff at higher prices, never below the AP2 price. The first
  * cashier costs `cashierHire` (later cashier levels are speed and keep their price). Stock
@@ -547,11 +551,25 @@ const capacityMinutes = (id: UpgradeId): number =>
  */
 const ap4StaffCost = (state: GameState, id: UpgradeId, ap2: number): number => {
   const level = state.upgrades[id];
-  if (id === 'cashier' && level === 0) return Math.max(ap2, AP4_ECONOMY.staff.cashierHire);
+  const s7 = s7Market(state);
+  if (id === 'cashier' && level === 0)
+    return Math.max(ap2, s7 ? AP4G_S7.staff.cashierHire : AP4_ECONOMY.staff.cashierHire);
+  // AP4G-C2: the accountant follows income, at the buyer's player level.
+  if (id === 'accountant' && s7) return Math.max(ap2, accountantIncomePrice(state));
   if (id !== 'helpers') return ap2;
-  const { first, growth, incomeMinutes } = AP4_ECONOMY.stockWorkers;
+  const { growth, incomeMinutes } = AP4_ECONOMY.stockWorkers;
+  const first = s7 ? AP4G_S7.stockWorkers.first : AP4_ECONOMY.stockWorkers.first;
   const income = Math.round(incomeMinutes * incomeScale(requiredPlayerLevel(state, id)));
   return Math.max(ap2, Math.ceil(first * growth ** level), income);
+};
+/**
+ * AP4G-C2 (contract §3, O3): accountant level n (the level this purchase buys, owned + 1) costs
+ * `firstMinutes + perLevel × (n − 1)` income minutes at the buyer's player level now.
+ */
+const accountantIncomePrice = (state: GameState): number => {
+  const { firstMinutes, perLevel } = AP4G_S7.accountant;
+  const target = state.upgrades.accountant + 1;
+  return Math.round((firstMinutes + perLevel * (target - 1)) * incomeScale(playerLevel(state.xp)));
 };
 const flightUpgradeCost = (state: GameState, id: UpgradeId): number => {
   const upgrade = upgradeById(id);
@@ -566,8 +584,27 @@ export const upgradePrerequisitesMet = (state: GameState, id: UpgradeId): boolea
   Object.entries(upgradeById(id).requires ?? {}).every(
     ([key, level]) => state.upgrades[key as UpgradeId] >= level!,
   );
-export const requiredPlayerLevel = (state: GameState, id: UpgradeId): number =>
-  upgradeById(id).playerLevels?.[state.upgrades[id] + 1] ?? 1;
+export const requiredPlayerLevel = (state: GameState, id: UpgradeId): number => {
+  const next = state.upgrades[id] + 1;
+  // AP4G-C2: an S7 market opens checkout 2 at player level 25.
+  if (id === 'secondCashier' && next === 1 && s7Market(state))
+    return AP4G_S7.secondCheckout.playerLevel;
+  return upgradeById(id).playerLevels?.[next] ?? 1;
+};
+/**
+ * AP4G-C2: the S7 purchase gates on top of `requires`. Checkout 2 needs expansion 4, the
+ * accountant needs the office annex. Like player levels, they restrict buying the next level
+ * only: loading a save never checks them (SaveSystem keeps what a market owns).
+ */
+export const s7GateMet = (state: GameState, id: UpgradeId): boolean => {
+  if (!s7Market(state)) return true;
+  if (id === 'secondCashier') return state.upgrades.expansion >= AP4G_S7.secondCheckout.expansion;
+  if (id === 'accountant') return layout9OfficeOwned(state);
+  return true;
+};
+/** Everything a purchase needs besides player level, orders and money. */
+export const upgradeGateMet = (state: GameState, id: UpgradeId): boolean =>
+  upgradePrerequisitesMet(state, id) && s7GateMet(state, id);
 export const requiredOrders = (state: GameState, id: UpgradeId): number =>
   upgradeById(id).ordersRequired?.[state.upgrades[id] + 1] ?? 0;
 /** Premium brand is retired in AP2 markets; Flight Edition and AP1 keep it. */
@@ -575,7 +612,7 @@ export const brandRetired = (state: GameState, id: UpgradeId): boolean =>
   id === 'brand' && Boolean(state.ap2);
 export const upgradeAvailable = (state: GameState, id: UpgradeId): boolean =>
   !brandRetired(state, id) &&
-  upgradePrerequisitesMet(state, id) &&
+  upgradeGateMet(state, id) &&
   playerLevel(state.xp) >= requiredPlayerLevel(state, id) &&
   state.totalServed >= requiredOrders(state, id);
 export const playerLevel = (xp: number): number =>
@@ -623,11 +660,12 @@ export const personalServiceTip = (amount: number): number =>
   Math.ceil(amount * PERSONAL_SERVICE_TIP);
 /**
  * Carts before any cart upgrade; AP1 starts busier and adds carts with each expansion. AP2
- * (AP3C §4.3): bays are carts, with their own start and per-expansion values.
+ * (AP3C §4.3): bays are carts, with their own start and per-expansion values (an S7 market's
+ * from expansion 1, `bayCurves`).
  */
 export const startCarts = (state: GameState): number =>
   state.ap2
-    ? AP3C_CURVES.bays.start + AP3C_CURVES.bays.perExpansion * state.upgrades.expansion
+    ? bayCurves(state).start + bayCurves(state).perExpansion * state.upgrades.expansion
     : ap1Enabled(state)
       ? AP1_ENGAGEMENT.startCarts + AP1_ENGAGEMENT.cartsPerExpansion * state.upgrades.expansion
       : GAME_CONFIG.customerStartCarts;
@@ -650,3 +688,30 @@ export const upgradeLimit = (state: GameState, id: UpgradeId): number => {
   if (id !== 'carts' || !state.ap2) return max;
   return Math.max(state.upgrades.carts, Math.min(max, GAME_CONFIG.customerMax - startCarts(state)));
 };
+
+/**
+ * AP4G-C2 (contract §3): the office annex, a one-time purchase of an AP4 market on layout 9. It
+ * is not an upgrade level (no other edition has it, and no save of another edition changes):
+ * the market owns it as `state.officeAnnex`, with the amount paid for it.
+ */
+export const officeOffered = (state: GameState): boolean =>
+  s7Market(state) && !layout9OfficeOwned(state);
+/** The office's purchase pad shows from expansion 3; before it the annex is not for sale yet. */
+export const officeVisible = (state: GameState): boolean =>
+  officeOffered(state) && state.upgrades.expansion >= AP4G_S7.office.expansion;
+/**
+ * 2.5 income minutes at the buyer's player level (at least level 15, where it opens): the price
+ * moves with the player's level until the purchase, and is fixed in `officeAnnex.paid` after.
+ */
+export const officePrice = (state: GameState): number =>
+  Math.round(
+    AP4G_S7.office.incomeMinutes *
+      incomeScale(Math.max(AP4G_S7.office.playerLevel, playerLevel(state.xp))),
+  );
+/** Why the office cannot be bought yet, as short sign copy, or null when it is open. */
+export function officeRequirement(state: GameState): string | null {
+  if (state.upgrades.expansion < AP4G_S7.office.expansion) return 'Locked';
+  if (playerLevel(state.xp) < AP4G_S7.office.playerLevel)
+    return `Level ${AP4G_S7.office.playerLevel}`;
+  return null;
+}

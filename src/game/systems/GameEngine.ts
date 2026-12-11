@@ -5,6 +5,7 @@ import { PRODUCTS, plotCount, productById } from '../data/products';
 import {
   COMPACT_LAYOUT,
   FLIGHT_LAYOUT,
+  AP4G_LAYOUT,
   PARKING_BAYS,
   compactLayout,
   layoutVersionOf,
@@ -12,9 +13,11 @@ import {
   machinePosition,
   plotAt,
   shelfPosition,
+  stockReachAnchor,
   trashPosition,
   type LayoutVersion,
 } from '../data/layout';
+import { layout9View, type Layout9View } from '../data/layout9View';
 import { MACHINES } from '../data/machines';
 import { cartCapacity } from '../data/upgrades';
 import { AP4_LAYOUT, ap4LayoutView, type Ap4LayoutView } from '../data/ap4Layout';
@@ -33,7 +36,7 @@ import { EconomySystem } from './EconomySystem';
 import { FarmingSystem } from './FarmingSystem';
 import { InventorySystem } from './InventorySystem';
 import { createInitialState } from './SaveSystem';
-import { UpgradeSystem } from './UpgradeSystem';
+import { UpgradeSystem, type OfficePurchaseResult } from './UpgradeSystem';
 import { MachineSystem } from './MachineSystem';
 import { WorkerSystem } from './WorkerSystem';
 import { ProgressionSystem } from './ProgressionSystem';
@@ -45,7 +48,8 @@ import { PatienceSystem } from './PatienceSystem';
 import { DemandMonitor } from './DemandMonitor';
 import type { DemandView, ParkingView } from '../data/demandEconomy';
 import { CareerSystem } from './CareerSystem';
-import { PurchasePadSystem } from './PurchasePadSystem';
+import { PurchasePadSystem, type OfficeOfferView } from './PurchasePadSystem';
+import { cashLedger, type CashLedgerView } from '../data/cashLedger';
 import { DepartmentSystem } from './DepartmentSystem';
 import type {
   DepartmentCommandResult,
@@ -78,6 +82,9 @@ export interface GameEngineOptions {
    * layout 7 (compact growth) runs only when asked for explicitly, until the renderer draws it.
    * Flight Edition engines always use layout 6. A save in the other layout is moved once, here,
    * keeping its economy; see migrateLayout.ts.
+   *
+   * AP4 only: `9` runs the AP4G production geometry (data/layout9.ts) instead of layout 8. It
+   * is an explicit opt-in until the coordinated switch after AP4G-C/D; saves stay on layout 8.
    */
   layout?: LayoutVersion;
   /**
@@ -94,12 +101,15 @@ export interface GameEngineOptions {
   economy?: 'ap2' | 'ap4';
 }
 /**
- * The layout an engine with these options runs on: 8 for the AP4 economy, 7 for the AP2
- * economy and for `{ ap1: true, layout: 7 }`, otherwise 6.
+ * The layout an engine with these options runs on: 8 for the AP4 economy (9 with
+ * `{ economy: 'ap4', layout: 9 }`), 7 for the AP2 economy and for `{ ap1: true, layout: 7 }`,
+ * otherwise 6.
  */
 export const engineLayout = (options: GameEngineOptions = {}): LayoutVersion =>
   options.economy === 'ap4'
-    ? AP4_LAYOUT
+    ? options.layout === AP4G_LAYOUT
+      ? AP4G_LAYOUT
+      : AP4_LAYOUT
     : options.economy === 'ap2' || (options.ap1 && options.layout === COMPACT_LAYOUT)
       ? COMPACT_LAYOUT
       : FLIGHT_LAYOUT;
@@ -193,7 +203,11 @@ export class GameEngine {
     this.office = new OfficeSystem(state, emit);
     this.driveThrough = new DriveThroughSystem(state, this.inventory, this.economy, emit);
     this.cashCollection = new CashCollectionSystem(state, this.economy, emit);
-    this.pads = new PurchasePadSystem(state, (id, at) => this.purchaseUpgrade(id, at));
+    this.pads = new PurchasePadSystem(
+      state,
+      (id, at) => this.purchaseUpgrade(id, at),
+      (at) => this.purchaseOffice(at).ok,
+    );
     this.departments = new DepartmentSystem(state, this.inventory, this.economy, emit);
     this.supply = new SupplySystem(state, this.inventory, emit);
     this.logistics = new LogisticsSystem(state, this.inventory, this.supply, emit);
@@ -213,11 +227,43 @@ export class GameEngine {
 
   purchaseUpgrade(id: UpgradeId, at?: Vec2): boolean {
     const purchased = this.upgrades.purchase(id, at);
+    if (purchased) this.afterBuild(id);
+    return purchased;
+  }
+  /**
+   * AP4G-C2: buys the office annex of an AP4 market on layout 9 (contract §3). `quote` is the
+   * price the caller showed (`getOfficeOffer().price`): the purchase happens only at that price.
+   * The annex's walls appear at once; anyone standing in them steps aside.
+   */
+  purchaseOffice(at?: Vec2, quote?: number): OfficePurchaseResult {
+    const result = this.upgrades.purchaseOffice(at, quote);
+    if (result.ok) this.afterBuild(null);
+    return result;
+  }
+  /**
+   * AP4G-C2: the office annex for sale, read-only: price now (2.5 income minutes at the player's
+   * level), the gate still missing, the pad and its hold. Null while the market cannot buy one
+   * (not an AP4 market on layout 9, or the annex is owned); `visible` is false before expansion 3.
+   */
+  getOfficeOffer(): OfficeOfferView | null {
+    return this.pads.officeView();
+  }
+  /**
+   * AP4G-C2: every holder of the market's money (balance, cash piles, the accountant's bag, the
+   * vault, a running thief) and their sum. Read-only, for the cash feedback and for tests: the
+   * sum changes only by sales and purchases (and a thief's escape).
+   */
+  getCashLedger(): CashLedgerView {
+    return cashLedger(this.state);
+  }
+  /** New walls of a purchase: the player and every walker step out of them. */
+  private afterBuild(id: UpgradeId | null): void {
     // Management can construct a processor where the player is standing.
     // Place them at its loading side instead of trapping them inside new collision geometry.
-    if (purchased && !this.canWalk(this.state.player)) {
+    if (!this.canWalk(this.state.player)) {
       // AP4 builds no processors: its unlock ids list a product at the stand.
-      const machine = !this.state.supply && MACHINES.find((entry) => entry.upgrade === id);
+      const machine =
+        id !== null && !this.state.supply && MACHINES.find((entry) => entry.upgrade === id);
       const loadingSide = machine && machineLoadingSpot(this.state, machine);
       // Layout 7: a zone's new wall or stand moves the player one step aside, not to the start.
       const aside = compactLayout(this.state)
@@ -228,7 +274,7 @@ export class GameEngine {
           ? loadingSide
           : (aside ?? { ...GAME_CONFIG.playerStart });
     }
-    if (purchased) {
+    {
       const { customers, workers, security } = this.state;
       for (const actor of [
         ...customers,
@@ -241,7 +287,6 @@ export class GameEngine {
       for (const worker of workers) repairWalk(this.state, worker, 'staff');
       repairWalk(this.state, this.state.office.accountant, 'accountant');
     }
-    return purchased;
   }
   /**
    * Read-only department views for the UI (contract v2). AP1: the tomato stand; AP2: every
@@ -317,11 +362,22 @@ export class GameEngine {
   }
   /**
    * AP4 (contract §8): layout 8 as the renderer draws it, with what is open now. Null outside
-   * AP4 markets. Read-only.
+   * AP4 markets. Read-only. A layout-9 engine still answers it for compatibility (its lot is
+   * layout 9's lot; everything else is layout 8's): draw layout 9 from getLayout9().
    */
   getAp4Layout(): Ap4LayoutView | null {
     return this.state.supply
       ? ap4LayoutView(this.state, Math.min(PARKING_BAYS, cartCapacity(this.state)))
+      : null;
+  }
+  /**
+   * AP4G-C1 (docs/AP4GC_LAYOUT9.md): layout 9 as the renderer draws it, with what is open now:
+   * modules, walls, doors, counters and their spots, pallets, lanes, the 50-slot snake, lot,
+   * office annex and pad places. Null unless this engine runs layout 9. Read-only.
+   */
+  getLayout9(): Layout9View | null {
+    return this.state.supply && this.state.layoutVersion === AP4G_LAYOUT
+      ? layout9View(this.state, Math.min(PARKING_BAYS, cartCapacity(this.state)))
       : null;
   }
   /** AP4: one view per listed product's pallet; empty outside AP4 markets. */
@@ -489,8 +545,10 @@ export class GameEngine {
         }
       }
       const shelf = shelfPosition(this.state, product);
+      // Layout 9: reach is measured from a point in front of the section (layout9StockAnchor).
+      const reach = stockReachAnchor(this.state, product);
       if (
-        distance(this.state.player, shelf) <= GAME_CONFIG.interactionRadius &&
+        distance(this.state.player, reach) <= GAME_CONFIG.interactionRadius &&
         this.stockElapsed >= GAME_CONFIG.stockInterval &&
         this.inventory.stock(product.id)
       ) {
@@ -511,7 +569,7 @@ export class GameEngine {
         });
       }
       if (
-        distance(this.state.player, shelf) <= GAME_CONFIG.interactionRadius &&
+        distance(this.state.player, reach) <= GAME_CONFIG.interactionRadius &&
         this.state.inventory[product.id] > 0 &&
         this.state.shelves[product.id] >= this.state.shelfCapacities[product.id]
       ) {

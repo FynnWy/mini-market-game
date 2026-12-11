@@ -13,6 +13,7 @@
  * playtest values (decision D6), calibrated with tests/ap2-economy-sim.test.ts.
  */
 import { DEPARTMENTS, departmentOfProduct, departmentOpen, stageOf } from './departmentEconomy';
+import { s7Stage, type S7State } from './ap4Economy';
 import { PRODUCTS } from './products';
 import type { GameState, ItemCounts, ProductId, Vec2 } from '../types';
 
@@ -152,6 +153,30 @@ export const extraLaneCost = (index: number): number =>
       incomeScale(AP3C_CURVES.checkout.extraLaneLevel[index] ?? 1),
   );
 
+/**
+ * The market's curve values: AP3C's, with the S7 stage an AP4 market on layout 9 has reached
+ * (ap4Economy.ts `AP4G_S7`). Every other market, and an S7 market before expansion 1, reads
+ * AP3C's values unchanged.
+ */
+type StagedState = S7State & Pick<GameState, 'upgrades'>;
+const stageOfMarket = s7Stage;
+export const basketCurves = (state: StagedState) => ({
+  ...AP3C_CURVES.basket,
+  ...stageOfMarket(state)?.basket,
+});
+export const bayCurves = (state: StagedState) => ({
+  ...AP3C_CURVES.bays,
+  ...stageOfMarket(state)?.bays,
+});
+export const checkoutCurves = (state: StagedState) => ({
+  ...AP3C_CURVES.checkout,
+  ...stageOfMarket(state)?.checkout,
+});
+export const demandBase = (state: StagedState): number =>
+  stageOfMarket(state)?.demandBase ?? AP3C_CURVES.demand.base;
+/** The checkout times a lane uses (`laneScanMs`, `personalScanMs`, `assistScanMs`). */
+export type CheckoutCurves = ReturnType<typeof checkoutCurves>;
+
 /** Stages of the visitor chain, upstream first (§4.1). */
 export type DemandStage = 'demand' | 'parking' | 'supply' | 'stands' | 'checkout';
 
@@ -259,9 +284,14 @@ export function scanOrder(basket: ItemCounts): ProductId[] {
  * item time, then the fixed order time is the payment. Shares follow the lane's own constants:
  * the cashier's, or the player's when they work an unstaffed lane alone.
  */
-export function scanItemIndex(items: number, fraction: number, personal = false): number | null {
+export function scanItemIndex(
+  items: number,
+  fraction: number,
+  personal = false,
+  curves: CheckoutCurves = AP3C_CURVES.checkout,
+): number | null {
   if (items < 1 || !(fraction >= 0)) return null;
-  const { orderMs, itemMs, personalOrderMs, personalItemMs } = AP3C_CURVES.checkout;
+  const { orderMs, itemMs, personalOrderMs, personalItemMs } = curves;
   const [order, item] = personal ? [personalOrderMs, personalItemMs] : [orderMs, itemMs];
   const itemShare = (item * items) / (order + item * items);
   if (fraction >= itemShare) return null;
@@ -312,11 +342,11 @@ export const meanStage = (state: Pick<GameState, 'ap2' | 'unlockedProducts'>): n
 
 /** Demand D: arrivals per minute before rush hours (§4.2). */
 export const demandPerMinute = (
-  state: Pick<GameState, 'ap2' | 'unlockedProducts' | 'upgrades'>,
+  state: Pick<GameState, 'ap2' | 'unlockedProducts' | 'upgrades'> & S7State,
 ): number => {
   const { demand } = AP3C_CURVES;
   return (
-    demand.base *
+    demandBase(state) *
     (1 + demand.perMarketing * state.upgrades.customers) *
     (1 + demand.perExpansion * state.upgrades.expansion + demand.perStage * storeDevelopment(state))
   );
@@ -328,20 +358,28 @@ export const preferenceWeight = (state: Pick<GameState, 'ap2'>, product: Product
 
 /** Items a shopper takes at the first stand, at most (§4.4). */
 export const firstStandItems = (
-  state: Pick<GameState, 'ap2' | 'upgrades'>,
+  state: Pick<GameState, 'ap2' | 'upgrades'> & S7State,
   product: ProductId,
-): number =>
-  Math.min(
-    AP3C_CURVES.basket.firstStandMax,
-    AP3C_CURVES.basket.firstStandBase +
+): number => {
+  const basket = basketCurves(state);
+  return Math.min(
+    basket.firstStandMax,
+    basket.firstStandBase +
       state.upgrades.expansion +
-      Math.floor((standStage(state, product) - 1) / AP3C_CURVES.basket.stagesPerItem),
+      Math.floor((standStage(state, product) - 1) / basket.stagesPerItem),
   );
+};
 
 /** Items a shopper takes at a second stand (§4.4). */
-export const secondStandItems = (state: Pick<GameState, 'ap2'>, product: ProductId): number =>
-  AP3C_CURVES.basket.secondItems +
-  Math.floor((standStage(state, product) - 1) / AP3C_CURVES.basket.stagesPerItem);
+export const secondStandItems = (
+  state: Pick<GameState, 'ap2'> & S7State & Partial<Pick<GameState, 'upgrades'>>,
+  product: ProductId,
+): number => {
+  const basket = state.upgrades
+    ? basketCurves({ ...state, upgrades: state.upgrades })
+    : AP3C_CURVES.basket;
+  return basket.secondItems + Math.floor((standStage(state, product) - 1) / basket.stagesPerItem);
+};
 
 /** Chance that a shopper visits a second stand (§4.4). */
 export const secondStandChance = (state: Pick<GameState, 'ap2' | 'unlockedProducts'>): number => {
@@ -353,18 +391,26 @@ export const secondStandChance = (state: Pick<GameState, 'ap2' | 'unlockedProduc
 };
 
 /** A staffed lane's time for one order of `items` items at cashier speed `multiplier` (§4.5). */
-export const laneScanMs = (items: number, multiplier: number): number =>
-  (AP3C_CURVES.checkout.orderMs + AP3C_CURVES.checkout.itemMs * Math.max(1, items)) / multiplier;
+export const laneScanMs = (
+  items: number,
+  multiplier: number,
+  curves: CheckoutCurves = AP3C_CURVES.checkout,
+): number => (curves.orderMs + curves.itemMs * Math.max(1, items)) / multiplier;
 
 /** The player's time alone at an unstaffed lane (§4.5). */
-export const personalScanMs = (items: number, multiplier: number): number =>
-  (AP3C_CURVES.checkout.personalOrderMs +
-    AP3C_CURVES.checkout.personalItemMs * Math.max(1, items)) /
-  multiplier;
+export const personalScanMs = (
+  items: number,
+  multiplier: number,
+  curves: CheckoutCurves = AP3C_CURVES.checkout,
+): number => (curves.personalOrderMs + curves.personalItemMs * Math.max(1, items)) / multiplier;
 
 /** The player's register beside a staffed lane's cashier, never slower than the cashier (§4.6). */
-export const assistScanMs = (items: number, multiplier: number): number =>
+export const assistScanMs = (
+  items: number,
+  multiplier: number,
+  curves: CheckoutCurves = AP3C_CURVES.checkout,
+): number =>
   Math.min(
-    laneScanMs(items, multiplier),
-    AP3C_CURVES.checkout.assistOrderMs + AP3C_CURVES.checkout.assistItemMs * Math.max(1, items),
+    laneScanMs(items, multiplier, curves),
+    curves.assistOrderMs + curves.assistItemMs * Math.max(1, items),
   );

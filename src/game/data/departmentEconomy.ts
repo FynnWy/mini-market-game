@@ -13,7 +13,7 @@
  * (office.ts) read it without an import cycle.
  */
 import { productById } from './products';
-import { AP4_ECONOMY } from './ap4Economy';
+import { AP4_ECONOMY, AP4G_S7, s7Market, type S7State } from './ap4Economy';
 import type { DepartmentId, DepartmentUpgrade } from './departments';
 import type { GameState, ProductId } from '../types';
 
@@ -199,9 +199,16 @@ export const departmentDefinition = (id: DepartmentId): DepartmentDefinition =>
 export const departmentOfProduct = (product: ProductId): DepartmentDefinition | undefined =>
   DEPARTMENTS.find((entry) => entry.products.includes(product));
 
-const basePrice = (product: ProductId): number => productById(product)!.sellingPrice;
-const primaryPrice = (definition: DepartmentDefinition): number =>
-  basePrice(definition.products[0]);
+/**
+ * A product's base sale price at quality 1. AP4G-C2: an S7 market's base is ×1.1, rounded to
+ * whole dollars (`priceFactor`), and every price that follows the base follows it.
+ */
+const basePrice = (product: ProductId, priceFactor = 1): number => {
+  const base = productById(product)!.sellingPrice;
+  return priceFactor === 1 ? base : Math.round(base * priceFactor);
+};
+const primaryPrice = (definition: DepartmentDefinition, priceFactor = 1): number =>
+  basePrice(definition.products[0], priceFactor);
 
 /** Lowest level of each upgrade: sellers count from 0, quality and speed from 1. */
 export const minimumLevel = (kind: DepartmentUpgrade): number => (kind === 'staff' ? 0 : 1);
@@ -223,8 +230,8 @@ export const qualityFactor = (quality: number): number =>
   AP2_CURVES.milestonePriceStep ** (stageOf(quality) - 1);
 
 /** Sale price of one item: whole dollars, the base price at quality 1. */
-export const ap2Price = (product: ProductId, quality: number): number =>
-  Math.round(basePrice(product) * qualityFactor(quality));
+export const ap2Price = (product: ProductId, quality: number, priceFactor = 1): number =>
+  Math.round(basePrice(product, priceFactor) * qualityFactor(quality));
 
 /** Seller places per stand: two, plus one at each staff milestone reached (AP3C, §14). */
 export const maxStaff = (quality: number): number =>
@@ -269,10 +276,13 @@ const hireStep = (sellers: number): number => {
 
 /**
  * The department prices of a market. AP2 and AP4 differ only in the seller price factor
- * (AP4E BAL-02); quality and speed cost the same in both.
+ * (AP4E BAL-02); quality and speed cost the same in both. AP4G-C2: an S7 market hires at 48 and
+ * prices every department level from its ×1.1 base (`priceFactor`).
  */
 export interface DepartmentPricing {
   hireFactor: number;
+  /** Factor on the base sale price (1 outside S7); level costs follow the new base. */
+  priceFactor?: number;
 }
 export const AP2_PRICING: DepartmentPricing = { hireFactor: AP2_CURVES.hireCost.factor };
 export const AP4_PRICING: DepartmentPricing = {
@@ -280,9 +290,19 @@ export const AP4_PRICING: DepartmentPricing = {
     return AP4_ECONOMY.staff.hireFactor;
   },
 };
-/** The department prices of this market: AP4 markets (`state.supply`) hire at AP4 prices. */
-export const departmentPricing = (state: Pick<GameState, 'supply'>): DepartmentPricing =>
-  state.supply ? AP4_PRICING : AP2_PRICING;
+export const S7_PRICING: DepartmentPricing = {
+  hireFactor: AP4G_S7.staff.hireFactor,
+  priceFactor: AP4G_S7.priceFactor,
+};
+/**
+ * The department prices of this market: AP4 markets (`state.supply`) hire at AP4 prices, an AP4
+ * market on layout 9 at S7's.
+ */
+export const departmentPricing = (state: Pick<GameState, 'supply'> & S7State): DepartmentPricing =>
+  s7Market(state) ? S7_PRICING : state.supply ? AP4_PRICING : AP2_PRICING;
+/** The base sale price factor of a market: 1.1 in S7, else 1. */
+export const salePriceFactor = (state: S7State): number =>
+  s7Market(state) ? AP4G_S7.priceFactor : 1;
 
 /** Cost of the level after `level`. Whole dollars. */
 export function levelCost(
@@ -291,7 +311,7 @@ export function levelCost(
   level: number,
   pricing: DepartmentPricing = AP2_PRICING,
 ): number {
-  const base = primaryPrice(definition);
+  const base = primaryPrice(definition, pricing.priceFactor);
   const raw =
     kind === 'quality'
       ? AP2_CURVES.qualityCost.factor *
@@ -396,15 +416,16 @@ export const ap2StaffedStand = (state: Pick<GameState, 'ap2'>, product: ProductI
  * quality price; other products at their base price. Premium brand never applies.
  */
 export function ap2SalePrice(
-  state: Pick<GameState, 'ap2'>,
+  state: Pick<GameState, 'ap2'> & S7State,
   product: ProductId,
 ): number | undefined {
   const market = state.ap2;
   if (!market) return undefined;
   const definition = departmentOfProduct(product);
+  const factor = salePriceFactor(state);
   return definition
-    ? ap2Price(product, market.departments[definition.id].quality)
-    : basePrice(product);
+    ? ap2Price(product, market.departments[definition.id].quality, factor)
+    : basePrice(product, factor);
 }
 
 /** Extra stand space of a product in AP2, or undefined outside AP2. */

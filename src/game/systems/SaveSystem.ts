@@ -215,6 +215,18 @@ const UPGRADE_IDS = new Set<string>(UPGRADES.map(({ id }) => id));
 const PRODUCT_IDS = new Set<string>(PRODUCTS.map(({ id }) => id));
 const GOODS_SOURCES = new Set(['farm', 'machineInput', 'machineBatch', 'machineOutput']);
 
+/**
+ * AP4G-C2: an AP4 market's office annex (`GameState.officeAnnex`), or undefined for anything
+ * but a whole record: a known source, a safe-integer amount paid (0 for a grant) and a time.
+ */
+export function restoreOfficeAnnex(value: unknown): GameState['officeAnnex'] {
+  const raw = object(value);
+  if (raw.source !== 'purchase' && raw.source !== 'grant') return undefined;
+  if (!Number.isSafeInteger(raw.paid) || (raw.paid as number) < 0) return undefined;
+  if (raw.source === 'grant' && raw.paid !== 0) return undefined;
+  return { source: raw.source, paid: raw.paid as number, at: integer(raw.at) };
+}
+
 /** The one-time import summary, as written by importAp2Market; anything else is dropped. */
 function restoreConversion(value: unknown): Ap4Conversion | undefined {
   const raw = object(value);
@@ -751,6 +763,10 @@ export function validateSave(value: unknown, economy: SaveEconomy = 'flight'): G
     }
   }
   if (legacyLayout) migrateLayout(state);
+  // AP4G-C2: an AP4 market keeps its office annex and the amount paid for it, before the office
+  // stations are placed (layout 9 builds the annex only once it is owned).
+  const annex = ap4 ? restoreOfficeAnnex(raw.officeAnnex) : undefined;
+  if (annex) state.officeAnnex = annex;
   restoreOffice(raw.office, state);
   state.career = validateCareer(raw.career, state);
   return state;

@@ -1,3 +1,4 @@
+import { AP4G_S7, s7Market } from '../data/ap4Economy';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { AP1_ENGAGEMENT, DEPARTMENT_CONFIG, ap1Enabled } from '../data/departments';
 import { ap2StaffedStand } from '../data/departmentEconomy';
@@ -19,8 +20,10 @@ import {
 } from '../data/demandEconomy';
 import { REGULARS } from '../data/career';
 import { ap4ArrivalPath, ap4Bay } from '../data/ap4Layout';
+import { LAYOUT9_POCKETS_PER_STAND } from '../data/layout9';
 import {
   PARKING_BAYS,
+  ap4gLayout,
   supermarketLayout,
   flightQueueSlot,
   openCheckoutLanes,
@@ -67,9 +70,18 @@ export const remainingCustomerNeed = (customer: CustomerData): number =>
 /** Base arrival interval before marketing and rush hours; AP1 brings shoppers twice as often. */
 export const baseSpawnInterval = (state: GameState): number =>
   ap1Enabled(state) ? AP1_ENGAGEMENT.spawnIntervalMs : GAME_CONFIG.customerSpawnInterval;
-/** Shoppers who may head for one stand at the same time. */
-export const shoppersPerStand = (state: GameState): number =>
-  ap1Enabled(state) ? AP1_ENGAGEMENT.shoppersPerStand : 3;
+/**
+ * Shoppers who may head for one stand at the same time. Layout 9 has five pockets per section
+ * (layout9ShopperSpot): never more. AP4G-C2: an S7 market (AP4 on layout 9) sends five.
+ */
+export const shoppersPerStand = (state: GameState): number => {
+  const limit = s7Market(state)
+    ? AP4G_S7.perStand
+    : ap1Enabled(state)
+      ? AP1_ENGAGEMENT.shoppersPerStand
+      : 3;
+  return ap4gLayout(state) ? Math.min(LAYOUT9_POCKETS_PER_STAND, limit) : limit;
+};
 /**
  * Staffed stands hand out the goods; shoppers no longer self-serve there. AP2: every stand of a
  * department (departmentEconomy.ts). AP1: the tomato stand.
@@ -317,8 +329,8 @@ export class CustomerSystem {
       regular?.product ??
       weightedChoice(targets, (product) => preferenceWeight(this.state, product), id)!;
     const bay = this.freeBay();
-    // Layout 8: the shopper gets out at its bay's curb in the front lot and walks in by the
-    // cart corral; layout 7: at the promenade point by the west lot.
+    // Layouts 8 and 9: the shopper gets out at its bay's curb in the front lot and walks in by
+    // the cart corral; layout 7: at the promenade point by the west lot.
     const supermarket = supermarketLayout(this.state);
     const appear = supermarket ? { ...ap4Bay(bay).curb } : { ...GAME_CONFIG.customerSpawn };
     this.transitions.push({
@@ -342,7 +354,7 @@ export class CustomerSystem {
       color: regular?.color ?? COLORS[(id - 1) % COLORS.length],
       waitTime: 0,
       path: supermarket
-        ? ap4ArrivalPath(bay)
+        ? ap4ArrivalPath(bay, this.state)
         : [
             { ...GAME_CONFIG.cartStation },
             { ...GAME_CONFIG.entranceOutside },

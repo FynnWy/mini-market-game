@@ -266,6 +266,16 @@ export interface OfficeState {
     elapsed: number;
   };
 }
+/**
+ * AP4G-C2: how a market came to own its office annex. `paid` is the amount debited for it: the
+ * price at purchase, 0 for a grant. AP4G-C3's rollback refunds exactly `paid`, once.
+ */
+export interface OfficeAnnex {
+  source: 'purchase' | 'grant';
+  paid: number;
+  /** Game time of the purchase or grant (`state.elapsed`, ms). */
+  at: number;
+}
 /** One converted upgrade level range in an AP2 → AP4 import (SupplyState.conversion). */
 export interface Ap4LevelCredit {
   id: UpgradeId;
@@ -322,9 +332,10 @@ export interface GameState {
   economyRevision?: number;
   /**
    * 6: Flight Edition and AP1C map. 7: AP1 compact growth map. 8: AP4 compact supermarket
-   * (see data/layout.ts and data/ap4Layout.ts).
+   * (see data/layout.ts and data/ap4Layout.ts). 9: AP4G production geometry (data/layout9.ts),
+   * opt-in engines only until the coordinated switch.
    */
-  layoutVersion: 6 | 7 | 8;
+  layoutVersion: 6 | 7 | 8 | 9;
   money: number;
   inventory: ItemCounts;
   inventoryCapacity: number;
@@ -388,6 +399,11 @@ export interface GameState {
   ap2?: Ap2State;
   /** AP4 markets only: pallets and delivery. Its presence makes the market an AP4 market. */
   supply?: SupplyState;
+  /**
+   * AP4G-C2: the office annex of an AP4 market on layout 9, once the market owns it (bought, or
+   * granted by the AP4G-C3 migration). Absent everywhere else, so no other save changes.
+   */
+  officeAnnex?: OfficeAnnex;
   /** Engine feature gates, set by GameEngine options; never read from a save. */
   features?: Readonly<EngineFeatures>;
 }

@@ -1,8 +1,21 @@
 import { formatMoney } from './currency';
 import { MACHINES } from './machines';
 import { plotCount, plotPosition } from './products';
-import { COMPACT_PADS, compactLayout, machinePosition, plotAt, supermarketLayout } from './layout';
+import {
+  COMPACT_PADS,
+  ap4gLayout,
+  compactLayout,
+  machinePosition,
+  plotAt,
+  supermarketLayout,
+} from './layout';
 import { AP4_PADS, ap4ListingPadAt } from './ap4Layout';
+import {
+  LAYOUT9_OFFICE_SPOTS,
+  LAYOUT9_PADS,
+  layout9ListingPadAt,
+  layout9OfficeOwned,
+} from './layout9';
 import { officePoint } from './office';
 import {
   playerLevel,
@@ -10,8 +23,8 @@ import {
   requiredPlayerLevel,
   upgradeById,
   upgradeCost,
+  upgradeGateMet,
   upgradeLimit,
-  upgradePrerequisitesMet,
 } from './upgrades';
 import type { Rect } from './worldLayout';
 import type { GameState, ProductId, UpgradeId, Vec2 } from '../types';
@@ -95,10 +108,14 @@ export interface PurchasePadDefinition {
 }
 
 /**
- * A farm pad on the next free plot: the new plant, bed or animal appears on its spot. Layout 8
- * (AP4) has no plots: the pad lists the product in front of its stand's place, and plot-only
- * upgrades are not sold there (upgradeLimit).
+ * A farm pad on the next free plot: the new plant, bed or animal appears on its spot. Layouts 8
+ * and 9 (AP4) have no plots: the pad lists the product in front of its stand's place, and
+ * plot-only upgrades are not sold there (upgradeLimit).
  */
+/** Where an AP4 listing pad stands now (layout 9: at its section, or at its module's gate). */
+const listingPad = (state: GameState, product: ProductId): Vec2 =>
+  ap4gLayout(state) ? layout9ListingPadAt(state, product) : ap4ListingPadAt(state, product);
+
 function plotPad(id: PurchasePadId, product: ProductId, upgrade: UpgradeId): PurchasePadDefinition {
   return {
     id,
@@ -107,7 +124,7 @@ function plotPad(id: PurchasePadId, product: ProductId, upgrade: UpgradeId): Pur
     title: () => upgradeById(upgrade).name,
     position: (state) =>
       supermarketLayout(state)
-        ? ap4ListingPadAt(state, product)
+        ? listingPad(state, product)
         : plotAt(state, product, plotCount(state, product)),
   };
 }
@@ -128,13 +145,15 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     title: (state) =>
       state.supply ? 'Egg stand' : state.upgrades.eggPlots ? 'Chicken nest' : 'Chicken coop',
     position: (state) =>
-      supermarketLayout(state)
-        ? { ...AP4_PADS.chickenCoop }
-        : state.upgrades.eggPlots
-          ? plotAt(state, 'egg', state.upgrades.eggPlots)
-          : compactLayout(state)
-            ? { ...COMPACT_PADS.chickenCoop }
-            : COOP_GATE,
+      ap4gLayout(state)
+        ? { ...LAYOUT9_PADS.egg }
+        : supermarketLayout(state)
+          ? { ...AP4_PADS.chickenCoop }
+          : state.upgrades.eggPlots
+            ? plotAt(state, 'egg', state.upgrades.eggPlots)
+            : compactLayout(state)
+              ? { ...COMPACT_PADS.chickenCoop }
+              : COOP_GATE,
   },
   {
     id: 'cashier',
@@ -143,11 +162,13 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: 8,
     title: () => 'Cashier',
     position: (state) =>
-      supermarketLayout(state)
-        ? { ...AP4_PADS.cashier }
-        : compactLayout(state)
-          ? { ...COMPACT_PADS.cashier }
-          : CASHIER_PAD,
+      ap4gLayout(state)
+        ? { ...LAYOUT9_PADS.cashier }
+        : supermarketLayout(state)
+          ? { ...AP4_PADS.cashier }
+          : compactLayout(state)
+            ? { ...COMPACT_PADS.cashier }
+            : CASHIER_PAD,
   },
   {
     id: 'helper',
@@ -157,11 +178,13 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     // AP4: helpers stock stands from the pallets.
     title: (state) => (state.supply ? 'Stock worker' : 'Harvest helper'),
     position: (state) =>
-      supermarketLayout(state)
-        ? { ...AP4_PADS.helper }
-        : compactLayout(state)
-          ? { ...COMPACT_PADS.helper }
-          : HELPER_PAD,
+      ap4gLayout(state)
+        ? { ...LAYOUT9_PADS.helper }
+        : supermarketLayout(state)
+          ? { ...AP4_PADS.helper }
+          : compactLayout(state)
+            ? { ...COMPACT_PADS.helper }
+            : HELPER_PAD,
   },
   {
     id: 'expansion',
@@ -170,6 +193,7 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     title: (state) => EXPANSION_AREAS[Math.min(3, state.upgrades.expansion)].title,
     position: (state) => {
       const level = Math.min(3, state.upgrades.expansion);
+      if (ap4gLayout(state)) return { ...LAYOUT9_PADS.expansion };
       return supermarketLayout(state)
         ? { ...AP4_PADS.expansion[level] }
         : compactLayout(state)
@@ -184,7 +208,7 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: 1,
     title: () => upgradeById('corn').name,
     position: (state) =>
-      supermarketLayout(state) ? ap4ListingPadAt(state, 'corn') : plotAt(state, 'corn', 0),
+      supermarketLayout(state) ? listingPad(state, 'corn') : plotAt(state, 'corn', 0),
     // The corn lot lies past the egg yard, so it shows once the coop is open.
     when: (state) => state.upgrades.eggPlots > 0,
   },
@@ -203,7 +227,7 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     // South of the machine's ground plate, clear of its stand spot once it is built. Layout 8:
     // in front of the processed product's stand place (the build lists the product).
     position: (state) => {
-      if (supermarketLayout(state)) return ap4ListingPadAt(state, machine.output);
+      if (supermarketLayout(state)) return listingPad(state, machine.output);
       const at = machinePosition(state, machine);
       return { x: at.x, y: at.y + 105 };
     },
@@ -214,11 +238,13 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     untilLevel: 1,
     title: () => upgradeById('secondCashier').name,
     position: (state) =>
-      supermarketLayout(state)
-        ? { ...AP4_PADS.secondCheckout }
-        : compactLayout(state)
-          ? { ...COMPACT_PADS.secondCheckout }
-          : SECOND_CHECKOUT_PAD,
+      ap4gLayout(state)
+        ? { ...LAYOUT9_PADS.secondCheckout }
+        : supermarketLayout(state)
+          ? { ...AP4_PADS.secondCheckout }
+          : compactLayout(state)
+            ? { ...COMPACT_PADS.secondCheckout }
+            : SECOND_CHECKOUT_PAD,
   },
   {
     id: 'driveThrough',
@@ -248,14 +274,21 @@ export const PURCHASE_PADS: readonly PurchasePadDefinition[] = [
     upgrade: 'customers',
     untilLevel: 13,
     title: () => upgradeById('customers').name,
-    position: (state) => officePoint(state, MARKETING_PAD),
+    // Layout 9: just inside the entrance (AP4G O2); it never depends on the office.
+    position: (state) =>
+      ap4gLayout(state) ? { ...LAYOUT9_PADS.marketing } : officePoint(state, MARKETING_PAD),
   },
   {
     id: 'accountant',
     upgrade: 'accountant',
     untilLevel: 5,
     title: () => upgradeById('accountant').name,
-    position: (state) => officePoint(state, ACCOUNTANT_PAD),
+    position: (state) =>
+      ap4gLayout(state)
+        ? { ...LAYOUT9_OFFICE_SPOTS.accountantPad }
+        : officePoint(state, ACCOUNTANT_PAD),
+    // Layout 9: the pad stands in the annex, so it shows once the market owns it.
+    when: (state) => !ap4gLayout(state) || layout9OfficeOwned(state),
   },
 ];
 
@@ -288,12 +321,12 @@ export const LOCKED_AREAS: readonly LockedArea[] = [
 
 export const purchasePadActive = (state: GameState, pad: PurchasePadDefinition): boolean =>
   state.upgrades[pad.upgrade] < Math.min(pad.untilLevel, upgradeLimit(state, pad.upgrade)) &&
-  upgradePrerequisitesMet(state, pad.upgrade) &&
+  upgradeGateMet(state, pad.upgrade) &&
   (pad.when?.(state) ?? true);
 
 /** Why the next level cannot be bought yet, as short sign copy, or null when it is open. */
 export function purchasePadRequirement(state: GameState, id: UpgradeId): string | null {
-  if (!upgradePrerequisitesMet(state, id)) return 'Locked';
+  if (!upgradeGateMet(state, id)) return 'Locked';
   const level = requiredPlayerLevel(state, id);
   if (playerLevel(state.xp) < level) return `Level ${level}`;
   const orders = requiredOrders(state, id);
