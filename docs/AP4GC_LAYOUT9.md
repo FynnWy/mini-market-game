@@ -6,8 +6,8 @@ C1 builds the geometry, navigation, pads and the shared read-only view of layout
 
 - AP4 engines still run layout 8 (`new GameEngine(state, { economy: 'ap4' })`). Layout 9 is opt-in: `new GameEngine(state, { economy: 'ap4', layout: 9 })`. It goes live only through the coordinated integration after C1–C3 and D1–D3 (contract §6).
 - Saves: `validateSave` still accepts only layout 8 for AP4 saves; AP4G-C3 adds 8 → 9 with backup and rollback.
-- The office annex is owned through `upgrades.office` (AP4G-C2 sells it as `officeAnnex`, AP4G-C3 grants it to existing offices). In C1 an accountant also implies the annex, and tests set `upgrades.office` directly.
-- Economy (S7), the office purchase and its pad, and the accountant gate are AP4G-C2.
+- The office annex is owned through `state.officeAnnex` (AP4G-C2 sells it, AP4G-C3 grants it to existing offices; [AP4GC_ECONOMY.md](AP4GC_ECONOMY.md) §3). An accountant also implies the annex; tests grant it directly.
+- Economy (S7), the office purchase and its pad, and the accountant gate are AP4G-C2 ([AP4GC_ECONOMY.md](AP4GC_ECONOMY.md)).
 - Flight, AP1, AP2 and AP4 layout 8 behave exactly as before.
 
 ## 1. Code
@@ -96,7 +96,7 @@ Plan D as measured in AP4G-A2, with the adjustments of §4. All values are in `s
 | `rBack`, `backAisle` | 1320–1960 × 165–265 (racks 1330–1950 × 175–195); 1610–1680 × 265–510 | wheat, bread, milk or cheese                                                             |
 | `bakery`             | 1320–1610 × 265–510                                                  | wheat or bread                                                                           |
 | `dairy`              | 1680–1800 × 265–510 and 1800–1960 × 265–560                          | milk or cheese                                                                           |
-| `office`, `vault`    | 1800–2050 × 560–740, vault 1960–2050 × 560–740                       | the office (`upgrades.office`, or an accountant)                                         |
+| `office`, `vault`    | 1800–2050 × 560–740, vault 1960–2050 × 560–740                       | the office (`officeAnnex`, or an accountant)                                             |
 
 Column products: column 0 tomato, paste and egg; column 1 corn and grilled corn (back), coffee and ground coffee (front); column 2 strawberry and jam (back), carrot and juice (front). Coffee, carrot and milk are listed with their expansions (2, 3, 4) without a pad, so column 1's front is open from expansion 2, column 2's front from expansion 3 and the dairy from expansion 4 at the latest. A column's back half (and the bakery) opens only with its own products: no single purchase opens a whole column, so every purchase adds at most 165k (§6). Racks are 20 deep: 60 stay free between racks and a strip's south wall, wider than the player (56).
 

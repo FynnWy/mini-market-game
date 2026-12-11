@@ -12,6 +12,7 @@ import {
   DEPARTMENTS,
   ap2BookedSales,
   departmentOpen,
+  departmentPricing,
   levelCost,
   nextMilestone,
   stageOf,
@@ -24,7 +25,7 @@ import {
   requiredOrders,
   requiredPlayerLevel,
   upgradeAvailable,
-  upgradePrerequisitesMet,
+  upgradeGateMet,
 } from './upgrades';
 import type { GameState, UpgradeId, Vec2 } from '../types';
 
@@ -229,7 +230,7 @@ export function departmentGoal(state: GameState): GoalView | null {
     if (milestone === null) continue;
     let cost = 0;
     for (let level = quality; level < milestone; level++)
-      cost += levelCost(definition, 'quality', level);
+      cost += levelCost(definition, 'quality', level, departmentPricing(state));
     if (best && cost >= best.cost) continue;
     best = {
       cost,
@@ -364,7 +365,7 @@ function nextUnlock(state: GameState): GoalView | null {
     (entry) =>
       state.upgrades[entry.upgrade] < (entry.level ?? 1) &&
       state.upgrades[entry.upgrade] === (entry.level ?? 1) - 1 &&
-      upgradePrerequisitesMet(state, entry.upgrade),
+      upgradeGateMet(state, entry.upgrade),
   );
   // AP4: the same ids list a product, from the Products tab (ap4Goals.ts).
   const copy = (entry: (typeof LATER_UNLOCKS)[number]) => {

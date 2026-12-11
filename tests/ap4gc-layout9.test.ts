@@ -68,7 +68,7 @@ import {
 import { officeAt, vaultRestrictedAt, type VaultAccess } from '../src/game/data/office';
 import { PRODUCTS } from '../src/game/data/products';
 import { PURCHASE_PAD, PURCHASE_PADS, purchasePadActive } from '../src/game/data/purchasePads';
-import { upgradePrerequisitesMet } from '../src/game/data/upgrades';
+import { upgradePrerequisitesMet, xpForLevel } from '../src/game/data/upgrades';
 import type { Rect } from '../src/game/data/worldLayout';
 import { GameEngine } from '../src/game/systems/GameEngine';
 import { canStand, leaveRoute, walkRoute } from '../src/game/systems/Navigation';
@@ -944,7 +944,12 @@ describe('AP4G-C1 layout 9: joining an occupied snake', () => {
 // ---------------------------------------------------------------------------------------------
 // Purchase orders and a short run on the engine.
 
-type Step = UpgradeId | 'checkoutLane' | 'office';
+/**
+ * 'office' and 'heldSecondCashier' are entitlements a market keeps from before the S7 gates
+ * (AP4G-C3 carries them over from layout 8): they are set, not bought. Every other step is a
+ * real purchase.
+ */
+type Step = UpgradeId | 'checkoutLane' | 'office' | 'heldSecondCashier';
 const LATER: Step[] = [
   'wheatPlots',
   'breadOven',
@@ -996,7 +1001,7 @@ const ORDERS: Record<string, Step[]> = {
   ],
   'grandfathered: second checkout and office before any expansion': [
     'cashier',
-    'secondCashier',
+    'heldSecondCashier',
     'office',
     'accountant',
     'carts',
@@ -1038,14 +1043,21 @@ const ORDERS: Record<string, Step[]> = {
 
 function layout9Engine(): GameEngine {
   const engine = new GameEngine(createInitialState('ap4'), { economy: 'ap4', layout: 9 });
-  Object.assign(engine.state, { money: 1e12, xp: 1e9, totalServed: 100_000 });
+  // Player level 60: every level gate of these orders is open, and prices that follow the
+  // player's level (office, accountant) stay far below the balance.
+  Object.assign(engine.state, { money: 1e12, xp: xpForLevel(60), totalServed: 100_000 });
   return engine;
 }
 function buy(engine: GameEngine, step: Step): void {
   if (step === 'checkoutLane') expect(engine.purchaseCheckoutLane().ok, step).toBe(true);
   else if (step === 'office') {
-    // AP4G-C2 sells the annex; C1 grants it the way AP4G-C3 grandfathers an existing office.
-    (engine.state.upgrades as Record<string, number>).office = 1;
+    // Any expansion: granted the way AP4G-C3 grandfathers an existing office (C2 sells it from
+    // expansion 3 and level 15; tests/ap4gc-economy.test.ts buys it).
+    engine.state.officeAnnex = { source: 'grant', paid: 0, at: 0 };
+    applyUpgradeEffects(engine.state);
+    engine.update(0);
+  } else if (step === 'heldSecondCashier') {
+    engine.state.upgrades.secondCashier = 1;
     applyUpgradeEffects(engine.state);
     engine.update(0);
   } else expect(engine.purchaseUpgrade(step), step).toBe(true);
@@ -1192,7 +1204,7 @@ function stageState(upgrades: Partial<Record<UpgradeId, number>>, office: boolea
   const state = createInitialState('ap4');
   state.layoutVersion = 9;
   Object.assign(state.upgrades, upgrades);
-  if (office) (state.upgrades as Record<string, number>).office = 1;
+  if (office) state.officeAnnex = { source: 'grant', paid: 0, at: 0 };
   applyUpgradeEffects(state);
   return state;
 }
