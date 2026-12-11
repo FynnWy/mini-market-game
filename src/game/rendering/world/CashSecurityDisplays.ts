@@ -92,10 +92,16 @@ export class CashSecurityDisplays {
     this.stacks.set(id, { root, tray, pile, status, spot, shownAmount: 0 });
   }
 
-  update(state: GameState, time: number, rewards: RewardEffects): void {
+  update(
+    state: GameState,
+    time: number,
+    rewards: RewardEffects,
+    checkoutCash?: Record<'store' | 'second', Vec2>,
+  ): void {
     const arcade = ap1Enabled(state);
     for (const { id, position } of CASH_POINTS) {
-      if (cashPointOpen(state, id) && !this.stacks.has(id)) this.createStack(id, position, arcade);
+      if (cashPointOpen(state, id) && !this.stacks.has(id))
+        this.createStack(id, id === 'drive' ? position : (checkoutCash?.[id] ?? position), arcade);
       const visual = this.stacks.get(id);
       if (!visual) continue;
       visual.root.visible = cashPointOpen(state, id);

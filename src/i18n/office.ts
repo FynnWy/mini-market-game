@@ -1,5 +1,7 @@
 /** Office and advanced progression share the same presentation keys in both RTL locales. */
 export const officeCopy: Array<[string, string, string]> = [
+  ['Office', 'نووسینگە', 'المكتب'],
+  ['Office · level 1', 'نووسینگە · ئاستی ١', 'المكتب · المستوى ١'],
   ['Secure vault', 'خەزنەی پارێزراو', 'الخزنة المؤمّنة'],
   [
     'Only the manager and accountant can enter. Approach the door to unlock it.',

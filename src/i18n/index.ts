@@ -96,6 +96,8 @@ export function t(value: string | null | undefined): string {
     if (speedQuality) return `Schnellere Bedienung ab Produktstufe ${speedQuality[1]}`;
     const uncollected = /^Uncollected: (\$[\d.,]+[KMBT]?)$/i.exec(value);
     if (uncollected) return `Offen: ${uncollected[1]}`;
+    const deposit = /^Vault deposit: (\$[\d.,]+[KMBT]?)$/i.exec(value);
+    if (deposit) return `In den Tresor: ${deposit[1]}`;
     const collected = /^Collected (\$[\d.,]+[KMBT]?)( from vault)?$/i.exec(value);
     if (collected) return `${collected[1]} ${collected[2] ? 'aus dem Tresor' : 'eingesammelt'}`;
     const carts = /^Carts (\d+\/\d+)$/i.exec(value);

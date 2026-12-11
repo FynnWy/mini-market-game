@@ -5,6 +5,7 @@ import { addMarketProp } from '../../MarketArt';
 import { createProduce } from '../../Models';
 import { CashPile, CHECKOUT_TRAY_HEIGHT } from '../CashVisuals';
 import { departmentArtMaterial, departmentSellerGeometry } from '../DepartmentStandArt';
+import { ap4CheckoutCounter } from '../Ap4MarketArt';
 import { RewardEffects } from '../RewardEffects';
 import { block, label, material, PALETTE as C, ring } from '../WorldKit';
 import {
@@ -39,25 +40,32 @@ class LaneDisplay {
   private readonly scanner: Mesh;
   private readonly queue: InstancedMesh;
   private appearance?: string;
+  private queueCount = -1;
   private readonly ink = new Color();
   private readonly assistLight: Mesh;
   private readonly assistSpot: Mesh;
   private readonly items = new Map<ProductId, Group>();
   private cue?: CheckoutItemCue;
 
-  constructor(parent: Object3D, lane: LaneView) {
+  constructor(
+    parent: Object3D,
+    lane: LaneView,
+    private readonly ap4: boolean,
+    private readonly layout9: boolean,
+  ) {
     this.root.name = `ap3c-checkout:${lane.id}`;
     const counter = new Group();
     counter.position.copy(worldPosition(lane.counter));
     this.root.add(counter, this.handoff);
     const color = laneColors[lane.id - 1];
-    if (!addMarketProp(counter, 'till')) {
+    if (ap4) counter.add(ap4CheckoutCounter(color));
+    else if (!addMarketProp(counter, 'till')) {
       block(counter, 0, 0.33, 0, 0.68, 0.64, 0.81, color);
       block(counter, 0, 0.68, 0, 0.74, 0.09, 0.91, C.cream);
       block(counter, 0.17, 0.77, -0.22, 0.19, 0.19, 0.24, 0x314b50);
     }
     // A small number and a color stripe connect a counter to its queue marks.
-    block(counter, 0, 0.32, 0.426, 0.57, 0.15, 0.045, color, false);
+    if (!layout9) block(counter, 0, 0.32, 0.426, 0.57, 0.15, 0.045, color, false);
     const number = label(counter, String(lane.id), 0.27, 0.19, {
       id: `ap3c-till-${lane.id}`,
       kind: 'object',
@@ -66,8 +74,28 @@ class LaneDisplay {
       foreground: '#fff9e6',
     });
     number.object.position.set(0, 1.07, 0.09);
-    this.scanner = block(counter, -0.21, 0.824, 0.08, 0.16, 0.015, 0.22, 0x456257, false);
-    this.progress = block(counter, 0, 0.755, 0.455, 0.52, 0.038, 0.025, color, false);
+    this.scanner = block(
+      counter,
+      -0.21,
+      0.824,
+      this.layout9 ? 0.22 : 0.08,
+      0.16,
+      0.015,
+      0.22,
+      0x456257,
+      false,
+    );
+    this.progress = block(
+      counter,
+      0,
+      0.79,
+      this.layout9 ? 0.424 : 0.455,
+      0.52,
+      0.038,
+      0.025,
+      color,
+      false,
+    );
     this.assistLight = block(counter, 0.3, 0.79, 0.33, 0.052, 0.057, 0.052, color, false);
 
     this.cashier = new Mesh(departmentSellerGeometry('dairy', false), departmentArtMaterial);
@@ -85,18 +113,31 @@ class LaneDisplay {
     this.queue = new InstancedMesh(
       new BoxGeometry(0.25, 0.017, 0.075),
       material(0xffffff),
-      marks.length,
+      layout9 && lane.id === 1 ? 50 : marks.length,
     );
     this.queue.name = `checkout-line:${lane.id}`;
-    const matrix = new Matrix4();
-    marks.forEach((point, index) => {
-      this.queue.setMatrixAt(index, matrix.setPosition(worldPosition(point, 0.03)));
-    });
+    this.placeMarks(lane);
     this.root.add(this.queue);
     parent.add(this.root);
   }
 
+  private placeMarks(lane: LaneView): void {
+    this.queueCount = this.queue.count = lane.next.length + 1;
+    const matrix = new Matrix4();
+    for (const [index, point] of [lane.pay, ...lane.next].entries())
+      this.queue.setMatrixAt(
+        index,
+        matrix.setPosition(worldPosition(point, this.layout9 ? 0.067 : 0.03)),
+      );
+    this.queue.instanceMatrix.needsUpdate = true;
+    this.queue.boundingSphere = null;
+  }
+
   update(lane: LaneView, time: number, options: VisualOptions): void {
+    if (lane.next.length + 1 !== this.queueCount) {
+      this.placeMarks(lane);
+      this.appearance = undefined;
+    }
     const scanning = laneScanning(lane);
     this.cashier.visible = lane.staffed;
     const geometry = departmentSellerGeometry('dairy', scanning && lane.staffed);
@@ -125,10 +166,20 @@ class LaneDisplay {
     const progress = (time - cue.startedAt) / HANDOFF_MS;
     if (progress >= 1) this.cue = undefined;
     if (progress < 0 || progress >= 1 || !scanning) return;
-    const scanner = worldPosition({ x: lane.counter.x - 21, y: lane.counter.y + 8 }, 0.86);
+    const scanner = worldPosition(
+      { x: lane.counter.x - 21, y: lane.counter.y + (this.layout9 ? 22 : 8) },
+      0.86,
+    );
     const shopper = worldPosition(lane.pay, 0.43);
-    this.handoff.position.copy(scanner).lerp(shopper, progress);
-    this.handoff.position.y += (options.lowPower ? 0.09 : 0.23) * Math.sin(progress * Math.PI);
+    if (this.ap4 && progress < 0.55) {
+      this.handoff.position.copy(scanner);
+      this.handoff.position.x += 0.21 * (1 - progress / 0.55);
+      this.handoff.position.z -= 0.44 * (1 - progress / 0.55);
+    } else {
+      const step = this.ap4 ? (progress - 0.55) / 0.45 : progress;
+      this.handoff.position.copy(scanner).lerp(shopper, step);
+      this.handoff.position.y += (options.lowPower ? 0.09 : 0.23) * Math.sin(step * Math.PI);
+    }
     this.handoff.rotation.y = options.lowPower ? 0 : progress * 0.65;
     this.handoff.visible = true;
   }
@@ -160,7 +211,13 @@ export class CheckoutDisplay {
   private offer: LaneOffer | null = null;
   private lastReducedMotion = false;
 
-  constructor(parent: Object3D, locale: 'de' | 'en' = 'en', fixtureCash = false) {
+  constructor(
+    parent: Object3D,
+    locale: 'de' | 'en' = 'en',
+    fixtureCash = false,
+    private readonly ap4 = false,
+    private readonly layout9 = false,
+  ) {
     this.root.name = 'ap3c-checkouts';
     this.root.add(this.offerPad);
     this.offerPad.name = 'ap3c-checkout-offer';
@@ -194,7 +251,7 @@ export class CheckoutDisplay {
     for (const lane of view.lanes) {
       let display = this.lanes.get(lane.id);
       if (!display) {
-        display = new LaneDisplay(this.root, lane);
+        display = new LaneDisplay(this.root, lane, this.ap4, this.layout9);
         this.lanes.set(lane.id, display);
       }
       display.root.visible = true;

@@ -2,7 +2,8 @@ import { ap4UpgradeName } from './ui/Ap4Presentation';
 import type { PalletView } from './systems/SupplySystem';
 import type { Ap4LayoutView } from './data/ap4Layout';
 import { cartCapacity, upgradeById } from './data/upgrades';
-import { compactLayout } from './data/layout';
+import type { Layout9View } from './data/layout9View';
+import { compactLayout, geometryKey } from './data/layout';
 import { heldAction, CONTROL_ACTIONS } from './data/movement';
 import { getLanguage, t } from '../i18n';
 import { palletsAt } from './rendering/world/ReceivingDisplays';
@@ -88,7 +89,7 @@ export class GameRuntime {
   private controlsBlocked = false;
   private contextLost = false;
   private fps = 60;
-  private ap4Layout?: Ap4LayoutView;
+  private ap4Layout?: Ap4LayoutView | Layout9View;
   private ap4LayoutKey = '';
   private ap4Pallets: readonly PalletView[] = [];
   private readonly debug = new URLSearchParams(location.search).get('debug') === 'true';
@@ -97,7 +98,11 @@ export class GameRuntime {
     host: HTMLElement,
     private readonly services: RuntimeServices,
   ) {
-    this.ap4Layout = services.engine.getAp4Layout() ?? undefined;
+    this.ap4Layout = services.engine.getLayout9() ?? services.engine.getAp4Layout() ?? undefined;
+    this.guide.classList.toggle(
+      'goal-guide--bounded',
+      Boolean(this.ap4Layout && 'modules' in this.ap4Layout),
+    );
     this.world = new WorldRenderer(host, services.engine.state, this.ap4Layout);
     this.controls = new MobileControls(
       document.querySelector('#joystick')!,
@@ -531,15 +536,24 @@ export class GameRuntime {
         : [];
     if (engine.state.supply) {
       const state = engine.state;
-      const key = `${state.upgrades.expansion}:${state.upgrades.secondCashier}:${cartCapacity(state)}:${state.unlockedProducts.join(',')}`;
+      const key =
+        this.ap4Layout && 'version' in this.ap4Layout
+          ? `${geometryKey(state)}:${cartCapacity(state)}`
+          : `${state.upgrades.expansion}:${state.upgrades.secondCashier}:${cartCapacity(state)}:${state.unlockedProducts.join(',')}`;
       if (key !== this.ap4LayoutKey) {
-        this.ap4Layout = engine.getAp4Layout()!;
+        this.ap4Layout = engine.getLayout9() ?? engine.getAp4Layout()!;
         this.ap4LayoutKey = key;
       }
       this.ap4Pallets = engine
         .getPalletViews()
         .filter(({ product }) => this.ap4Layout!.pallets[product].open);
-      this.world.setAp4Supply(this.ap4Layout!, this.ap4Pallets, engine.getDeliveryView()!);
+      this.world.setAp4Supply(
+        this.ap4Layout!,
+        this.ap4Pallets,
+        engine.getDeliveryView()!,
+        engine.getOfficeOffer(),
+        engine.getCashLedger(),
+      );
     }
     const parking = engine.getParkingView();
     if (parking) {
@@ -556,11 +570,17 @@ export class GameRuntime {
       this.animationTime,
       this.renderTimer,
       engine.trashProgress,
-      engine.pads
-        .views()
-        .map((pad) =>
-          engine.state.supply ? { ...pad, title: ap4UpgradeName(upgradeById(pad.upgrade)) } : pad,
-        ),
+      engine.pads.views().map((pad) =>
+        engine.state.supply
+          ? {
+              ...pad,
+              title:
+                this.ap4Layout && 'modules' in this.ap4Layout && pad.upgrade === 'customers'
+                  ? 'Marketing'
+                  : ap4UpgradeName(upgradeById(pad.upgrade)),
+            }
+          : pad,
+      ),
       this.ap4Layout ? engine.getPatienceView() : null,
     );
     const tomato = this.departmentPanel ? views.find(({ id }) => id === 'tomato') : undefined;
@@ -744,7 +764,16 @@ export class GameRuntime {
     // Portrait phones show the goal card 135 px above the bottom; keep the pointer above it.
     const arcade = Boolean(this.departmentPanel || this.ap2Panel);
     const bottom = width < 700 && height > width ? (arcade ? 190 : 240) : 175;
-    const y = Math.max(145, Math.min(height - bottom, projected.y));
+    const bounded = guide.classList.contains('goal-guide--bounded');
+    const top = bounded ? Math.min(145, height * 0.35) : 145;
+    const y = Math.max(top, Math.min(height - bottom, projected.y));
+    if (bounded) {
+      const inlineSize = Math.max(0, Math.min(192, width - 24));
+      const margin = 12 + inlineSize / 2;
+      const shift = Math.max(margin, Math.min(width - margin, x)) - x;
+      guide.style.setProperty('--guide-hint-width', `${inlineSize}px`);
+      guide.style.setProperty('--guide-hint-shift', `${shift}px`);
+    }
     this.guideAnchor = { x, y };
     guide.style.left = `${x}px`;
     guide.style.top = `${y}px`;

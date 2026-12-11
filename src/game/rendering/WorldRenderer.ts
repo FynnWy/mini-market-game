@@ -1,11 +1,18 @@
-import { orderedQueue } from '../systems/CustomerSystem';
+import { laneShoppers, orderedQueue } from '../systems/CustomerSystem';
 import { OfficeDisplays } from './world/OfficeDisplays';
 import { officeAt, officePoint } from '../data/office';
 import type { Ap4LayoutView } from '../data/ap4Layout';
+import type { Layout9View } from '../data/layout9View';
+import type { CashLedgerView } from '../data/cashLedger';
+import type { OfficeOfferView } from '../systems/PurchasePadSystem';
+import { OfficeAnnexDisplay } from './world/OfficeAnnexDisplay';
+import { ShopperBatches } from './world/ShopperBatches';
+import { checkoutCartPoses } from './world/CheckoutCartPose';
 import type { PatienceView } from '../data/ap4Economy';
 import type { DeliveryView, PalletView } from '../systems/SupplySystem';
 import { ReceivingDisplays } from './world/ReceivingDisplays';
 import { Ap4Parking } from './world/Ap4Parking';
+import { ap4Canopy, ap4Material } from './world/Ap4MarketArt';
 import { t } from '../../i18n';
 import {
   AmbientLight,
@@ -83,7 +90,9 @@ interface CustomerVisual {
   id: number;
   previous: Vec2;
   bubble: Group;
-  item: Record<ProductId, Group>;
+  item?: Group;
+  legacyOrderItems?: Map<ProductId, Group>;
+  need?: ProductId;
   quantity: WorldLabel;
   mood: WorldLabel;
   introduction?: WorldLabel;
@@ -98,6 +107,7 @@ interface Transfer {
   to: Vector3;
   started: number;
   harvest?: { product: ProductId; amount: number };
+  palletPickup?: { product: ProductId; amount: number };
   receivingCustomer?: number;
 }
 interface DriveVehicleVisual {
@@ -116,6 +126,10 @@ const DRIVE_ORDER_WIDTH = 1.34;
 const PLAYER_RENDER_SCALE = 1.55;
 const PLAYER_HAND_HEIGHT = 0.55;
 const TRANSFER_MS = 350;
+const PALLET_FLIGHT_MS = 420;
+
+const transferDuration = (flight: Transfer) =>
+  flight.palletPickup ? PALLET_FLIGHT_MS : TRANSFER_MS;
 
 function createShoppingCart(name: string): ShoppingCartVisual {
   const group = new Group();
@@ -144,26 +158,38 @@ function createShoppingCart(name: string): ShoppingCartVisual {
   cargo.name = `${name}:inventory`;
   cargo.position.set(0, 0.31, 0.02);
   group.add(cargo);
-  let inventoryKey = '';
+  let first: ProductId | undefined;
+  let second: ProductId | undefined;
+  const models = [new Map<ProductId, Group>(), new Map<ProductId, Group>()];
   return {
     group,
     setInventory(items) {
-      const counts = Object.fromEntries(
-        PRODUCTS.map(({ id }) => [id, Math.max(0, Math.floor(items[id] ?? 0))]),
-      ) as ItemCounts;
-      const key = PRODUCTS.map(({ id }) => counts[id]).join(':');
-      if (key === inventoryKey) return;
-      inventoryKey = key;
+      let nextFirst: ProductId | undefined;
+      let nextSecond: ProductId | undefined;
+      for (const { id } of PRODUCTS) {
+        const count = items[id] ?? 0;
+        if (!(count >= 1)) continue;
+        if (nextFirst) nextSecond = id;
+        else {
+          nextFirst = id;
+          if (count >= 2) nextSecond = id;
+        }
+        if (nextSecond) break;
+      }
+      if (first === nextFirst && second === nextSecond) return;
+      first = nextFirst;
+      second = nextSecond;
       cargo.clear();
-      const products: ProductId[] = [];
-      for (const { id } of PRODUCTS)
-        for (let index = 0; index < counts[id] && products.length < 2; index += 1)
-          products.push(id);
-      products.forEach((id, index) => {
-        const product = createProduce(id);
-        product.scale.setScalar(0.72);
-        product.position.set(index ? 0.11 : -0.11, 0.08, 0);
-        product.rotation.y = index * 1.4;
+      [first, second].forEach((id, index) => {
+        if (!id) return;
+        let product = models[index].get(id);
+        if (!product) {
+          product = createProduce(id);
+          product.scale.setScalar(0.72);
+          product.position.set(index ? 0.11 : -0.11, 0.08, 0);
+          product.rotation.y = index * 1.4;
+          models[index].set(id, product);
+        }
         cargo.add(product);
       });
     },
@@ -183,7 +209,9 @@ export class WorldRenderer {
   private readonly ap4Parking?: Ap4Parking;
   private readonly receiving?: ReceivingDisplays;
   private ap4View?: {
-    layout: Ap4LayoutView;
+    layout: Ap4LayoutView | Layout9View;
+    office: OfficeOfferView | null;
+    ledger: CashLedgerView;
     pallets: readonly PalletView[];
     delivery: DeliveryView;
   };
@@ -195,6 +223,8 @@ export class WorldRenderer {
   };
   private readonly scanCues = new Map<LaneId, string>();
   private readonly customers: CustomerVisual[] = [];
+  private readonly shopperBatches?: ShopperBatches;
+  private mainQueueMarks?: readonly Vec2[];
   private readonly walkouts = new Set<number>();
   private readonly previousDepartmentStops = new Map<
     number,
@@ -209,7 +239,7 @@ export class WorldRenderer {
   );
   private departmentReducedMotion = false;
   private readonly regularGreetings = new Map<number, number>();
-  private readonly displays: StoreDisplays;
+  private readonly displays?: StoreDisplays;
   private readonly cashDisplays: CashSecurityDisplays;
   private secondCheckout?: {
     counter: Group;
@@ -220,7 +250,11 @@ export class WorldRenderer {
     cashier: CharacterModel;
   };
   private readonly workers: { model: CharacterModel; previous: Vec2 }[] = [];
-  private readonly officeDisplays: OfficeDisplays;
+  private readonly officeDisplays?: OfficeDisplays;
+  private annex?: OfficeAnnexDisplay;
+  private layout9?: Layout9View;
+  private checkoutCarts?: ReturnType<typeof checkoutCartPoses>;
+  private sections = new Map<ProductId, Layout9View['counters'][number]['sections'][number]>();
   private readonly purchasePads: PurchasePadDisplays;
   private readonly transfers: Transfer[] = [];
   private readonly rewards: RewardEffects;
@@ -255,6 +289,8 @@ export class WorldRenderer {
   private lastState: GameState | null = null;
   private storeDoorOpen = 0;
   private readonly entrancePosition: Vec2;
+  private readonly ap4Opening?: number;
+  private entranceCanopy?: Mesh;
   private lowPower = false;
   private queueSlots?: InstancedMesh;
   private queueAppearance = '';
@@ -265,9 +301,13 @@ export class WorldRenderer {
   constructor(
     private readonly host: HTMLElement,
     state: GameState,
-    ap4?: Ap4LayoutView,
+    ap4?: Ap4LayoutView | Layout9View,
   ) {
     const compact = compactLayout(state);
+    if (ap4 && 'modules' in ap4) {
+      this.layout9 = ap4;
+      this.shopperBatches = new ShopperBatches(this.scene, this.camera, this.standRay);
+    }
     this.renderer = new WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -279,8 +319,10 @@ export class WorldRenderer {
     this.renderer.domElement.setAttribute('aria-label', t('Three dimensional mini market game'));
     this.renderer.domElement.style.display = 'block';
     host.appendChild(this.renderer.domElement);
-    this.scene.background = new Color(C.grass);
-    this.scene.add(new HemisphereLight(0xffffff, 0x91a377, 1.6));
+    this.scene.background = new Color(ap4 ? ap4Material.turf : C.grass);
+    this.scene.add(
+      new HemisphereLight(ap4 ? 0xfff0d7 : 0xffffff, ap4 ? 0x819f9c : 0x91a377, ap4 ? 1.45 : 1.6),
+    );
     this.scene.add(new AmbientLight(0xffffff, 0.18));
     const sun = new DirectionalLight(0xfff6df, 2.3);
     sun.position.set(-6, 14, 7);
@@ -291,6 +333,7 @@ export class WorldRenderer {
     if (!ap4) this.trashProgress = this.drawTrashBin(trashPosition(state));
     this.batchStaticWorld();
     const front = ap4?.doors.find(({ id }) => id === 'entrance');
+    this.ap4Opening = front && (front.to - front.from) / 100;
     this.entrancePosition = front
       ? { x: (front.from + front.to) / 2, y: front.line }
       : GAME_CONFIG.entrance;
@@ -299,20 +342,35 @@ export class WorldRenderer {
       const entrance = this.drawBrand(this.entrancePosition, 1.48);
       entrance.scale.setScalar(0.55);
     }
-    this.rewards = new RewardEffects(this.scene);
+    this.rewards = new RewardEffects(this.scene, Boolean(this.layout9));
     const storeEntrance = this.drawStoreEntrance();
     this.storeDoorLeft = storeEntrance.left;
     this.storeDoorRight = storeEntrance.right;
     const cartStation = this.drawCartStation(ap4?.lot.corral);
     this.cartStationLabel = cartStation.label;
     this.parkedCarts = cartStation.carts;
-    this.displays = new StoreDisplays(this.scene, state);
-    this.officeDisplays = new OfficeDisplays(this.scene, ap4?.office.shift);
+    if (!this.layout9) this.displays = new StoreDisplays(this.scene, state);
+    if (!this.layout9)
+      this.officeDisplays = new OfficeDisplays(
+        this.scene,
+        ap4 && 'zones' in ap4 ? ap4.office.shift : 0,
+        Boolean(ap4),
+      );
     this.purchasePads = new PurchasePadDisplays(this.scene, state);
     if (state.ap2) {
-      this.liveCheckouts = new CheckoutDisplay(this.scene);
+      this.liveCheckouts = new CheckoutDisplay(
+        this.scene,
+        'en',
+        false,
+        Boolean(ap4),
+        Boolean(this.layout9),
+      );
       if (ap4) {
-        this.ap4Parking = new Ap4Parking(this.scene, ap4.lot, ap4.hall);
+        this.ap4Parking = new Ap4Parking(
+          this.scene,
+          ap4.lot,
+          'footprint' in ap4 ? ap4.footprint : ap4.hall,
+        );
         this.receiving = new ReceivingDisplays(this.scene, ap4);
       } else {
         this.parking = new ParkingDisplay(this.scene, liveParkingLayout);
@@ -338,7 +396,7 @@ export class WorldRenderer {
     this.scene.add(this.objective);
     this.player = createCharacter('player', C.green);
     this.playerTray = this.player.group.getObjectByName('carried-produce');
-    this.player.group.scale.setScalar(PLAYER_RENDER_SCALE);
+    this.player.group.scale.setScalar(ap4 ? 1.65 : PLAYER_RENDER_SCALE);
     this.player.group.position.copy(toWorld(GAME_CONFIG.playerStart));
     this.scene.add(this.player.group);
     this.cashDisplays = new CashSecurityDisplays(this.scene, this.player.group);
@@ -361,6 +419,7 @@ export class WorldRenderer {
   private ensureCustomerVisuals(count: number): void {
     for (let index = this.customers.length; index < count; index += 1) {
       const model = createCharacter('customer', undefined, true);
+      if (this.receiving) model.group.scale.setScalar(1.05);
       loadCartWalk();
       const cart = createShoppingCart(`customer:${index}:cart`);
       cart.group.scale.setScalar(PUSH_CART.scale);
@@ -368,6 +427,7 @@ export class WorldRenderer {
       model.group.add(cart.group);
       model.group.visible = false;
       this.scene.add(model.group);
+      this.shopperBatches?.add(model.group);
       const bubble = new Group();
       bubble.name = `customer:${index}:thought`;
       const background = sphere(bubble, 0, 0, 0, 0.2, C.white);
@@ -378,16 +438,9 @@ export class WorldRenderer {
       nearThought.scale.z *= 0.55;
       const farThought = sphere(bubble, -0.22, -0.27, 0, 0.032, C.white);
       farThought.scale.z *= 0.55;
-      const item = Object.fromEntries(PRODUCTS.map(({ id }) => [id, createProduce(id)])) as Record<
-        ProductId,
-        Group
-      >;
-      Object.entries(item).forEach(([id, produce]) => {
-        produce.name = `customer:${index}:need:${id}`;
-        produce.scale.setScalar(0.58);
-        produce.position.set(-0.085, 0.055, 0.12);
-        bubble.add(produce);
-      });
+      const legacyOrderItems = this.layout9
+        ? undefined
+        : new Map(PRODUCTS.map(({ id }) => [id, this.orderBubbleItem(bubble, index, id)]));
       const quantity = label(bubble, '×1', 0.22, 0.18, {
         id: `customer:${index}:need-quantity`,
         kind: 'status',
@@ -412,11 +465,20 @@ export class WorldRenderer {
         id: -1,
         previous: { x: 0, y: 0 },
         bubble,
-        item,
+        legacyOrderItems,
         quantity,
         mood,
       });
     }
+  }
+
+  private orderBubbleItem(bubble: Group, index: number, product: ProductId): Group {
+    const item = createProduce(product);
+    item.name = `customer:${index}:need:${product}`;
+    item.scale.setScalar(0.58);
+    item.position.set(-0.085, 0.055, 0.12);
+    bubble.add(item);
+    return item;
   }
 
   setZoom(value: number): void {
@@ -431,7 +493,18 @@ export class WorldRenderer {
     this.height = Math.max(1, this.host.clientHeight);
     const aspect = this.width / this.height;
     // A close following view keeps the miniature world tactile on phone and desktop.
-    const span = aspect < 0.8 ? 10.8 : aspect < 1.25 ? 11 : this.height < 460 ? 5 : 11.8;
+    const span =
+      aspect < 0.8
+        ? this.layout9
+          ? 14.5
+          : this.receiving
+            ? 9.65
+            : 10.8
+        : aspect < 1.25
+          ? 11
+          : this.height < 460
+            ? 5
+            : 11.8;
     this.camera.left = (-span * aspect) / 2;
     this.camera.right = (span * aspect) / 2;
     this.camera.top = span / 2;
@@ -442,7 +515,7 @@ export class WorldRenderer {
     this.renderer.setSize(this.width, this.height, false);
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
-    this.displays.setCompactLabels(this.width < 620 || this.height < 460);
+    this.displays?.setCompactLabels(this.width < 620 || this.height < 460);
     this.purchasePads.setCompactLabels(this.width < 620 || this.height < 460);
     this.updateCamera(0);
   }
@@ -509,11 +582,23 @@ export class WorldRenderer {
   }
 
   setAp4Supply(
-    layout: Ap4LayoutView,
+    layout: Ap4LayoutView | Layout9View,
     pallets: readonly PalletView[],
     delivery: DeliveryView,
+    office: OfficeOfferView | null,
+    ledger: CashLedgerView,
   ): void {
-    this.ap4View = { layout, pallets, delivery };
+    if ('modules' in layout && (layout !== this.layout9 || !this.sections.size)) {
+      this.layout9 = layout;
+      this.checkoutCarts = checkoutCartPoses(layout);
+      this.mainQueueMarks = layout.queue.slots.slice(1, layout.queue.open);
+      this.sections = new Map(
+        layout.counters.flatMap(({ sections }) =>
+          sections.map((section) => [section.product, section] as const),
+        ),
+      );
+    }
+    this.ap4View = { layout, pallets, delivery, office, ledger };
   }
 
   private drawParkingApproach(): void {
@@ -556,9 +641,11 @@ export class WorldRenderer {
       lane.id === 1
         ? {
             ...lane,
-            next: Array.from({ length: GAME_CONFIG.customerMax - 1 }, (_, index) =>
-              queueSlot(state, index + 1),
-            ),
+            next:
+              this.mainQueueMarks ??
+              Array.from({ length: GAME_CONFIG.customerMax - 1 }, (_, index) =>
+                queueSlot(state, index + 1),
+              ),
           }
         : lane,
     );
@@ -616,7 +703,10 @@ export class WorldRenderer {
       reducedMotion: this.departmentReducedMotion,
       compact: compactLayout(state),
       tapToUpgrade: Boolean(state.supply),
+      nearUpgrade: state.supply ? this.nearestVisibleStand(state.player) : undefined,
       atService,
+      layout9: this.layout9,
+      carried: this.layout9 ? state.inventory : undefined,
     });
     this.updateLiveMarket(state, timeMs);
     if (this.firstCheckout)
@@ -641,10 +731,16 @@ export class WorldRenderer {
     const moving = Math.hypot(dx, dy) > 0.03;
     this.player.group.position.copy(toWorld(state.player));
     if (moving) this.player.setFacing(dx, dy);
+    if (this.departmentReducedMotion) this.cancelPalletPickups();
     this.player.setInventory(
       this.visibleInventory(state.inventory, timeMs),
       prototype
-        ? { lowPower: state.lowPower, reducedMotion: this.departmentReducedMotion }
+        ? {
+            lowPower: state.lowPower,
+            reducedMotion: this.departmentReducedMotion,
+            ap4: Boolean(state.supply),
+            layout9: Boolean(this.layout9),
+          }
         : undefined,
     );
     this.player.animate(timeMs, moving);
@@ -658,8 +754,9 @@ export class WorldRenderer {
     const cash = prototype
       ? (this.playerCash ??= new PlayerCash(
           this.player.group,
-          state.ap2 ? 0.66 : 1,
+          this.layout9 ? 0.5 : state.ap2 ? 0.66 : 1,
           Boolean(state.supply),
+          this.layout9 ? 0.34 : undefined,
         ))
       : undefined;
     if (cash) cash.target(this.cashTarget);
@@ -679,7 +776,7 @@ export class WorldRenderer {
       state.lowPower,
       this.departmentReducedMotion,
     );
-    this.cashDisplays.update(state, timeMs, this.rewards);
+    this.cashDisplays.update(state, timeMs, this.rewards, this.layout9?.checkout.cash);
     if (this.firstCheckout && state.upgrades.secondCashier && !this.secondCheckout) {
       const checkout = this.drawCheckout(state, true);
       const cashier = createCharacter('cashier', C.peach);
@@ -703,16 +800,25 @@ export class WorldRenderer {
       checkout.cashier.animate(timeMs, false);
     }
     this.ensureCustomerVisuals(state.customers.length);
+    const shopperIds = new Set(state.customers.map(({ id }) => id));
     for (const id of this.regularGreetings.keys())
-      if (!state.customers.some((c) => c.id === id)) this.regularGreetings.delete(id);
+      if (!shopperIds.has(id)) this.regularGreetings.delete(id);
     for (const id of this.previousDepartmentStops.keys())
-      if (!state.customers.some((c) => c.id === id)) this.previousDepartmentStops.delete(id);
-    for (const id of this.walkouts)
-      if (!state.customers.some((c) => c.id === id)) this.walkouts.delete(id);
+      if (!shopperIds.has(id)) this.previousDepartmentStops.delete(id);
+    for (const id of this.walkouts) if (!shopperIds.has(id)) this.walkouts.delete(id);
     const warnings = new Set<number>();
     for (const customer of patience?.customers ?? []) {
       if (customer.warning) warnings.add(customer.customerId);
     }
+    const queueRanks = new Map<number, number>();
+    if (this.layout9) {
+      for (const lane of this.layout9.checkout.lanes) {
+        if (!lane.open) continue;
+        const line = lane.id === 1 ? orderedQueue(state) : laneShoppers(state, lane.id);
+        for (const [rank, shopper] of line.entries()) queueRanks.set(shopper.id, rank);
+      }
+    }
+    let nearbyOrder: { visual: CustomerVisual; distance: number } | undefined;
     this.customers.forEach((visual, index) => {
       const customer = state.customers[index];
       visual.model.group.visible = Boolean(customer);
@@ -742,19 +848,46 @@ export class WorldRenderer {
       const customerDy = position.y - visual.previous.y;
       const customerMoving = Math.hypot(customerDx, customerDy) > 0.01;
       visual.model.group.position.copy(toWorld(position));
-      if (customerMoving) visual.model.setFacing(customerDx, customerDy);
-      else if (customer.state === 'WAITING_FOR_PRODUCT') visual.model.setFacing(0, -1);
-      else if (customer.state === 'PAYING' || customer.state === 'SECOND_PAYING')
-        visual.model.setFacing(1, 0);
-      visual.model.setInventory({});
+      const layout9 = this.layout9;
+      const isPaying = customer.state === 'PAYING' || customer.state === 'SECOND_PAYING';
+      const waiting = customer.state === 'WAITING_FOR_PRODUCT';
+      const queued = customer.state === 'QUEUEING' || customer.state === 'SECOND_QUEUEING';
+      const laneId = customer.lane ?? (customer.state.startsWith('SECOND_') ? 2 : 1);
+      const entry =
+        this.checkoutCarts?.get(laneId)?.[isPaying ? 0 : (queueRanks.get(customer.id) ?? -1)];
+      const queueFacing =
+        layout9 && queued && entry
+          ? { x: Math.sin(entry.heading), y: Math.cos(entry.heading) }
+          : undefined;
+      const facing = isPaying ? { x: 1, y: 0 } : waiting ? { x: 0, y: -1 } : queueFacing;
+      if (layout9 && facing) visual.model.setFacing(facing.x, facing.y);
+      else if (customerMoving) visual.model.setFacing(customerDx, customerDy);
+      else if (facing) visual.model.setFacing(facing.x, facing.y);
       visual.cart.group.visible = this.ap4Parking?.hasCart(customer) ?? true;
       visual.cart.setInventory(customer.basket);
-      visual.walk.step(Math.hypot(customerDx, customerDy) / 100, deltaMs);
+      if (layout9) {
+        const cart = visual.cart.group;
+        const pose = isPaying || queued ? entry?.pose : undefined;
+        const depth = pose?.depthScale ?? 1;
+        const yaw = pose?.yaw ?? 0;
+        if ((isPaying || queued) && entry && !pose) cart.visible = false;
+        const shopperScale = visual.model.group.scale.z;
+        cart.rotation.y = yaw;
+        cart.scale.set(PUSH_CART.scale, PUSH_CART.scale, PUSH_CART.scale * depth);
+        cart.position.set(
+          (pose?.offset.x ?? 0) / (100 * shopperScale) + Math.sin(yaw) * PUSH_CART.offset * depth,
+          0,
+          (pose?.offset.y ?? 0) / (100 * shopperScale) + Math.cos(yaw) * PUSH_CART.offset * depth,
+        );
+      }
+      const walking = !(layout9 && (this.departmentReducedMotion || facing)) && customerMoving;
+      visual.walk.step(walking ? Math.hypot(customerDx, customerDy) / 100 : 0, deltaMs);
       visual.model.animate(
-        timeMs + customer.id * 131,
-        customerMoving,
-        visual.walk.usingClip && visual.cart.group.visible,
+        this.departmentReducedMotion && layout9 ? 0 : timeMs + customer.id * 131,
+        walking,
+        visual.walk.usingClip && visual.cart.group.visible && !(layout9 && isPaying),
       );
+      if (layout9 && facing) visual.model.group.rotation.y = Math.atan2(facing.x, facing.y);
       visual.previous = { x: position.x, y: position.y };
       const department = this.departmentStands.get(customer.targetProduct);
       const atStand = department && customer.state === 'WAITING_FOR_PRODUCT';
@@ -764,12 +897,11 @@ export class WorldRenderer {
         const source = this.departmentStands.get(previous.product);
         if (source) this.showDepartmentHandoff(source, visual, timeMs, state.lowPower);
       }
-      if (atStand)
-        this.previousDepartmentStops.set(customer.id, {
-          product: customer.targetProduct,
-          count: customer.basket[customer.targetProduct],
-        });
-      else this.previousDepartmentStops.delete(customer.id);
+      if (atStand) {
+        const count = customer.basket[customer.targetProduct];
+        if (previous?.product !== customer.targetProduct || previous.count !== count)
+          this.previousDepartmentStops.set(customer.id, { product: customer.targetProduct, count });
+      } else if (previous) this.previousDepartmentStops.delete(customer.id);
       if (regular) {
         if (
           !this.regularGreetings.has(customer.id) &&
@@ -803,20 +935,35 @@ export class WorldRenderer {
             : '';
       visual.mood.object.visible = Boolean(emoji);
       visual.mood.object.position.copy(toWorld(position, 0.91));
-      const badgeSize = notice ? 0.22 : 0.14;
+      const badgeSize = notice ? (this.layout9 ? 0.16 : 0.22) : 0.14;
       visual.mood.object.scale.set(badgeSize, badgeSize, 1);
       if (warning) visual.mood.setText(emoji, '#42260d', '#ffd669');
       else if (leaving) visual.mood.setText(emoji, '#ffffff', '#9c3e30');
       else visual.mood.setText(emoji);
       if (notice && visual.introduction) visual.introduction.object.visible = false;
+      const distance = this.receiving
+        ? Math.hypot(position.x - state.player.x, position.y - state.player.y)
+        : 0;
       if (
         !notice &&
         !atStand &&
+        distance <= (layout9 ? 96 : 135) &&
+        (!layout9 || !state.lowPower) &&
         (!this.ap4Parking || visual.cart.group.visible) &&
         ['ENTERING', 'MOVING_TO_SHELF', 'WAITING_FOR_PRODUCT'].includes(customer.state)
       ) {
+        if (layout9) {
+          if (nearbyOrder && distance >= nearbyOrder.distance) return;
+          if (nearbyOrder) nearbyOrder.visual.bubble.visible = false;
+          nearbyOrder = { visual, distance };
+        }
         visual.bubble.visible = true;
-        visual.bubble.position.copy(toWorld(position, 1.18 + Math.sin(timeMs / 500) * 0.025));
+        visual.bubble.position.copy(
+          toWorld(
+            position,
+            1.18 + (this.departmentReducedMotion ? 0 : Math.sin(timeMs / 500) * 0.025),
+          ),
+        );
         visual.bubble.quaternion.copy(this.camera.quaternion);
         // Missing-stock reactions fit below the item without adding a second bubble.
         visual.mood.object.scale.set(0.12, 0.12, 1);
@@ -824,9 +971,16 @@ export class WorldRenderer {
           .set(0, -0.105, 0.15)
           .applyQuaternion(this.camera.quaternion)
           .add(visual.bubble.position);
-        PRODUCTS.forEach(({ id }) => {
-          visual.item[id].visible = id === customer.targetProduct;
-        });
+        if (visual.need !== customer.targetProduct) {
+          visual.need = customer.targetProduct;
+          if (visual.legacyOrderItems) {
+            for (const [product, item] of visual.legacyOrderItems)
+              item.visible = product === visual.need;
+          } else {
+            visual.item?.removeFromParent();
+            visual.item = this.orderBubbleItem(visual.bubble, index, visual.need);
+          }
+        }
         visual.quantity.setText(`×${Math.max(1, remainingCustomerNeed(customer))}`);
       }
     });
@@ -855,7 +1009,7 @@ export class WorldRenderer {
         (customer) =>
           ['ENTERING', 'LEAVING'].includes(customer.state) &&
           Math.min(
-            Math.hypot(customer.x - GAME_CONFIG.entrance.x, customer.y - GAME_CONFIG.entrance.y),
+            Math.hypot(customer.x - this.entrancePosition.x, customer.y - this.entrancePosition.y),
             Math.hypot(
               customer.x - GAME_CONFIG.entranceOutside.x,
               customer.y - GAME_CONFIG.entranceOutside.y,
@@ -867,8 +1021,22 @@ export class WorldRenderer {
       (1 - Math.exp(-Math.min(100, Math.max(0, deltaMs)) / 120));
     this.storeDoorLeft.position.x = -0.34 - this.storeDoorOpen * 0.62;
     this.storeDoorRight.position.x = 0.34 + this.storeDoorOpen * 0.62;
-    this.displays.update(state, timeMs, this.departmentStands, this.departmentReducedMotion);
-    this.purchasePads.update(state, pads, deltaMs, this.departmentReducedMotion);
+    if (this.entranceCanopy && this.ap4Opening) {
+      // Cut away overhead fabric while the player passes below it or just inside.
+      const { x, y } = this.entrancePosition;
+      this.entranceCanopy.visible =
+        Math.abs(state.player.x - x) > this.ap4Opening * 56 ||
+        state.player.y < y - 100 ||
+        state.player.y > y + 34;
+    }
+    this.displays?.update(state, timeMs, this.departmentStands, this.departmentReducedMotion);
+    this.purchasePads.update(
+      state,
+      pads,
+      deltaMs,
+      this.departmentReducedMotion,
+      this.ap4View?.office,
+    );
     while (this.workers.length < state.workers.length) {
       const model = createCharacter(
         'cashier',
@@ -886,12 +1054,25 @@ export class WorldRenderer {
       const dy = worker.y - visual.previous.y;
       const moving = Math.hypot(dx, dy) > 0.01;
       visual.model.group.position.copy(toWorld(worker));
-      if (moving) visual.model.setFacing(dx, dy);
+      const stock = worker.product && this.sections.get(worker.product);
+      if (this.layout9 && !moving && worker.task === 'stock' && stock)
+        visual.model.setFacing(
+          stock.stockFacing === 'west' ? -1 : 0,
+          stock.stockFacing === 'west' ? 0 : -1,
+        );
+      else if (this.layout9 && !moving && worker.task === 'idle') visual.model.setFacing(1, 0);
+      else if (moving) visual.model.setFacing(dx, dy);
+      visual.model.group.scale.z = this.layout9 && !moving && worker.task === 'idle' ? 0.85 : 1;
       visual.model.setInventory(worker.basket);
       visual.model.animate(timeMs + worker.id * 113, moving);
       visual.previous = { x: worker.x, y: worker.y };
     });
-    this.officeDisplays.update(state, timeMs);
+    this.officeDisplays?.update(state, timeMs);
+    if (this.layout9 && this.ap4View) {
+      const office = this.layout9.office;
+      if (office.owned) this.annex ??= new OfficeAnnexDisplay(this.scene, office);
+      this.annex?.update(state, office, this.ap4View.ledger, timeMs, this.departmentReducedMotion);
+    }
     const driveOpen = state.upgrades.driveThrough > 0;
     this.driveArea.visible = driveOpen;
     this.driveSpot.visible = driveOpen;
@@ -992,7 +1173,7 @@ export class WorldRenderer {
       this.trashProgress.visible = trashProgress > 0;
       this.trashProgress.geometry.setDrawRange(0, Math.floor(Math.min(1, trashProgress) * 64) * 6);
     }
-    if (this.transfers.some(({ harvest }) => harvest)) {
+    if (this.transfers.some(({ harvest, palletPickup }) => harvest || palletPickup)) {
       if (this.playerTray) {
         this.playerTray.getWorldPosition(this.harvestTarget);
         this.harvestTarget.y += 0.18;
@@ -1004,6 +1185,7 @@ export class WorldRenderer {
     this.updateTransfers(timeMs);
     this.updateObjective(state, timeMs);
     this.updateCamera(deltaMs);
+    this.shopperBatches?.update(this.camera);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -1033,18 +1215,20 @@ export class WorldRenderer {
 
   showEvent(event: GameEvent, time: number, lowPower: boolean, reducedMotion: boolean): boolean {
     if (!this.lastState) return false;
+    if (this.ap4View && event.handoff?.actor === 'player' && event.handoff.action !== 'take')
+      this.cancelPalletPickups(event.handoff.product);
     if (event.walkout) this.walkouts.add(event.walkout.customerId);
     if (event.walkHarvest) {
       const harvest = event.walkHarvest;
       const room = (lowPower ? 4 : 8) - this.transfers.length;
       const budget = reducedMotion ? 0 : Math.max(0, Math.min(room, lowPower ? 2 : 3));
-      const origins = this.displays.takeWalkHarvest(
+      const origins = this.displays?.takeWalkHarvest(
         harvest,
         time,
         reducedMotion ? time : time + TRANSFER_MS,
         budget,
       );
-      origins.forEach((from, index) => {
+      origins?.forEach((from, index) => {
         const group = createProduce(harvest.product);
         group.name = 'walk-harvest-flight';
         group.position.copy(from);
@@ -1063,7 +1247,12 @@ export class WorldRenderer {
       this.rewards.deposit(
         event.sale,
         toWorld(event, 0.93),
-        toWorld(cashPosition(event.sale.cashPoint), CHECKOUT_TRAY_HEIGHT + 0.06),
+        toWorld(
+          event.sale.cashPoint !== 'drive' && this.layout9
+            ? this.layout9.checkout.cash[event.sale.cashPoint]
+            : cashPosition(event.sale.cashPoint),
+          CHECKOUT_TRAY_HEIGHT + 0.06,
+        ),
         time,
         lowPower,
         reducedMotion,
@@ -1095,11 +1284,12 @@ export class WorldRenderer {
       return this.rewards.fly(
         event.cashPickup.amount,
         toWorld(
-          vault ? officePoint(this.lastState, VAULT_CASH_STACK) : event,
+          vault ? this.vaultCashPosition(this.lastState) : event,
           event.cashPickup.amount >= 1000 ? 0.46 : 0.28,
         ),
         time,
         lowPower,
+        vault && Boolean(this.ap4View),
       );
     }
     if (event.handoff) {
@@ -1115,7 +1305,11 @@ export class WorldRenderer {
           : target;
       person?.setFacing(spot.x - position.x, spot.y - position.y);
       person?.reach(action);
-      const budget = (lowPower ? 4 : 8) - this.transfers.length;
+      const palletPickup = Boolean(
+        this.ap4View && kind === 'pick' && actor === 'player' && action === 'take',
+      );
+      const budget =
+        (lowPower ? 4 : 8) - this.transfers.length - Number(Boolean(this.ap4View) && !palletPickup);
       const count = Math.min(budget, kind ? Math.min(amount ?? 1, lowPower ? 1 : 3) : 1);
       const station = toWorld(
         spot,
@@ -1124,15 +1318,29 @@ export class WorldRenderer {
       const hand = toWorld(position, actor === 'player' ? PLAYER_HAND_HEIGHT : 0.42);
       for (let i = 0; i < count; i++) {
         const group = createProduce(product);
-        group.name = 'reward-handoff';
+        group.name = palletPickup ? 'ap4-pallet-pickup' : 'reward-handoff';
         group.scale.setScalar(kind ? 1.28 : 1.1);
         const source = station.clone().add(new Vector3((i - (count - 1) / 2) * 0.12, i * 0.055, 0));
         const destination = hand.clone().add(new Vector3(0, i * 0.08, 0));
         const from = action === 'take' ? source : destination;
-        const to = action === 'take' ? destination : source;
+        const to = palletPickup ? this.harvestTarget : action === 'take' ? destination : source;
         group.position.copy(from);
+        group.visible = !palletPickup || i === 0;
         this.scene.add(group);
-        this.transfers.push({ group, from, to, started: time });
+        const quantity = amount ?? 1;
+        this.transfers.push({
+          group,
+          from,
+          to,
+          started: time + (palletPickup ? i * 48 : 0),
+          palletPickup: palletPickup
+            ? {
+                product,
+                amount:
+                  Math.floor((quantity * (i + 1)) / count) - Math.floor((quantity * i) / count),
+              }
+            : undefined,
+        });
       }
     } else if (event.type === 'money' || event.type === 'checkout' || event.type === 'upgrade') {
       this.rewards.celebrate(event.type, toWorld(event, 0.5), time, lowPower);
@@ -1186,14 +1394,14 @@ export class WorldRenderer {
     if (board && driveWeight) {
       this.fitCameraSubject(target, board.position, DRIVE_ORDER_WIDTH / 2, driveWeight);
     } else {
-      const vaultWeight = weightNear(
-        officeAt(this.lastState).vaultCollect,
-        GAME_CONFIG.cashCollectRadius,
-      );
+      const collect = this.layout9
+        ? this.layout9.office.owned && this.layout9.office.vaultCollect
+        : officeAt(this.lastState).vaultCollect;
+      const vaultWeight = collect ? weightNear(collect, GAME_CONFIG.cashCollectRadius) : 0;
       if (vaultWeight)
         this.fitCameraSubject(
           target,
-          toWorld(officePoint(this.lastState, VAULT_CASH_STACK), 0, this.focusPoint),
+          toWorld(this.vaultCashPosition(this.lastState), 0, this.focusPoint),
           0.24,
           vaultWeight,
         );
@@ -1211,6 +1419,37 @@ export class WorldRenderer {
     this.camera.position.copy(this.cameraTarget).add(this.cameraOffset);
     this.camera.lookAt(this.cameraTarget);
     this.camera.updateMatrixWorld();
+  }
+
+  private vaultCashPosition(state: GameState): Vec2 {
+    return this.layout9?.office.vaultDeposit ?? officePoint(state, VAULT_CASH_STACK);
+  }
+
+  private nearestVisibleStand(player: Vec2): ProductId | undefined {
+    let nearest: ProductId | undefined;
+    let best = 220;
+    for (const stand of this.departmentStands.values()) {
+      const { x, y } = stand.position;
+      const distance = Math.hypot(x - player.x, y - player.y);
+      if (distance >= best) continue;
+      const half = this.sections.get(stand.productId)?.half;
+      const screen = this.screenPosition(
+        x + (half ? half.x / 1.75 : 44),
+        y + (half ? half.y + 2.5 : 46),
+        0.63,
+      );
+      if (
+        !screen.visible ||
+        screen.x < 18 ||
+        screen.x > this.width - 18 ||
+        screen.y < 48 ||
+        screen.y > this.height - 70
+      )
+        continue;
+      nearest = stand.productId;
+      best = distance;
+    }
+    return nearest;
   }
 
   // Shift only when the current crop would cut off the order or the start of a vault pickup.
@@ -1232,23 +1471,37 @@ export class WorldRenderer {
 
   private visibleInventory(inventory: ItemCounts, time: number): ItemCounts {
     let shown = inventory;
-    for (const { harvest, started } of this.transfers) {
-      if (!harvest?.amount || time - started >= TRANSFER_MS) continue;
+    for (const flight of this.transfers) {
+      const pending = flight.palletPickup ?? flight.harvest;
+      if (!pending?.amount || time - flight.started >= transferDuration(flight)) continue;
       if (shown === inventory) shown = Object.assign(this.carriedItems, inventory);
-      shown[harvest.product] = Math.max(0, shown[harvest.product] - harvest.amount);
+      shown[pending.product] = Math.max(0, shown[pending.product] - pending.amount);
     }
     return shown;
   }
 
+  private cancelPalletPickups(product?: ProductId): void {
+    for (let index = this.transfers.length - 1; index >= 0; index--) {
+      const { group, palletPickup } = this.transfers[index];
+      if (palletPickup && (product === undefined || palletPickup.product === product)) {
+        group.removeFromParent();
+        this.transfers.splice(index, 1);
+      }
+    }
+  }
+
   private updateTransfers(time: number): void {
     for (let index = this.transfers.length - 1; index >= 0; index--) {
-      const { group, from, to, started, harvest, receivingCustomer } = this.transfers[index];
-      const progress = Math.max(0, (time - started) / TRANSFER_MS);
+      const flight = this.transfers[index];
+      const { group, from, to, started, harvest, palletPickup, receivingCustomer } = flight;
+      const progress = (time - started) / transferDuration(flight);
+      if (progress < 0) continue;
       if (progress >= 1) {
         this.scene.remove(group);
         this.transfers.splice(index, 1);
         continue;
       }
+      group.visible = true;
       if (receivingCustomer !== undefined) {
         const customer = this.customers.find(
           ({ id, model }) => id === receivingCustomer && model.group.visible,
@@ -1261,7 +1514,7 @@ export class WorldRenderer {
       const ease = progress * progress * (3 - 2 * progress);
       const arc = Math.sin(progress * Math.PI);
       group.position.lerpVectors(from, to, ease);
-      group.position.y += arc * (harvest ? 0.48 : 0.36);
+      group.position.y += arc * (palletPickup ? 0.65 : harvest ? 0.48 : 0.36);
       group.rotation.y = ease * 1.65;
       group.scale.setScalar(1.3 + arc * 0.27 - progress ** 4 * 0.45);
     }
@@ -1292,7 +1545,7 @@ export class WorldRenderer {
   }
 
   private drawEnvironment(compact: boolean, ap4: boolean): void {
-    block(this.scene, 0, -0.14, 0, 60, 0.2, 60, C.grass, false);
+    block(this.scene, 0, -0.14, 0, 60, 0.2, 60, ap4 ? ap4Material.turf : C.grass, false);
     const path = (x: number, y: number, width: number, depth: number) => {
       const p = toWorld({ x, y });
       block(this.scene, p.x, -0.015, p.z, width / 100, 0.06, depth / 100, 0xe8dfc7);
@@ -1472,10 +1725,26 @@ export class WorldRenderer {
     entrance.name = 'store-entrance';
     entrance.position.copy(toWorld(this.entrancePosition));
     this.scene.add(entrance);
-    block(entrance, 0, 0.035, 0.2, 1.65, 0.04, 0.7, C.green);
-    [-0.9, 0.9].forEach((x) => block(entrance, x, 0.7, 0, 0.14, 1.4, 0.18, C.cream));
-    block(entrance, 0, 1.45, 0, 1.94, 0.23, 0.22, C.green);
-    if (!addMarketProp(entrance, 'awning'))
+    const width = this.ap4Opening ?? 1.65;
+    block(entrance, 0, 0.035, 0.2, width, 0.04, 0.7, this.ap4Opening ? ap4Material.frame : C.green);
+    const jamb = this.ap4Opening ? width / 2 + 0.045 : 0.9;
+    [-jamb, jamb].forEach((x) =>
+      block(entrance, x, 0.7, 0, 0.14, 1.4, 0.18, this.ap4Opening ? ap4Material.clay : C.cream),
+    );
+    block(
+      entrance,
+      0,
+      1.45,
+      0,
+      this.ap4Opening ? width + 0.18 : 1.94,
+      0.23,
+      0.22,
+      this.ap4Opening ? ap4Material.frame : C.green,
+    );
+    if (this.ap4Opening) {
+      this.entranceCanopy = ap4Canopy(width);
+      entrance.add(this.entranceCanopy);
+    } else if (!addMarketProp(entrance, 'awning'))
       block(entrance, 0, 1.53, 0.22, 2.18, 0.12, 0.65, C.green);
     const sign = label(entrance, 'ENTRANCE / EXIT', 1.85, 0.25, {
       id: 'store:entrance',
@@ -1486,6 +1755,7 @@ export class WorldRenderer {
       border: false,
     });
     sign.object.position.set(0, 1.46, 0.56);
+    sign.object.visible = !this.ap4Opening;
     const left = new Group();
     const right = new Group();
     entrance.add(left, right);

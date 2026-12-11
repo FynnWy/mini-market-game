@@ -59,6 +59,7 @@ export class PlayerCash {
     parent: Object3D,
     private readonly displayScale = 1,
     private readonly onBack = false,
+    private readonly backHeight = 0.52,
   ) {
     this.anchor.name = 'player-cash-anchor';
     if (onBack) {
@@ -79,7 +80,7 @@ export class PlayerCash {
       this.amount = amount;
       this.lowPower = lowPower;
       const shape = playerCashShape(amount, lowPower);
-      const height = this.onBack ? Math.min(0.52, shape.height) : shape.height;
+      const height = this.onBack ? Math.min(this.backHeight, shape.height) : shape.height;
       this.from = first ? height : this.height;
       this.to = height;
       this.started = time;

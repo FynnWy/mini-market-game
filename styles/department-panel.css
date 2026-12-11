@@ -164,8 +164,62 @@
   opacity: 1;
 }
 
-.ap4-department-panel li > div > span {
+.ap4-department-panel {
+  --panel-paper: #fff3dc;
+  background: var(--panel-paper);
+  color: #233d3b;
+  border-color: #e8d8ae;
+}
+.ap4-department-panel header {
+  min-height: 48px;
+}
+.ap4-department-panel h2 {
+  font-weight: 850;
+}
+.ap4-department-panel li {
+  grid-template-columns: minmax(0, 1fr) clamp(92px, 30vw, 122px);
+  height: 74px;
+  padding: 6px 8px;
+  background: #fff8e6;
+  border-color: #eadfc1;
+}
+.ap4-department-panel li button {
+  height: 48px;
+  background: #2f6663;
+  color: #fff3dc;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ap4-department-panel li button:disabled {
+  background: #ede1c5;
+  color: #645b45;
+}
+.ap4-department-panel li button strong {
+  display: block;
+}
+.ap4-department-panel li button small {
+  margin-top: 1px;
+}
+.ap4-department-panel li > div {
+  overflow: hidden;
+}
+.ap4-department-panel .department-reason {
+  height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ap4-department-panel .department-reason:empty {
+  display: block;
+}
+.ap4-department-panel .department-feedback {
+  display: block;
+  height: 32px;
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+.ap4-department-panel .department-feedback:empty {
+  display: block;
 }
 
 .ap4-offer-effect {

@@ -7,8 +7,11 @@ import {
   Object3D,
 } from 'three';
 import type { DepartmentId } from '../../data/departments';
-import type { ProductId } from '../../types';
-import { referenceFurniture, referenceStand } from './DepartmentReferenceArt';
+import type { Rect } from '../../data/worldLayout';
+import type { Layout9View } from '../../data/layout9View';
+import type { ProductId, Vec2 } from '../../types';
+import { referenceFurniture, referenceStand, type ProduceSpot } from './DepartmentReferenceArt';
+import { ap4CounterArt } from './Ap4CounterArt';
 import { familyFurniture } from './DepartmentFamilyArt';
 import { departmentArtMaterial, departmentSellerGeometry } from './DepartmentStandArt';
 import { PALETTE as C, ring } from './WorldKit';
@@ -32,6 +35,7 @@ interface DisplayOptions {
 export class DepartmentStageDisplay {
   readonly root = new Group();
   readonly furniture = new Mesh(new BufferGeometry(), departmentArtMaterial);
+  stockSpots?: readonly ProduceSpot[];
   private readonly idle: InstancedMesh;
   private readonly serving: InstancedMesh;
   private readonly stamp = new Object3D();
@@ -48,6 +52,9 @@ export class DepartmentStageDisplay {
     parent: Object3D,
     private readonly family: DepartmentId,
     private readonly product: ProductId,
+    private readonly sectionHalf?: Vec2,
+    private readonly layout9?: { spots: Vec2[]; envelope: Layout9View['figures']['staff'] },
+    private readonly oven?: Rect,
   ) {
     this.reference = referenceStand(product);
     this.root.name = 'department-stage-modules';
@@ -68,8 +75,13 @@ export class DepartmentStageDisplay {
     if (this.stage !== stage || this.lowPower !== options.lowPower) {
       this.furniture.geometry.dispose();
       const product = this.product;
-      this.furniture.geometry =
-        product === 'bread' || product === 'tomato'
+      const design =
+        this.sectionHalf &&
+        ap4CounterArt(product, this.sectionHalf, stage, options.lowPower, this.oven);
+      this.stockSpots = design ? design.spots : undefined;
+      this.furniture.geometry = design
+        ? design.geometry
+        : product === 'bread' || product === 'tomato'
           ? referenceFurniture(product === 'bread' ? 'bakery' : 'tomato', stage, options.lowPower)
           : familyFurniture(product, stage, options.lowPower);
       this.stage = stage;
@@ -99,7 +111,7 @@ export class DepartmentStageDisplay {
   }
 
   private updateSellers(staff: StaffDisplay): void {
-    const sellers = Math.min(SELLER_LIMIT, staff.sellers);
+    const sellers = Math.min(this.layout9?.spots.length ?? SELLER_LIMIT, staff.sellers);
     // AP2 revision 1 supplies only a count. AP3C supplies the actual seller for each slot.
     let active = staff.slots === undefined ? (1 << Math.min(sellers, staff.activeServices)) - 1 : 0;
     if (staff.slots && staff.activeSellers !== 0) {
@@ -119,11 +131,30 @@ export class DepartmentStageDisplay {
         ? (index - front - (sellers - front - 1) / 2) * 0.25
         : (index - (front - 1) / 2) * 0.223;
       const mat = this.reference === 'bakery' ? 0.153 : this.reference === 'tomato' ? 0.142 : 0.146;
-      stamp.position.set(x, mat, rear ? -0.276 : -0.041 - (index % 2) * 0.035);
-      stamp.rotation.y = -x * 0.44;
-      stamp.scale.set(0.78, rear ? 1.15 : 1.02, 0.76);
-      stamp.updateMatrix();
       const group = active & (1 << index) ? this.serving : this.idle;
+      if (this.layout9) {
+        const { spots, envelope } = this.layout9;
+        if (!group.geometry.boundingBox) group.geometry.computeBoundingBox();
+        const { min, max } = group.geometry.boundingBox!;
+        stamp.position.set(spots[index].x / 100, 0.062, spots[index].y / 100);
+        stamp.rotation.y = 0;
+        stamp.scale.set(
+          Math.min(1, envelope.half / (100 * Math.max(-min.x, max.x))),
+          1.13,
+          Math.min(1, envelope.back / (-100 * min.z), envelope.front / (100 * max.z)),
+        );
+      } else {
+        if (this.sectionHalf) {
+          stamp.position.set(
+            x * (this.sectionHalf.x / 78),
+            0.06,
+            -(this.sectionHalf.y / 100) + (rear ? 0.04 : 0.14 + (index % 2) * 0.04),
+          );
+        } else stamp.position.set(x, mat, rear ? -0.276 : -0.041 - (index % 2) * 0.035);
+        stamp.rotation.y = -x * 0.44;
+        stamp.scale.set(0.78, this.sectionHalf ? 1.13 : rear ? 1.15 : 1.02, 0.76);
+        stamp.updateMatrix();
+      }
       group.setMatrixAt(group.count++, stamp.matrix);
     }
     for (const group of [this.idle, this.serving]) {

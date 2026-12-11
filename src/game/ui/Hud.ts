@@ -221,7 +221,9 @@ export class Hud {
     const atVaultDoor = nearVaultDoor(state.player, state);
     const { vaultCollect } = officeAt(state);
     const nearVault =
-      Math.hypot(state.player.x - vaultCollect.x, state.player.y - vaultCollect.y) < 180;
+      (state.layoutVersion !== 9 || state.office.vault > 0) &&
+      Math.hypot(state.player.x - vaultCollect.x, state.player.y - vaultCollect.y) <
+        (state.layoutVersion === 9 ? 85 : 180);
     const trash = trashPosition(state);
     const nearTrash =
       !pallet &&
@@ -358,7 +360,7 @@ export class Hud {
       this.hint.innerHTML = html(
         '<strong>Cash vault</strong><span>Step onto the gold circle to collect deposited cash. Step away before collecting again.</span>',
       );
-    if (atVaultDoor)
+    if (atVaultDoor && (state.layoutVersion !== 9 || !nearVault))
       this.hint.innerHTML = html(
         '<strong>Secure vault</strong><span>Only the manager and accountant can enter. Approach the door to unlock it.</span>',
       );

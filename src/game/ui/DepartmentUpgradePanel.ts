@@ -55,6 +55,7 @@ const COPY = {
     milestones: 'Milestones',
     changed: 'Offer changed. Check the updated price and try again.',
     kinds: { quality: 'Product quality', staff: 'Seller count', speed: 'Work speed' },
+    compactKinds: { quality: 'Quality', staff: 'Sellers', speed: 'Speed' },
   },
   de: {
     title: 'Abteilungsupgrades',
@@ -79,6 +80,7 @@ const COPY = {
       staff: 'Verkäuferanzahl',
       speed: 'Arbeitsgeschwindigkeit',
     },
+    compactKinds: { quality: 'Qualität', staff: 'Verkäufer', speed: 'Tempo' },
   },
 };
 
@@ -134,6 +136,10 @@ export class DepartmentUpgradePanel {
     this.overview = this.element.querySelector('.ap2-overview')!;
     this.stage = this.element.querySelector('.ap2-stage p')!;
     this.progress = this.element.querySelector('progress')!;
+    if (preview) {
+      this.overview.hidden = true;
+      this.stage.parentElement!.hidden = true;
+    }
     this.message = this.element.querySelector('.department-feedback')!;
     this.element.setAttribute('aria-label', this.copy.title);
     const close = this.element.querySelector<HTMLButtonElement>('.department-close')!;
@@ -157,8 +163,11 @@ export class DepartmentUpgradePanel {
       const row = document.createElement('li');
       row.innerHTML =
         '<div><strong></strong><span></span><small class="department-reason"></small></div><button type="button"></button>';
-      row.querySelector('strong')!.textContent = this.copy.kinds[kind];
+      row.querySelector('strong')!.textContent = (
+        preview ? this.copy.compactKinds : this.copy.kinds
+      )[kind];
       const buy = row.querySelector('button')!;
+      if (preview) buy.innerHTML = '<strong></strong><small></small>';
       buy.dataset.departmentUpgrade = kind;
       this.element.querySelector('ul')!.append(row);
       return { level: row.querySelector('span')!, reason: row.querySelector('small')!, buy };
@@ -197,16 +206,18 @@ export class DepartmentUpgradePanel {
     const view = this.view;
     if (!view) return;
     const { copy } = this;
-    this.title.textContent = this.name(view.productId);
-    const stands = view.stands.map(
-      ({ productId, salePrice }) => `${this.name(productId)} ${formatMoney(salePrice)}`,
-    );
-    this.overview.textContent = `${copy.all} · ${stands.join(' · ')} (${copy.value})`;
-    const next = view.nextStageQuality;
-    this.stage.textContent = `${copy.stage} ${view.developmentStage} · ${next === null ? copy.complete : `${copy.next} ${next}`}`;
-    this.progress.max = next ?? Math.max(1, view.qualityLevel);
-    this.progress.value = view.qualityLevel;
-    this.progress.setAttribute('aria-label', this.stage.textContent);
+    this.title.textContent = this.name(this.preview ? this.stand! : view.productId);
+    if (!this.preview) {
+      const stands = view.stands.map(
+        ({ productId, salePrice }) => `${this.name(productId)} ${formatMoney(salePrice)}`,
+      );
+      this.overview.textContent = `${copy.all} · ${stands.join(' · ')} (${copy.value})`;
+      const next = view.nextStageQuality;
+      this.stage.textContent = `${copy.stage} ${view.developmentStage} · ${next === null ? copy.complete : `${copy.next} ${next}`}`;
+      this.progress.max = next ?? Math.max(1, view.qualityLevel);
+      this.progress.value = view.qualityLevel;
+      this.progress.setAttribute('aria-label', this.stage.textContent);
+    }
     this.modes.forEach((button, index) =>
       button.setAttribute('aria-pressed', String(MODES[index] === this.mode)),
     );
@@ -223,12 +234,20 @@ export class DepartmentUpgradePanel {
         const quote = offer?.available ? offer.quote : null;
         level.replaceChildren();
         if (offer) this.showOffer(level, offer);
-        buy.textContent = offer?.levels
-          ? `×${offer.levels} · ${this.dollars.format(offer.cost)}`
-          : '—';
+        const price = offer?.levels ? this.dollars.format(offer.cost) : '—';
+        const quantity = mode !== 1 && offer?.levels ? `×${offer.levels}` : '';
+        buy.querySelector('strong')!.textContent = price;
+        buy.querySelector('small')!.textContent = quantity;
         buy.disabled = !quote;
-        buy.setAttribute('aria-label', `${copy.kinds[kind]} · ${buy.textContent}`);
-        reason.textContent = t(offer?.reason) || (offer ? '' : copy.blocked);
+        buy.setAttribute(
+          'aria-label',
+          [copy.compactKinds[kind], price, quantity].filter(Boolean).join(' · '),
+        );
+        const blocked = t(offer?.reason) || (offer ? '' : copy.blocked);
+        reason.textContent = blocked;
+        reason.title = blocked;
+        if (blocked) buy.setAttribute('aria-description', blocked);
+        else buy.removeAttribute('aria-description');
         // This closure captures the exact object that rendered this purchase button.
         buy.onclick = quote ? () => this.buy(view.id, kind, mode, quote) : null;
         return;
@@ -264,40 +283,26 @@ export class DepartmentUpgradePanel {
   }
 
   private showOffer(container: HTMLElement, offer: DepartmentOfferPreview): void {
-    const { copy } = this;
     const units = (from: string | number, to: string | number) =>
       from === to ? String(from) : `${from} → ${to}`;
-    const line = (text: string, emphasized = false, secondary = '') => {
-      const row = document.createElement('span');
-      if (emphasized) {
-        const effect = document.createElement('b');
-        effect.className = 'ap4-offer-effect';
-        effect.textContent = text;
-        row.append(effect);
-      } else row.textContent = text;
-      if (secondary) {
-        const status = document.createElement('small');
-        status.textContent = secondary;
-        row.append(status);
-      }
-      container.append(row);
-    };
+    const effect = document.createElement('b');
+    effect.className = 'ap4-offer-effect';
     if (offer.kind === 'quality') {
-      for (const { productId, open, price } of offer.products) {
-        const value = units(this.dollars.format(price.from), this.dollars.format(price.to));
-        line(`${this.name(productId)} ${value}`, open, open ? '' : copy.closed);
-      }
-      line(`${copy.level} ${units(offer.level.from, offer.level.to)}`);
-      if (offer.milestones.length) line(`${copy.milestones} ${offer.milestones.join(' · ')}`);
+      const product = offer.products.find(({ productId }) => productId === this.stand);
+      if (product)
+        effect.textContent = units(
+          this.dollars.format(product.price.from),
+          this.dollars.format(product.price.to),
+        );
     } else if (offer.kind === 'staff') {
-      line(
-        `${units(offer.sellers.from, offer.sellers.to)} / ${offer.sellerPlaces.to} · ${copy.staff}`,
-        true,
-      );
+      effect.textContent = units(offer.sellers.from, offer.sellers.to);
     } else {
       const seconds = (ms: number) => `${this.seconds.format(ms / 1000)} s`;
-      line(units(seconds(offer.itemServiceMs.from), seconds(offer.itemServiceMs.to)), true);
-      line(`${copy.level} ${units(offer.level.from, offer.level.to)}`);
+      effect.textContent = units(
+        seconds(offer.itemServiceMs.from),
+        seconds(offer.itemServiceMs.to),
+      );
     }
+    container.append(effect);
   }
 }
