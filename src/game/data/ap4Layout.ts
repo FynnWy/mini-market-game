@@ -17,6 +17,7 @@
  * (tests/ap4b-layout.test.ts).
  */
 import { GAME_CONFIG } from './gameConfig';
+import { LAYOUT9, LAYOUT9_DOORS, LAYOUT9_INSIDE } from './layout9';
 import { rectangle, type Rect } from './worldLayout';
 import type { GameState, ProductId, UpgradeId, Vec2 } from '../types';
 
@@ -246,23 +247,34 @@ export const AP4_BAYS: readonly Ap4Bay[] = (() => {
 export const ap4Bay = (index: number): Ap4Bay =>
   AP4_BAYS[Math.max(0, Math.min(AP4_BAYS.length - 1, Math.floor(index)))];
 
-const doorCentre = (door: Ap4Door): Vec2 =>
+const doorCentre = (door: Pick<Ap4Door, 'axis' | 'line' | 'from' | 'to'>): Vec2 =>
   door.axis === 'horizontal'
     ? { x: (door.from + door.to) / 2, y: door.line }
     : { x: door.line, y: (door.from + door.to) / 2 };
 export const ap4Door = (id: Ap4Door['id']): Ap4Door =>
   id === 'dock' ? AP4_DOCK : AP4_DOORS.find((door) => door.id === id)!;
 
+/**
+ * The layout an AP4 path is for: layout 9 (layout9.ts) has a narrower entrance and its own first
+ * step inside; its exits, sidewalk and lot are layout 8's.
+ */
+type AnyAp4Layout = Pick<GameState, 'layoutVersion'>;
+const LAYOUT8: AnyAp4Layout = { layoutVersion: AP4_LAYOUT };
+const layout9Door = (id: 'entrance' | 'exitWest' | 'exitEast') =>
+  LAYOUT9_DOORS.find((door) => door.id === id)!;
+const doorFor = (layout: AnyAp4Layout, id: 'entrance' | 'exitWest' | 'exitEast') =>
+  layout.layoutVersion === LAYOUT9 ? layout9Door(id) : ap4Door(id);
+
 /** ENTERING waypoints after the shopper appears at its bay's curb. */
-export function ap4ArrivalPath(bay: number): Vec2[] {
+export function ap4ArrivalPath(bay: number, layout: AnyAp4Layout = LAYOUT8): Vec2[] {
   const spot = ap4Bay(bay);
-  const entrance = doorCentre(ap4Door('entrance'));
+  const entrance = doorCentre(doorFor(layout, 'entrance'));
   return [
     { ...spot.aisleHead },
     { ...AP4_CORRAL },
     { x: entrance.x, y: AP4_SIDEWALK.y },
     entrance,
-    { ...AP4_INSIDE },
+    { ...(layout.layoutVersion === LAYOUT9 ? LAYOUT9_INSIDE : AP4_INSIDE) },
   ];
 }
 
@@ -270,21 +282,26 @@ export function ap4ArrivalPath(bay: number): Vec2[] {
  * The door a leaving shopper uses: the exit behind its lane (west for lanes 1 and 4, east for
  * lanes 2 and 3), or the entrance for a shopper who leaves without paying.
  */
-export const ap4LeaveDoor = (lane: number | null): Ap4Door =>
-  ap4Door(lane === null ? 'entrance' : lane === 2 || lane === 3 ? 'exitEast' : 'exitWest');
+export const ap4LeaveDoorId = (lane: number | null): 'entrance' | 'exitWest' | 'exitEast' =>
+  lane === null ? 'entrance' : lane === 2 || lane === 3 ? 'exitEast' : 'exitWest';
+export const ap4LeaveDoor = (lane: number | null): Ap4Door => ap4Door(ap4LeaveDoorId(lane));
 
 /**
  * LEAVING waypoints from the door's apron inside the hall: through the door, out to the
  * sidewalk, along it to the bay's aisle head (the cart return) and down the aisle to the curb.
  * The walk to the apron is routed by Navigation.
  */
-export function ap4DeparturePath(lane: number | null, bay: number): Vec2[] {
-  const centre = doorCentre(ap4LeaveDoor(lane));
+export function ap4DeparturePath(
+  lane: number | null,
+  bay: number,
+  layout: AnyAp4Layout = LAYOUT8,
+): Vec2[] {
+  const centre = doorCentre(doorFor(layout, ap4LeaveDoorId(lane)));
   const spot = ap4Bay(bay);
   return [centre, { x: centre.x, y: AP4_SIDEWALK.y }, { ...spot.aisleHead }, { ...spot.curb }];
 }
-export const ap4LeaveApron = (lane: number | null): Vec2 => ({
-  x: doorCentre(ap4LeaveDoor(lane)).x,
+export const ap4LeaveApron = (lane: number | null, layout: AnyAp4Layout = LAYOUT8): Vec2 => ({
+  x: doorCentre(doorFor(layout, ap4LeaveDoorId(lane))).x,
   y: APRON_Y,
 });
 

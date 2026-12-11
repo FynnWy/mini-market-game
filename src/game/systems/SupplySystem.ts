@@ -1,10 +1,5 @@
-import {
-  AP4_PICKS,
-  AP4_PICK_RADIUS,
-  AP4_RETURN_POINT,
-  AP4_RETURN_RADIUS,
-  ap4PickOpen,
-} from '../data/ap4Layout';
+import { AP4_PICK_RADIUS, AP4_RETURN_RADIUS } from '../data/ap4Layout';
+import { pickOpen, pickPosition, trashPosition } from '../data/layout';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { PRODUCTS, emptyItems, productById } from '../data/products';
 import {
@@ -124,8 +119,9 @@ export class SupplySystem {
     let best: ProductId | null = null;
     let nearest = AP4_PICK_RADIUS;
     for (const id of this.state.unlockedProducts) {
-      if (!ap4PickOpen(this.state, id)) continue;
-      const d = Math.hypot(at.x - AP4_PICKS[id].x, at.y - AP4_PICKS[id].y);
+      if (!pickOpen(this.state, id)) continue;
+      const pick = pickPosition(this.state, id);
+      const d = Math.hypot(at.x - pick.x, at.y - pick.y);
       if (d <= nearest) {
         nearest = d;
         best = id;
@@ -163,7 +159,8 @@ export class SupplySystem {
     this.pickElapsed = Math.min(GAME_CONFIG.harvestInterval, this.pickElapsed + deltaMs);
     const player = this.state.player;
     const atReturn =
-      Math.hypot(player.x - AP4_RETURN_POINT.x, player.y - AP4_RETURN_POINT.y) <= AP4_RETURN_RADIUS;
+      Math.hypot(player.x - trashPosition(this.state).x, player.y - trashPosition(this.state).y) <=
+      AP4_RETURN_RADIUS;
     if (!atReturn) {
       this.returnElapsed = 0;
       this.returnUsedThisVisit = false;
@@ -177,7 +174,7 @@ export class SupplySystem {
     }
     const id = this.pickPlaceAt(player);
     if (!id) return null;
-    const place = AP4_PICKS[id];
+    const place = pickPosition(this.state, id);
     this.state.tutorialStep = Math.max(this.state.tutorialStep, 1);
     if (stillMs < 200 || this.pickElapsed < GAME_CONFIG.harvestInterval) return null;
     const amount = Math.min(this.inventory.room, this.available(id));
@@ -220,12 +217,12 @@ export class SupplySystem {
       this.emit({
         type: 'stock',
         text: `−${moved} ${name}`,
-        ...AP4_RETURN_POINT,
+        ...trashPosition(this.state),
         handoff: {
           actor: 'player',
           product: id,
           action: 'place',
-          station: { ...AP4_PICKS[id] },
+          station: pickPosition(this.state, id),
           kind: 'return',
           amount: moved,
         },
@@ -245,7 +242,7 @@ export class SupplySystem {
         .reduce((sum, entry) => sum + entry.amount, 0);
       return {
         product: id,
-        pick: { ...AP4_PICKS[id] },
+        pick: pickPosition(this.state, id),
         stock: supply.stock[id],
         capacity,
         reserved: Math.min(supply.stock[id], palletReserved(this.state, id)),

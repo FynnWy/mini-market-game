@@ -317,8 +317,8 @@ export class CustomerSystem {
       regular?.product ??
       weightedChoice(targets, (product) => preferenceWeight(this.state, product), id)!;
     const bay = this.freeBay();
-    // Layout 8: the shopper gets out at its bay's curb in the front lot and walks in by the
-    // cart corral; layout 7: at the promenade point by the west lot.
+    // Layouts 8 and 9: the shopper gets out at its bay's curb in the front lot and walks in by
+    // the cart corral; layout 7: at the promenade point by the west lot.
     const supermarket = supermarketLayout(this.state);
     const appear = supermarket ? { ...ap4Bay(bay).curb } : { ...GAME_CONFIG.customerSpawn };
     this.transitions.push({
@@ -342,7 +342,7 @@ export class CustomerSystem {
       color: regular?.color ?? COLORS[(id - 1) % COLORS.length],
       waitTime: 0,
       path: supermarket
-        ? ap4ArrivalPath(bay)
+        ? ap4ArrivalPath(bay, this.state)
         : [
             { ...GAME_CONFIG.cartStation },
             { ...GAME_CONFIG.entranceOutside },

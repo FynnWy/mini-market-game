@@ -1,4 +1,3 @@
-import { AP4_PICKS } from '../data/ap4Layout';
 import { cashPointOpen, cashPosition } from '../data/cashPoints';
 import { standBuilt, openCheckoutLanes } from '../data/layout';
 import { palletReserved } from './SupplySystem';
@@ -6,7 +5,7 @@ import { ap1Enabled, departmentServicePosition } from '../data/departments';
 import { officeAt } from '../data/office';
 import { GAME_CONFIG } from '../data/gameConfig';
 import { PRODUCTS } from '../data/products';
-import { plotAt, standSpot } from '../data/layout';
+import { pickPosition, plotAt, standSpot } from '../data/layout';
 import { businessMilestones, nextBusinessGoal } from '../data/career';
 import { cartCapacity, upgradeAvailable, upgradeLimit } from '../data/upgrades';
 import { itemCount } from './InventorySystem';
@@ -125,7 +124,9 @@ export function guidanceTarget(state: GameState): { position: Vec2; label: strin
         supply.stock[id] > palletReserved(state, id) &&
         state.shelves[id] < state.shelfCapacities[id],
     );
-    return next ? { position: AP4_PICKS[next.id], label: `Stop briefly to pick up` } : null;
+    return next
+      ? { position: pickPosition(state, next.id), label: `Stop briefly to pick up` }
+      : null;
   }
   if (state.tutorialStep < 2) return { position: plotAt(state, 'tomato', 0), label: 'Tomatoes' };
   if (state.tutorialStep === 2) {

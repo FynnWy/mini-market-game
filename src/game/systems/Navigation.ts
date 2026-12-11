@@ -185,9 +185,9 @@ export function exitRoute(state: GameState, from: Vec2): Vec2[] {
  */
 export function leaveRoute(state: GameState, customer: CustomerData, lane: number | null): Vec2[] {
   if (!supermarketLayout(state) || customer.bay === undefined) return exitRoute(state, customer);
-  const apron = ap4LeaveApron(lane);
+  const apron = ap4LeaveApron(lane, state);
   const inside = walkRoute(state, customer, apron);
-  return [...(inside.length ? inside : [apron]), ...ap4DeparturePath(lane, customer.bay)];
+  return [...(inside.length ? inside : [apron]), ...ap4DeparturePath(lane, customer.bay, state)];
 }
 
 /** Access remains enforced even while an authorized visitor holds the door open. */
@@ -223,8 +223,7 @@ export function secureVaultVisitors(state: GameState): void {
         (p, i) => !vaultAccessAllows(i ? actor.path[i - 1] : actor, p, access, state),
       );
     if (!unsafe) continue;
-    const door = vaultDoorAt(state);
-    if (inside) Object.assign(actor, { x: door.x, y: door.y - 60 });
+    if (inside) Object.assign(actor, { ...vaultDoorAt(state).outside });
     actor.path = destination ? walkRoute(state, actor, destination, access) : [];
   }
 }

@@ -5,7 +5,7 @@ AP4G-A2 (PR #40) and AP4G-B2 (PR #39) merged. Fynn approved B2 visuals on Dec 10
 | Order | Work package | Owner | Status |
 | --- | --- | --- | --- |
 | 1 | AP4G-A/B concept and evidence | Both | Merged, PO approved |
-| 2 | AP4G-C1/C2/C3 | Claude | Authorized: layout/view contract first, economy/office, migration/recovery |
+| 2 | AP4G-C1/C2/C3 | Claude | C1 (layout 9, opt-in; shared interface in [AP4GC_LAYOUT9.md](AP4GC_LAYOUT9.md) §2) in review; C2 economy/office and C3 migration/recovery next |
 | 3 | AP4G-D1/D2/D3 | ChatGPT | Authorized in parallel: art/UI/animation components; production integration after shared interface acceptance |
 | 4 | AP4G-E | Both / coordinator / PO | Integration, technical acceptance, separately approved private build and physical iPhone test |
 | 5 | AP5 | Both | Deferred until AP4G acceptance |

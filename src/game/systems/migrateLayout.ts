@@ -7,6 +7,8 @@ import {
   helperHubPosition,
   layoutVersionOf,
   machineLoadingSpot,
+  pickOpen,
+  pickPosition,
   plotAt,
   queueApproach,
   queueSlot,
@@ -14,12 +16,14 @@ import {
   shopperSpot,
   standSpot,
   supermarketLayout,
+  trashPosition,
   type LayoutVersion,
 } from '../data/layout';
-import type { VaultAccess } from '../data/office';
+import { officeAt, type VaultAccess } from '../data/office';
 import type { GameState, Vec2, WorkerData } from '../types';
 import { orderedQueue, queuePosition } from './CustomerSystem';
 import { canStand, clearWalk, exitRoute, repairWalk, walkRoute } from './Navigation';
+import { restoreOffice } from './OfficeSystem';
 
 /**
  * Legacy saves (before layout 6): one-time relocation onto the layout-6 map. Balances, goods,
@@ -95,10 +99,15 @@ export function migrateLayout(state: GameState): void {
 }
 
 /** Where a helper's current job takes place in a layout, or null for no job. */
-function jobTarget(layout: Pick<GameState, 'layoutVersion'>, worker: WorkerData): Vec2 | null {
+function jobTarget(layout: GameState, worker: WorkerData): Vec2 | null {
   if (worker.task === 'idle' || !worker.product) return null;
   if (worker.task === 'harvest') return plotAt(layout, worker.product, worker.plotIndex ?? 0);
   if (worker.task === 'stock') return standSpot(layout, worker.product, 65);
+  // AP4 logistics: the product's pallet place (a closed one sends goods to the return point).
+  if (worker.task === 'pick' || worker.task === 'return')
+    return pickOpen(layout, worker.product)
+      ? pickPosition(layout, worker.product)
+      : trashPosition(layout);
   return worker.machine ? machineLoadingSpot(layout, worker.machine) : null;
 }
 
@@ -191,5 +200,30 @@ export function relayout(state: GameState, to: LayoutVersion): void {
   const { thief, police } = state.security;
   if (thief) repairWalk(state, thief);
   if (police) repairWalk(state, police);
-  repairWalk(state, state.office.accountant, 'accountant');
+  relocateOffice(state, before);
+}
+
+/**
+ * The office moved with the layout (layouts 8 and 9 place it differently): whoever was inside it
+ * takes the same station in the new one, and the accountant's walk is planned again. Money in
+ * the bag and the vault stays where it is.
+ */
+function relocateOffice(state: GameState, before: Pick<GameState, 'layoutVersion'>): void {
+  const old = officeAt(before);
+  const now = officeAt(state);
+  const a = state.office.accountant;
+  const moved =
+    Math.abs(old.accountantSeat.x - now.accountantSeat.x) > 0.5 ||
+    Math.abs(old.accountantSeat.y - now.accountantSeat.y) > 0.5;
+  if (!moved) {
+    repairWalk(state, a, 'accountant');
+    return;
+  }
+  const { bounds } = old;
+  if (a.x >= bounds.left && a.x <= bounds.right && a.y >= bounds.top && a.y <= bounds.bottom)
+    Object.assign(
+      a,
+      ['TO_VAULT', 'DEPOSIT'].includes(a.phase) ? now.vaultDeposit : now.accountantSeat,
+    );
+  restoreOffice(structuredClone(state.office), state);
 }
