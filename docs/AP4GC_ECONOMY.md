@@ -49,7 +49,7 @@ All values are S7 as A2 measured it (`tests/ap4ga-economy.test.ts`, `STAGED`), e
 | Checkout 2              | cashier 1, level 20, 1.5 lane minutes at L20 | cashier 1, expansion 4, level 25, 3 lane minutes at L25 ($3,453,814)            |
 | Lanes 3 and 4           | 1.5 lane minutes at their level              | unchanged                                                                       |
 | Office annex            | — (layout 8 has its office)                  | expansion 3, level 15, 2.5 income minutes at the buyer's level (§3)             |
-| Accountant              | flat curve, no gate                          | needs the office; income-based price (§4)                                       |
+| Accountant              | $200 × 1.5^n curve, no gate                  | needs the office; income-based price (§4)                                       |
 
 **Gates restrict purchases only.** `s7GateMet` (checkout 2: expansion 4; accountant: the office) and the level 25 of checkout 2 are checked when buying (`upgradeAvailable`, pads, goals), never when loading: `SaveSystem` keeps every owned level, and a market with an accountant owns the annex. A test loads a save with checkout 2, three accountant levels and 45 cart levels before any S7 gate and keeps all of them.
 
@@ -87,12 +87,24 @@ A refusal debits nothing. A purchase debits exactly the price through the ledger
 
 The office pad is not in `getPurchasePads()`, which lists upgrade pads by `UpgradeId`; the renderer draws it from this view.
 
-## 4. Accountant
+## 4. Accountant and cash
 
 - **Gate.** S7 needs the annex (`s7GateMet`). Its pad shows only in the annex (C1). Layout 8 keeps no gate.
 - **Price.** For level `n` (the level this purchase buys, owned + 1): `max(existing price, round((1 + 0.25 × (n − 1)) × incomeScale(player level)))`. At player level 20: level 1 costs $256,197, level 2 $320,246. The existing curve ($200 × 1.5^n up to level 5, then × 1.12 per level) is only the floor.
 - **Preview equals debit.** Manage and the pad show `upgradeCost`, which is the price the purchase debits. A test buys levels 1, 2, 3 and 6 and compares each debit with its formula.
 - **Unchanged.** The XP bonus, the carrying capacity ($100 per level, AP2 factor) and the walk.
+
+**Cash ledger and security** (contract §3):
+
+- **One holder per dollar.** Every amount sits in exactly one place: the balance (`state.money`), a cash pile (checkout 1, checkout 2, drive-through), the accountant's bag, the vault, or a thief who is still running. `cashLedger(state)` and `engine.getCashLedger()` return each holder and the total.
+- **How money moves:**
+  - a sale adds to a pile; a purchase takes from the balance;
+  - the accountant carries pile → bag → vault;
+  - the player collects pile or vault → balance, on the spot;
+  - a theft moves pile → thief; it ends with recovery → balance, or escape → `security.lost`.
+- **No automatic credit.** The vault pays only when the player collects it. No bank transfer: that stays AP6.
+- **Security unchanged.** The thief targets cash piles only (`thief.target` is a cash point), never the vault or the bag. Robbery, recovery and loss work as before.
+- **Tests.** Pile → bag → vault → balance with `total − totalEarned + security.lost` constant at every step. Every holder survives save and load with the same total.
 
 ## 5. Findings and deviations for the coordinator
 
