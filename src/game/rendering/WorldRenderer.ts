@@ -262,6 +262,7 @@ export class WorldRenderer {
   private storeDoorOpen = 0;
   private readonly entrancePosition: Vec2;
   private readonly ap4Opening?: number;
+  private entranceCanopy?: Mesh;
   private lowPower = false;
   private queueSlots?: InstancedMesh;
   private queueAppearance = '';
@@ -895,6 +896,14 @@ export class WorldRenderer {
       (1 - Math.exp(-Math.min(100, Math.max(0, deltaMs)) / 120));
     this.storeDoorLeft.position.x = -0.34 - this.storeDoorOpen * 0.62;
     this.storeDoorRight.position.x = 0.34 + this.storeDoorOpen * 0.62;
+    if (this.entranceCanopy && this.ap4Opening) {
+      // Cut away overhead fabric while the player passes below it or just inside.
+      const { x, y } = this.entrancePosition;
+      this.entranceCanopy.visible =
+        Math.abs(state.player.x - x) > this.ap4Opening * 56 ||
+        state.player.y < y - 100 ||
+        state.player.y > y + 34;
+    }
     this.displays.update(state, timeMs, this.departmentStands, this.departmentReducedMotion);
     this.purchasePads.update(state, pads, deltaMs, this.departmentReducedMotion);
     while (this.workers.length < state.workers.length) {
@@ -1573,8 +1582,10 @@ export class WorldRenderer {
       0.22,
       this.ap4Opening ? ap4Material.frame : C.green,
     );
-    if (this.ap4Opening) entrance.add(ap4Canopy(width));
-    else if (!addMarketProp(entrance, 'awning'))
+    if (this.ap4Opening) {
+      this.entranceCanopy = ap4Canopy(width);
+      entrance.add(this.entranceCanopy);
+    } else if (!addMarketProp(entrance, 'awning'))
       block(entrance, 0, 1.53, 0.22, 2.18, 0.12, 0.65, C.green);
     const sign = label(entrance, 'ENTRANCE / EXIT', 1.85, 0.25, {
       id: 'store:entrance',
