@@ -278,7 +278,7 @@ export class Ap4Parking {
   }
 
   update(
-    layout: Ap4LayoutView,
+    layout: Pick<Ap4LayoutView, 'lot'>,
     parking: EngineParking,
     time: number,
     options: VisualOptions,

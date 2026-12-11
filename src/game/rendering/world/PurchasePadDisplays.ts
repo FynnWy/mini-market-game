@@ -24,6 +24,7 @@ import {
   type PurchasePadId,
   type PurchasePadView,
 } from '../../data/purchasePads';
+import type { OfficeOfferView } from '../../systems/PurchasePadSystem';
 import type { GameState, Vec2 } from '../../types';
 import { block, label, material, PALETTE as C, ring } from './WorldKit';
 import type { WorldLabel } from './WorldKit';
@@ -70,6 +71,16 @@ const UNLOCK_MS = 900;
 const BURST_MS = 650;
 const revealGeometry = new PlaneGeometry(1, 1);
 
+type PadFace = PurchasePadView | (OfficeOfferView & { cost: number });
+
+function padStatus(view: PadFace, money: number): string {
+  if ('upgrade' in view) return purchasePadStatus(view, money);
+  return (
+    view.requirement ??
+    (view.status === 'saving' ? `Need ${formatMoney(view.cost - money)} more` : 'Step on to buy')
+  );
+}
+
 interface PadVisual {
   root: Group;
   tile: Mesh;
@@ -110,11 +121,13 @@ export class PurchasePadDisplays {
   private readonly barriers: BarrierVisual[] = [];
   private readonly bursts: Burst[] = [];
   private compactLabels = false;
+  private office?: PadVisual;
 
   constructor(
     private readonly scene: Scene,
     state: GameState,
   ) {
+    if (state.layoutVersion === 9) return;
     for (const area of LOCKED_AREAS) {
       if (!compactLayout(state)) this.barriers.push(this.createBarrier(area));
       else if (area.id === 'eggYard') {
@@ -148,21 +161,26 @@ export class PurchasePadDisplays {
     views: readonly PurchasePadView[],
     deltaMs: number,
     reducedMotion = false,
+    office?: OfficeOfferView | null,
   ): void {
     const arcade = ap1Enabled(state);
+    const officePad = office?.visible ? { ...office, cost: office.price } : undefined;
     const nearby = arcade
-      ? views.reduce<PurchasePadView | undefined>((closest, pad) => {
-          const distance = Math.hypot(
-            pad.position.x - state.player.x,
-            pad.position.y - state.player.y,
-          );
-          if (distance > 85) return closest;
-          return !closest ||
-            distance <
-              Math.hypot(closest.position.x - state.player.x, closest.position.y - state.player.y)
-            ? pad
-            : closest;
-        }, undefined)
+      ? [...views, ...(officePad ? [officePad] : [])].reduce<PadFace | undefined>(
+          (closest, pad) => {
+            const distance = Math.hypot(
+              pad.position.x - state.player.x,
+              pad.position.y - state.player.y,
+            );
+            if (distance > 85) return closest;
+            return !closest ||
+              distance <
+                Math.hypot(closest.position.x - state.player.x, closest.position.y - state.player.y)
+              ? pad
+              : closest;
+          },
+          undefined,
+        )
       : undefined;
     const step = Math.min(100, Math.max(0, deltaMs));
     for (const pad of PURCHASE_PADS) {
@@ -187,6 +205,14 @@ export class PurchasePadDisplays {
       visual.root.visible = true;
       this.updatePad(visual, view, state.money, arcade, nearby === view, Boolean(state.supply));
     }
+    if (officePad) {
+      this.office ??= this.createPad('office', true, true);
+      this.office.root.visible = true;
+      this.updatePad(this.office, officePad, state.money, true, nearby === officePad, true);
+    } else if (this.office) {
+      this.release(this.office);
+      this.office = undefined;
+    }
     for (const barrier of this.barriers)
       this.updateBarrier(barrier, state, views, step, arcade && reducedMotion);
     for (let index = this.bursts.length - 1; index >= 0; index -= 1) {
@@ -205,7 +231,7 @@ export class PurchasePadDisplays {
 
   private updatePad(
     visual: PadVisual,
-    view: PurchasePadView,
+    view: PadFace,
     money: number,
     arcade: boolean,
     local: boolean,
@@ -214,9 +240,7 @@ export class PurchasePadDisplays {
     visual.root.position.set((view.position.x - 640) / 100, 0, (view.position.y - 390) / 100);
     if (ap4) {
       const hint =
-        view.hold === 0 && (view.status === 'locked' || local)
-          ? purchasePadStatus(view, money)
-          : '';
+        view.hold === 0 && (view.status === 'locked' || local) ? padStatus(view, money) : '';
       const signature = `${view.title}|${view.status}|${view.cost}|${hint}`;
       if (signature !== visual.signature) {
         visual.signature = signature;
@@ -236,7 +260,11 @@ export class PurchasePadDisplays {
         visual.signature = signature;
         visual.tile.material = material(ARCADE_TILE[view.status]);
         const icon =
-          view.status === 'locked' ? '🔒' : (PAD_ICON[upgradeById(view.upgrade).icon] ?? '＋');
+          view.status === 'locked'
+            ? '🔒'
+            : 'upgrade' in view
+              ? (PAD_ICON[upgradeById(view.upgrade).icon] ?? '＋')
+              : '＋';
         visual.title.setText(icon, ARCADE_PRICE[view.status], '');
         visual.price.setText(formatMoney(view.cost), ARCADE_PRICE[view.status], '');
         visual.status.setText(view.title, '#1c4d39', '#fffdf0');
@@ -256,7 +284,7 @@ export class PurchasePadDisplays {
       visual.title.setText(view.title.toUpperCase(), '#ffffff', locked ? '#7d8f83' : '#168a65');
       visual.price.setText(formatMoney(view.cost), locked ? '#7d8f83' : '#117054', '');
       visual.status.setText(
-        purchasePadStatus(view, money).toUpperCase(),
+        padStatus(view, money).toUpperCase(),
         locked ? '#66756b' : view.status === 'ready' ? '#b45f2c' : '#4b6b58',
         '',
       );
@@ -303,7 +331,7 @@ export class PurchasePadDisplays {
     (barrier.reveal.material as MeshBasicMaterial).opacity = 0.5 * (1 - progress);
   }
 
-  private createPad(id: PurchasePadId, arcade: boolean, ap4: boolean): PadVisual {
+  private createPad(id: PurchasePadId | 'office', arcade: boolean, ap4: boolean): PadVisual {
     const width = arcade ? 0.91 : id === 'expansion' ? 1.5 : 1.0;
     const root = new Group();
     root.name = `purchase-pad-${id}`;

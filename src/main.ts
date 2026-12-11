@@ -1,4 +1,5 @@
 import { AP4_LABELS, ap4UpgradeDisplay, ap4UpgradeName } from './game/ui/Ap4Presentation';
+import { AP4G_S7, s7Market } from './game/data/ap4Economy';
 import { ap4UpgradeCategory } from './game/data/supplyEconomy';
 import { COMPACT_LAYOUT, FLIGHT_LAYOUT } from './game/data/layout';
 import { html, initializeLanguage, getLanguage, t } from './i18n';
@@ -21,6 +22,7 @@ import {
   upgradeLimit,
   UPGRADES,
   upgradeAvailable,
+  upgradeGateMet,
   upgradeById,
   upgradeCost,
   requiredPlayerLevel,
@@ -563,7 +565,15 @@ function upgradeRequirement(upgrade: UpgradeDefinition): string {
       return `${ap4Test ? ap4UpgradeName(upgradeById(id as UpgradeId)) : upgradeById(id as UpgradeId).name} level ${level}`;
     });
   const level = requiredPlayerLevel(engine.state, upgrade.id);
-  if (playerLevel(engine.state.xp) < level) requirements.unshift(`player level ${level}`);
+  if (playerLevel(engine.state.xp) < level) requirements.unshift(t(`Player level ${level}`));
+  if (s7Market(engine.state) && !upgradeGateMet(engine.state, upgrade.id)) {
+    if (
+      upgrade.id === 'secondCashier' &&
+      engine.state.upgrades.expansion < AP4G_S7.secondCheckout.expansion
+    )
+      requirements.push(`${t('Expansion')} ${AP4G_S7.secondCheckout.expansion}`);
+    if (upgrade.id === 'accountant' && engine.getOfficeOffer()) requirements.push(t('Office'));
+  }
   const orders = requiredOrders(engine.state, upgrade.id);
   if (engine.state.totalServed < orders)
     requirements.push(`${orders} paid orders (${engine.state.totalServed}/${orders})`);
@@ -576,13 +586,38 @@ function milestoneReward(id: UpgradeId, tier: number): string {
   if (id === 'shelf')
     return `${shelfRows(tier)} shelf rows (${shelfRows(tier) * SHELF_COLUMNS} items)`;
   if (id === 'inventory') return `${GAME_CONFIG.playerStartCapacity + tier * 4}-item basket`;
-  return `${ap4Test ? ap4UpgradeName(upgradeById(id)) : upgradeById(id).name} tier ${tier}`;
+  const title = ap4Test ? ap4UpgradeName(upgradeById(id)) : upgradeById(id).name;
+  if (id === 'secondCashier' && s7Market(engine.state))
+    return `${title} (${t('Expansion')} ${AP4G_S7.secondCheckout.expansion})`;
+  return `${title} tier ${tier}`;
+}
+
+function progressionMilestones() {
+  const state = engine.state;
+  if (!s7Market(state)) return LEVEL_MILESTONES;
+  const checkout = 'secondCashier';
+  const required = requiredPlayerLevel(
+    { ...state, upgrades: { ...state.upgrades, [checkout]: 0 } },
+    checkout,
+  );
+  const levels = new Map(
+    LEVEL_MILESTONES.map(({ level, rewards }) => [
+      level,
+      rewards.filter(({ id }) => id !== checkout),
+    ]),
+  );
+  levels.set(required, [...(levels.get(required) ?? []), { id: checkout, tier: 1 }]);
+  return [...levels]
+    .filter(([, rewards]) => rewards.length > 0)
+    .sort(([a], [b]) => a - b)
+    .map(([level, rewards]) => ({ level, rewards }));
 }
 
 function progressionOverview(): string {
   const state = engine.state;
   const level = playerLevel(state.xp);
-  const next = LEVEL_MILESTONES.find((milestone) => milestone.level > level);
+  const milestones = progressionMilestones();
+  const next = milestones.find((milestone) => milestone.level > level);
   const remaining = xpForLevel(level + 1) - state.xp;
   const headline = next
     ? `Level ${next.level} unlocks ${next.rewards
@@ -590,7 +625,7 @@ function progressionOverview(): string {
         .map(({ id, tier }) => milestoneReward(id, tier))
         .join(' · ')}${next.rewards.length > 2 ? ' and more' : ''}`
     : 'All milestone tiers unlocked — finish your upgrades in Manage.';
-  return `<section class="progression-overview" aria-label="Player progression"><strong>${headline}</strong><p>${remaining.toLocaleString()} XP to level ${level + 1} · ${state.totalServed.toLocaleString()} customers served</p><p>Every paid order: <b>5 XP for the customer + 2 XP per item.</b> Store and drive-through sales both count. Reaching a level unlocks upgrades to buy with money.</p><details><summary>View level rewards</summary><ol class="milestone-list">${LEVEL_MILESTONES.map((milestone) => `<li class="${milestone.level <= level ? 'unlocked' : ''}"><span>Level ${milestone.level}<small>${milestone.level <= level ? 'Unlocked' : `${Math.max(0, xpForLevel(milestone.level) - state.xp).toLocaleString()} XP away`}</small></span><span>${milestone.rewards.map(({ id, tier }) => milestoneReward(id, tier)).join(' · ')}</span></li>`).join('')}</ol></details></section>`;
+  return `<section class="progression-overview" aria-label="Player progression"><strong>${headline}</strong><p>${remaining.toLocaleString()} XP to level ${level + 1} · ${state.totalServed.toLocaleString()} customers served</p><p>Every paid order: <b>5 XP for the customer + 2 XP per item.</b> Store and drive-through sales both count. Reaching a level unlocks upgrades to buy with money.</p><details><summary>View level rewards</summary><ol class="milestone-list">${milestones.map((milestone) => `<li class="${milestone.level <= level ? 'unlocked' : ''}"><span>Level ${milestone.level}<small>${milestone.level <= level ? 'Unlocked' : `${Math.max(0, xpForLevel(milestone.level) - state.xp).toLocaleString()} XP away`}</small></span><span>${milestone.rewards.map(({ id, tier }) => milestoneReward(id, tier)).join(' · ')}</span></li>`).join('')}</ol></details></section>`;
 }
 
 function renderManagement(): void {
@@ -692,6 +727,7 @@ function currentManagementStateKey(): string {
     state.totalServed,
     state.workers.length,
     state.upgrades,
+    state.officeAnnex,
     state.ap2 ? Object.values(state.ap2.departments).map(({ quality }) => quality) : null,
     state.career.claimed,
     state.career.contractsCompleted,
@@ -730,7 +766,7 @@ function refreshManagementValues(dialog: HTMLDialogElement): void {
     '.progression-overview > p',
     `${(xpForLevel(playerLevel(xp) + 1) - xp).toLocaleString()} XP to level ${playerLevel(xp) + 1} · ${totalServed.toLocaleString()} customers served`,
   );
-  for (const [index, milestone] of LEVEL_MILESTONES.entries())
+  for (const [index, milestone] of progressionMilestones().entries())
     setText(
       `.milestone-list > li:nth-child(${index + 1}) small`,
       milestone.level <= playerLevel(xp)

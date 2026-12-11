@@ -1,7 +1,9 @@
 import { getLanguage } from '../../../i18n';
 import { productById } from '../../data/products';
+import type { Rect } from '../../data/worldLayout';
 import { AP4_SHELF_HALF } from '../../data/ap4Layout';
-import type { GameEvent, ProductId } from '../../types';
+import type { Layout9View } from '../../data/layout9View';
+import type { GameEvent, ItemCounts, ProductId } from '../../types';
 import { DepartmentStageDisplay } from './DepartmentStageDisplay';
 import { departmentFinishes } from './DepartmentStandArt';
 import { referenceStand } from './DepartmentReferenceArt';
@@ -21,6 +23,9 @@ const STAGE_COLORS = [0x328768, 0x275f82, 0x815eab, 0xb8762f] as const;
 type Point = DepartmentView['position'];
 type Locate = (point: Point, height?: number) => Vector3;
 
+type Counter = Layout9View['counters'][number];
+type Section = Counter['sections'][number];
+
 interface DisplayOptions {
   lowPower: boolean;
   reducedMotion: boolean;
@@ -28,6 +33,8 @@ interface DisplayOptions {
   compact?: boolean;
   tapToUpgrade?: boolean;
   nearUpgrade?: ProductId;
+  layout9?: Layout9View;
+  carried?: ItemCounts;
 }
 
 interface Stand {
@@ -71,8 +78,13 @@ export class DepartmentDisplays {
     const active = new Set<ProductId>();
     for (const family of views) {
       for (const stand of family.stands) {
+        const counter = options.layout9?.counters.find(
+          ({ department }) => department === family.id,
+        );
+        const section = counter?.sections.find(({ product }) => product === stand.productId);
+        if (options.layout9 && !section?.built) continue;
         active.add(stand.productId);
-        this.updateStand(family, stand, time, options);
+        this.updateStand(family, stand, time, options, section, counter?.oven);
       }
     }
     for (const [product, stand] of this.stands) {
@@ -90,12 +102,21 @@ export class DepartmentDisplays {
     counter: DepartmentStandView,
     time: number,
     options: DisplayOptions,
+    section?: Section,
+    oven?: Counter['oven'],
   ): void {
     const { productId } = counter;
     const ap2 = family.economy === 'ap2';
     let stand = this.stands.get(productId);
     if (!stand) {
-      stand = this.create(productId, family, Boolean(options.tapToUpgrade));
+      stand = this.create(
+        productId,
+        family,
+        Boolean(options.tapToUpgrade),
+        section,
+        section?.product === 'bread' && oven?.built ? oven.rect : undefined,
+        options.layout9?.figures.staff,
+      );
       this.stands.set(productId, stand);
     }
     const view = {
@@ -104,8 +125,8 @@ export class DepartmentDisplays {
       developmentStage: family.developmentStage,
     };
     stand.root.visible = true;
-    stand.root.position.copy(this.locate(view.position));
-    stand.service.position.copy(this.locate(view.servicePosition));
+    stand.root.position.copy(this.locate(section?.at ?? view.position));
+    stand.service.position.copy(this.locate(section?.serviceSpot ?? view.servicePosition));
 
     stand.root.userData.developmentStage = view.developmentStage;
     if (stand.ap2Stage) {
@@ -116,13 +137,14 @@ export class DepartmentDisplays {
       }
       stand.ap2Stage.update(view.developmentStage, counter, time, options);
       const heading = stand.heading.object;
+      const half = section?.half ?? AP4_SHELF_HALF;
       if (options.tapToUpgrade) {
-        heading.position.set(0, 0.217, AP4_SHELF_HALF.y / 100 + 0.017);
+        heading.position.set(0, 0.217, (half.y / 100) * (section ? 0.96 : 1) + 0.017);
         heading.scale.set(0.6, 0.094, 1);
       } else this.positionHeading(heading, productId, view.developmentStage);
       if (stand.upgradeMarker) {
         const marker = stand.upgradeMarker.object;
-        marker.position.set(AP4_SHELF_HALF.x / 175, 0.63, AP4_SHELF_HALF.y / 100 + 0.025);
+        marker.position.set(half.x / 175, 0.63, half.y / 100 + 0.025);
         marker.visible = options.nearUpgrade === productId;
       }
     } else if (stand.legacy) {
@@ -188,9 +210,11 @@ export class DepartmentDisplays {
     if (view.staffCount)
       stand.staffCount.setText(ap2 ? `×${view.staffCount}` : this.copy.staff(view.staffCount));
 
-    stand.service.visible = Boolean(view.stock && (view.waitingCustomers || view.activeServices));
-    stand.prompt.object.visible = !options.compact;
-    if (stand.service.visible && !options.compact) {
+    const restocking = Boolean(options.carried?.[productId] && view.stock < view.stockCapacity);
+    stand.service.visible =
+      restocking || Boolean(view.stock && (view.waitingCustomers || view.activeServices));
+    stand.prompt.object.visible = !options.compact && !restocking;
+    if (stand.prompt.object.visible && stand.service.visible) {
       const assisting = (ap2 ? view.playerServing : options.atService) && view.activeServices > 0;
       const prompt = view.staffCount
         ? assisting
@@ -281,7 +305,14 @@ export class DepartmentDisplays {
     this.stands.clear();
   }
 
-  private create(productId: ProductId, family: DepartmentView, tapToUpgrade: boolean): Stand {
+  private create(
+    productId: ProductId,
+    family: DepartmentView,
+    tapToUpgrade: boolean,
+    section?: Section,
+    oven?: Rect,
+    staff?: Layout9View['figures']['staff'],
+  ): Stand {
     const ap2 = family.economy === 'ap2';
     const reference = ap2 ? referenceStand(productId) : undefined;
     const root = new Group();
@@ -368,7 +399,24 @@ export class DepartmentDisplays {
             root,
             family.id,
             productId,
-            tapToUpgrade ? AP4_SHELF_HALF : undefined,
+            section?.half ?? (tapToUpgrade ? AP4_SHELF_HALF : undefined),
+            section && staff
+              ? {
+                  spots: section.sellerSpots.map((point) => ({
+                    x: point.x - section.at.x,
+                    y: point.y - section.at.y,
+                  })),
+                  envelope: staff,
+                }
+              : undefined,
+            section && oven
+              ? {
+                  left: oven.left - section.at.x,
+                  right: oven.right - section.at.x,
+                  top: oven.top - section.at.y,
+                  bottom: oven.bottom - section.at.y,
+                }
+              : undefined,
           )
         : undefined,
       root,

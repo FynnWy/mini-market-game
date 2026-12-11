@@ -1,5 +1,7 @@
 // AP4-specific copy. Shared UI with no German entry falls back to English.
 export const german: Record<string, string> = {
+  Office: 'Büro',
+  'Office · level 1': 'Büro · Stufe 1',
   'Existing team': 'Bestandsteam',
   'Open the department first': 'Zuerst die Abteilung öffnen',
   'Maximum quality': 'Höchste Produktqualität erreicht',

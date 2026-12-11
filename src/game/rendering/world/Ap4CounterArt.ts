@@ -1,3 +1,4 @@
+import type { Rect } from '../../data/worldLayout';
 import type { ProductId, Vec2 } from '../../types';
 import type { ProduceSpot } from './DepartmentReferenceArt';
 import { Shapes } from './DepartmentStandArt';
@@ -26,7 +27,13 @@ const cream = 0xffe6bc;
 const steel = 0x9db0aa;
 
 /** Furniture is local to the section envelope. The caller owns world placement. */
-export function ap4CounterArt(product: ProductId, half: Vec2, stage: number, lowPower: boolean) {
+export function ap4CounterArt(
+  product: ProductId,
+  half: Vec2,
+  stage: number,
+  lowPower: boolean,
+  oven?: Rect,
+) {
   const [style, body, face, liner] = finishes[product];
   const w = half.x / 50;
   const d = half.y / 50;
@@ -107,6 +114,22 @@ export function ap4CounterArt(product: ProductId, half: Vec2, stage: number, low
       box(0, 1.1, -0.28, 0.91, 0.065, 0.18, face);
       box(0, 1.062, -0.184, 0.89, 0.023, 0.025, cream);
     }
+  }
+  if (oven) {
+    const x = (oven.left + oven.right) / 200;
+    const z = (oven.top + oven.bottom) / 200;
+    const width = (oven.right - oven.left) / 100;
+    const depth = (oven.bottom - oven.top) / 100;
+    shapes.box(x, 0.43, z, width, 0.74, depth, 0x4b5955);
+    shapes.box(x, 0.825, z, width * 0.97, 0.068, depth, steel);
+    const front = z + depth / 2;
+    for (const height of [0.34, 0.64]) {
+      shapes.box(x, height, front - 0.02, width * 0.81, 0.235, 0.04, 0x302d28);
+      shapes.box(x, height, front - 0.008, width * 0.68, 0.13, 0.015, 0xdb9049);
+      shapes.box(x, height + 0.083, front - 0.011, width * 0.47, 0.026, 0.02, steel);
+    }
+    for (const offset of [-0.06, 0, 0.06])
+      shapes.box(x + width * 0.37, 0.77 + offset, front - 0.015, 0.046, 0.021, 0.025, cream);
   }
   return { geometry: shapes.finish(), spots: ordered };
 }

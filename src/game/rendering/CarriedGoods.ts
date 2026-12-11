@@ -6,6 +6,7 @@ export interface CarriedGoodsOptions {
   lowPower: boolean;
   reducedMotion: boolean;
   ap4?: boolean;
+  layout9?: boolean;
 }
 
 const MODEL_LIMIT = 6;
@@ -45,7 +46,7 @@ export class CarriedGoods {
 
   setInventory(items: Partial<ItemCounts>, options?: CarriedGoodsOptions): void {
     const mode = options
-      ? `${options.ap4 ? 'ap4' : 'compact'}${options.lowPower ? '-low' : ''}`
+      ? `${options.layout9 ? 'layout9' : options.ap4 ? 'ap4' : 'compact'}${options.lowPower ? '-low' : ''}`
       : 'flight';
     const key = [mode, options?.reducedMotion, ...PRODUCTS.map(({ id }) => items[id] ?? 0)].join(
       ':',
@@ -90,11 +91,11 @@ export class CarriedGoods {
         const single = index % 2 === 0 && index === samples.length - 1;
         item.position.set(
           single ? 0 : side * 0.075,
-          0.1 + layer * (0.117 + extraHeight),
+          0.1 + layer * (options.layout9 ? 0.088 : 0.117 + extraHeight),
           layer * 0.012,
         );
         item.rotation.set(0, side * 0.14, side * 0.035);
-        item.scale.setScalar(1.02);
+        item.scale.setScalar(options.layout9 ? 0.94 : 1.02);
       } else if (options) {
         const stagger = index % 2 === 0 ? -1 : 1;
         item.position.set(index === 0 ? 0 : stagger * 0.035, 0.1 + step * index, index * 0.006);

@@ -1,5 +1,6 @@
 import { Group, MeshStandardMaterial } from 'three';
 import { VAULT_DOOR } from '../../data/office';
+import type { Layout9View } from '../../data/layout9View';
 import type { GameState } from '../../types';
 import { block, disc, label, sphere, PALETTE as C } from './WorldKit';
 
@@ -8,11 +9,15 @@ export class VaultDoorDisplay {
   readonly root = new Group();
   private readonly leaves: Group[] = [];
   private readonly lamp = new MeshStandardMaterial({ color: 0xb76249, roughness: 0.6 });
-  constructor(parent: Group) {
+  private readonly width: number;
+
+  constructor(parent: Group, door?: Layout9View['office']['vaultDoor']) {
     this.root.name = 'vault-security-door';
-    this.root.position.set((VAULT_DOOR.x - 640) / 100, 0, (VAULT_DOOR.y - 390) / 100);
+    const at = door ? { x: door.line, y: (door.from + door.to) / 2 } : VAULT_DOOR;
+    this.root.position.set((at.x - 640) / 100, 0, (at.y - 390) / 100);
+    if (door) this.root.rotation.y = Math.PI / 2;
     parent.add(this.root);
-    const width = VAULT_DOOR.width / 100;
+    const width = (this.width = (door ? door.to - door.from : VAULT_DOOR.width) / 100);
     for (const side of [-1, 1]) {
       block(this.root, side * (width / 2 + 0.07), 0.59, 0, 0.14, 1.02, 0.22, 0x47695e);
       const leaf = new Group();
@@ -23,9 +28,10 @@ export class VaultDoorDisplay {
       for (const face of [-1, 1]) {
         block(leaf, 0, 0.56, face * 0.067, width / 2 - 0.1, 0.78, 0.02, 0xa2b6a9);
         for (const y of [0.23, 0.88])
-          for (const x of [-0.19, 0.19]) sphere(leaf, x, y, face * 0.083, 0.018, 0x456354);
+          for (const x of door ? [-width * 0.15, width * 0.15] : [-0.19, 0.19])
+            sphere(leaf, x, y, face * 0.083, 0.018, 0x456354);
       }
-      if (side === -1) {
+      if (side === -1 && !door) {
         disc(leaf, 0, 0.57, 0.105, 0.16, 0.055, 0xd4ddd0).rotation.x = Math.PI / 2;
         for (const turn of [0, Math.PI / 2])
           block(leaf, 0, 0.57, 0.14, 0.23, 0.025, 0.025, 0x456354).rotation.z = turn;
@@ -33,25 +39,27 @@ export class VaultDoorDisplay {
     }
     block(this.root, 0, 1.13, 0, width + 0.3, 0.12, 0.22, 0x47695e);
     block(this.root, 0, 0.085, 0, width, 0.015, 0.18, 0x9bac9c);
-    for (const face of [-1, 1]) {
+    for (const face of door ? [] : [-1, 1]) {
       block(this.root, 0.7, 0.65, face * 0.15, 0.13, 0.23, 0.06, 0x2d4f46);
       const light = sphere(this.root, 0.7, 0.7, face * 0.19, 0.035, C.green);
       light.material = this.lamp;
     }
-    const caption = label(this.root, 'MANAGER · ACCOUNTANT', 1.8, 0.23, {
-      id: 'office:vault:access',
-      kind: 'status',
-      mount: 'surface',
-      foreground: '#ffffff',
-      background: '#365e50',
-    });
-    caption.object.position.set(0, 1.3, 0.12);
-    caption.object.rotation.x = -0.55;
+    if (!door) {
+      const caption = label(this.root, 'MANAGER · ACCOUNTANT', 1.8, 0.23, {
+        id: 'office:vault:access',
+        kind: 'status',
+        mount: 'surface',
+        foreground: '#ffffff',
+        background: '#365e50',
+      });
+      caption.object.position.set(0, 1.3, 0.12);
+      caption.object.rotation.x = -0.55;
+    }
     this.setOpening(0);
   }
   private setOpening(value: number): void {
     this.leaves.forEach((leaf, i) => {
-      leaf.position.x = (i ? 1 : -1) * (VAULT_DOOR.width / 400 + value * 0.65);
+      leaf.position.x = (i ? 1 : -1) * (this.width / 4 + value * this.width * (0.65 / 1.2));
     });
   }
   update(state: GameState): void {

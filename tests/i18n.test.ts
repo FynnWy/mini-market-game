@@ -14,6 +14,16 @@ afterEach(() => {
 const englishWords = (text: string) =>
   text.replace(/WASD|Shift|WebGL|API|JSON/g, '').match(/[A-Za-z]{2,}/g);
 
+it.each([
+  ['de', 'Büro', 'Büro · Stufe 1'],
+  ['ar', 'المكتب', 'المكتب · المستوى ١'],
+  ['ckb', 'نووسینگە', 'نووسینگە · ئاستی ١'],
+] as const)('translates the office pad and purchase in %s', (locale, title, purchase) => {
+  setLanguage(locale);
+  expect(t('Office')).toBe(title);
+  expect(t('Office · level 1')).toBe(purchase);
+});
+
 describe('Sorani presentation', () => {
   it('respects an explicit choice over the browser and handles denied storage', () => {
     vi.stubGlobal('navigator', { language: 'ckb-IQ' });

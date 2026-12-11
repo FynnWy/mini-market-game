@@ -10,6 +10,7 @@ import {
 } from 'three';
 import { COMPACT_DOORS, COMPACT_ZONES, storeWalls } from '../../data/layout';
 import { ap4ReceivingSolids, type Ap4LayoutView } from '../../data/ap4Layout';
+import type { Layout9View } from '../../data/layout9View';
 import type { Rect } from '../../data/worldLayout';
 import type { GameState, Vec2 } from '../../types';
 import { label, material, PALETTE as C } from './WorldKit';
@@ -50,9 +51,15 @@ export class GrowingMarket {
     parent.add(this.root);
   }
 
-  update(state: GameState, time: number, reducedMotion: boolean, layout?: Ap4LayoutView): void {
-    const zones =
-      layout?.zones.filter(({ open }) => open) ?? COMPACT_ZONES.filter((zone) => zone.open(state));
+  update(
+    state: GameState,
+    time: number,
+    reducedMotion: boolean,
+    layout?: Ap4LayoutView | Layout9View,
+  ): void {
+    const zones = layout
+      ? ('modules' in layout ? layout.modules : layout.zones).filter(({ open }) => open)
+      : COMPACT_ZONES.filter((zone) => zone.open(state));
     const next = zones.map(({ id }) => id);
     if (layout) {
       this.exits ??= this.createExits(layout);
@@ -130,12 +137,13 @@ export class GrowingMarket {
     state: GameState,
     floors: readonly Rect[],
     zones: readonly string[],
-    layout?: Ap4LayoutView,
+    layout?: Ap4LayoutView | Layout9View,
   ): Group {
     const root = new Group();
     // Each child is a batch, with layout rectangles recorded for scene diagnostics.
     root.name = 'market-shell';
-    const walls = storeWalls(state).map((rect) => {
+    const layout9 = layout && 'modules' in layout ? layout : undefined;
+    const walls = (layout9?.walls.outer ?? storeWalls(state)).map((rect) => {
       const { x, y } = center(rect);
       const horizontal = rect.right - rect.left > rect.bottom - rect.top;
       const back =
@@ -190,7 +198,32 @@ export class GrowingMarket {
           material(C.green),
         ),
       );
-    if (layout) {
+    if (layout9) {
+      root.add(
+        this.batch(
+          'receiving-floor',
+          layout9.receiving.strips
+            .filter(({ open }) => open)
+            .map(({ rect }) => ({ rect, bottom: 0.064, height: 0.008 })),
+          material(0xa6c1af),
+        ),
+        this.batch(
+          'receiving-walls',
+          layout9.walls.receiving.map((rect) => ({ rect, bottom: 0.06, height: 0.23 })),
+          material(0x608875),
+        ),
+        this.batch(
+          'office-walls',
+          layout9.walls.office.map((rect) => ({ rect, bottom: 0, height: 0.42 })),
+          material(ap4Material.plaster),
+        ),
+        this.batch(
+          'vault-walls',
+          layout9.walls.vault.map((rect) => ({ rect, bottom: 0, height: 0.52 })),
+          material(ap4Material.frame),
+        ),
+      );
+    } else if (layout && 'zones' in layout) {
       const room = layout.receiving;
       const walls = ap4ReceivingSolids(state).walls;
       root.add(
@@ -227,7 +260,7 @@ export class GrowingMarket {
     return root;
   }
 
-  private createExits(layout: Ap4LayoutView): Map<string, Group> {
+  private createExits(layout: Ap4LayoutView | Layout9View): Map<string, Group> {
     return new Map(
       layout.doors
         .filter(({ id }) => id === 'exitWest' || id === 'exitEast')
@@ -236,7 +269,7 @@ export class GrowingMarket {
           exit.name = `ap4-door:${door.id}`;
           const { from, to, line } = door;
           const height = 0.52;
-          const jambs = [from, to].map((x) => ({
+          const jambs = ('modules' in layout ? [from - 4, to + 4] : [from, to]).map((x) => ({
             rect: { left: x - 4, right: x + 4, top: line - 5, bottom: line + 5 },
             bottom: 0.05,
             height,

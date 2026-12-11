@@ -1,6 +1,7 @@
 import { Group, Mesh, type Object3D } from 'three';
 import { t } from '../../../i18n';
 import type { Ap4LayoutView } from '../../data/ap4Layout';
+import type { Layout9View } from '../../data/layout9View';
 import { productById } from '../../data/products';
 import type { DeliveryView, PalletView } from '../../systems/SupplySystem';
 import type { GameState, ProductId, Vec2 } from '../../types';
@@ -36,18 +37,21 @@ export class ReceivingDisplays {
   private readonly spots = new Map<ProductId, PalletDisplay>();
   private readonly returnRing: ReturnType<typeof ring>;
   private readonly returnProgress: ReturnType<typeof ring>;
-  private left?: number;
+  private rackLayout?: Pick<Ap4LayoutView, 'receiving'> | Layout9View;
+  private lowPower?: boolean;
   private delivered?: number;
 
-  constructor(parent: Object3D, layout: Ap4LayoutView) {
+  constructor(parent: Object3D, layout: Ap4LayoutView | Layout9View) {
     this.root.name = 'ap4-receiving';
     parent.add(this.root);
     this.root.add(this.racks, this.dock, this.bakery);
     this.racks.name = 'ap4-receiving-racks';
 
-    const door = layout.doors.find(({ id }) => id === 'dock')!;
+    const door = 'dock' in layout ? layout.dock : layout.doors.find(({ id }) => id === 'dock')!;
     const size = (door.to - door.from) / 100;
-    this.dock.position.copy(worldPosition({ x: (door.from + door.to) / 2, y: door.line + 13 }));
+    this.dock.position.copy(
+      worldPosition({ x: (door.from + door.to) / 2, y: door.line + ('dock' in layout ? 0 : 13) }),
+    );
     const dock = new Shapes(false, false);
     dock.box(0, 0.42, 0, size, 0.73, 0.045, 0x637c72);
     for (let y = 0.15; y < 0.77; y += 0.1)
@@ -62,9 +66,11 @@ export class ReceivingDisplays {
     });
     this.delivery.object.position.set(0, 0.94, 0.04);
     this.bakery.name = 'ap4-bake-station';
-    this.bakery.position.copy(worldPosition(layout.bakeStation.at, 0.05));
     this.bakery.visible = false;
-    addMarketProp(this.bakery, 'machine_oven')?.scale.setScalar(0.82);
+    if ('bakeStation' in layout) {
+      this.bakery.position.copy(worldPosition(layout.bakeStation.at, 0.05));
+      addMarketProp(this.bakery, 'machine_oven')?.scale.setScalar(0.82);
+    }
     const returnPoint = layout.receiving.returnPoint;
     this.returnRing = ring(this.root, layout.receiving.returnRadius / 100, C.green);
     this.returnRing.position.copy(worldPosition(returnPoint, 0.085));
@@ -82,31 +88,49 @@ export class ReceivingDisplays {
   }
 
   update(
-    layout: Ap4LayoutView,
+    layout: Ap4LayoutView | Layout9View,
     pallets: readonly PalletView[],
     delivery: DeliveryView,
     state: GameState,
     progress: number,
   ): void {
     const { receiving } = layout;
-    if (receiving.openLeft !== this.left) {
-      this.left = receiving.openLeft;
+    const layout9 = 'modules' in layout ? layout : undefined;
+    if (layout !== this.rackLayout || this.lowPower !== state.lowPower) {
+      this.rackLayout = layout;
+      this.lowPower = state.lowPower;
+      const racks =
+        'strips' in receiving
+          ? receiving.strips.filter(({ open }) => open).map(({ racks }) => racks)
+          : receiving.racks;
       const art = new Shapes(false, state.lowPower);
-      for (const rack of receiving.racks) this.drawRack(art, rack);
+      for (const rack of racks) this.drawRack(art, rack);
       this.racks.geometry.dispose();
       this.racks.geometry = art.finish();
     }
-    this.bakery.visible = layout.bakeStation.built;
+    this.bakery.visible = 'bakeStation' in layout && layout.bakeStation.built;
     const delivered = state.supply!.delivered;
     const restocked = this.delivered !== undefined && delivered > this.delivered;
     this.delivered = delivered;
     const active = palletsAt(pallets, state.player, receiving.pickRadius);
     const hasRoom =
       Object.values(state.inventory).reduce((a, b) => a + b, 0) < state.inventoryCapacity;
+    for (const [product, pallet] of this.spots) {
+      pallet.root.visible = layout.pallets[product].open;
+      if (!pallet.root.visible) pallet.pickup.visible = false;
+    }
     for (const view of pallets) {
       const { product, stock, capacity, reserved, refilling } = view;
       if (!layout.pallets[product].open) continue;
-      const pallet = this.spots.get(product) ?? this.makePallet(view, receiving.racks[0]);
+      let pallet = this.spots.get(product);
+      if (!pallet) {
+        const rack =
+          layout9?.receiving.strips.find(
+            (strip) => strip.module === layout9.pallets[product].module,
+          )?.racks ?? ('racks' in receiving ? receiving.racks[0] : undefined);
+        if (!rack) continue;
+        pallet = this.makePallet(view, rack, Boolean(layout9));
+      }
       if (
         restocked &&
         pallet.stock !== undefined &&
@@ -165,7 +189,7 @@ export class ReceivingDisplays {
     });
     art.box(center.x, 0.12, center.z, width, 0.15, depth, 0x385d54);
     art.box(center.x, 0.38, center.z, width, 0.08, depth, 0xb9a584);
-    art.box(center.x, 0.56, center.z - depth * 0.44, width, 0.39, 0.035, 0x6a8a7b);
+    art.box(center.x, 0.56, center.z - (depth - 0.035) / 2, width, 0.39, 0.035, 0x6a8a7b);
     art.box(center.x, 0.345, center.z + depth * 0.46, width, 0.048, depth * 0.08, 0x355852);
     for (let x = rack.left + 5; x < rack.right; x += 65) {
       const at = worldPosition({ x, y: (rack.top + rack.bottom) / 2 });
@@ -173,7 +197,7 @@ export class ReceivingDisplays {
     }
   }
 
-  private makePallet({ product, pick }: PalletView, rack: Rect): PalletDisplay {
+  private makePallet({ product, pick }: PalletView, rack: Rect, layout9: boolean): PalletDisplay {
     const root = new Group();
     root.name = `ap4-pallet:${product}`;
     const at = { x: pick.x, y: (rack.top + rack.bottom) / 2 };
@@ -185,10 +209,12 @@ export class ReceivingDisplays {
     crates.box(0, 0.476, 0.165, 0.54, 0.11, 0.035, 0xdbab70);
     crates.box(0, 0.465, -0.162, 0.52, 0.097, 0.032, 0xbc8856);
     for (const x of [-0.18, 0, 0.18]) crates.box(x, 0.453, 0.183, 0.083, 0.021, 0.012, 0x96643d);
-    root.add(new Mesh(crates.finish(), departmentArtMaterial));
+    const crate = new Mesh(crates.finish(), departmentArtMaterial);
+    if (layout9) crate.scale.z = (rack.bottom - rack.top) / 38;
+    root.add(crate);
     const items = Array.from({ length: 6 }, (_, index) => {
       const item = createProduce(product);
-      item.scale.setScalar(0.82);
+      item.scale.setScalar(layout9 ? 0.63 : 0.82);
       item.position.set(
         ((index % 3) - 1) * 0.155,
         0.52 + Math.floor(index / 3) * 0.115,
