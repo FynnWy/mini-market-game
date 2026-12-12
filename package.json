@@ -17,6 +17,8 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "build:ap4": "tsc --noEmit && vite build --mode ap4-test --base=./",
+    "build:ap4:bridge": "tsc --noEmit && vite build --mode ap4-bridge --base=./ --outDir dist/ap4-bridge",
+    "build:ap4:layout9": "tsc --noEmit && vite build --mode ap4-layout9 --base=./ --outDir dist/ap4-layout9",
     "build:ap2": "tsc --noEmit && vite build --mode ap2-test --base=./",
     "build:ap1": "tsc --noEmit && vite build --mode ap1-test --base=./",
     "preview": "vite preview --host 127.0.0.1",

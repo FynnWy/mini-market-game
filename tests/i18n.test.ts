@@ -149,6 +149,7 @@ describe('Sorani presentation', () => {
       'src/game/ui/BusinessPanels.ts',
       'src/game/ui/HelpPanel.ts',
       'src/game/ui/SettingsExtras.ts',
+      'src/game/ui/Ap4RecoveryPanel.ts',
       'src/game/systems/BusinessInsights.ts',
       'src/game/data/career.ts',
       'src/game/systems/RushHourSystem.ts',

@@ -18,6 +18,15 @@ export default defineConfig({
     browserName,
     channel: browserName === 'chromium' ? (process.env.PLAYWRIGHT_CHANNEL ?? 'chrome') : undefined,
     headless: true,
+    ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH
+      ? {
+          channel: undefined,
+          launchOptions: {
+            executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH,
+            args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+          },
+        }
+      : {}),
     viewport: { width: 1440, height: 900 },
     screenshot: 'only-on-failure',
   },
