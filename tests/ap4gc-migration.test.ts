@@ -1017,3 +1017,93 @@ describe('AP4G-C3 rollback and restore: safe failure or uncertain result', () =>
     expect(store.map.get(META)).toBe(meta);
   });
 });
+
+describe('AP4G-E save guards for the browser integration', () => {
+  it('an autosave of a session that never loaded replaces no stored market; explicit import still does', () => {
+    const original = holderMarket();
+    const ap2 = readFileSync('tests/fixtures/ap4a/ap3c-20.json', 'utf8');
+    const layout9Text = (() => {
+      const store = storeWith(original);
+      const first = layout9(store);
+      expect(first.save(first.load())).toBe(true);
+      return store.map.get(KEY)!;
+    })();
+    const cases = [
+      { name: 'layout 8 over layout 8', stored: original, open: layout8 },
+      { name: 'layout 9 over layout 9', stored: layout9Text, open: layout9 },
+      { name: 'layout 9 over a layout-8 market', stored: original, open: layout9 },
+    ];
+    for (const { name, stored, open } of cases) {
+      const store = storeWith(stored);
+      const before = store.snapshot();
+      const blind = open(store);
+      const market = open(storeWith(null)).load();
+      expect(blind.save(market), name).toBe(false);
+      expect(blind.lock, name).toBe('stale');
+      expect(blind.writable, name).toBe(false);
+      expect(blind.status, name).toBe('unavailable');
+      expect(blind.lastError, name).toBe(UNSAVED);
+      expect(blind.save(market), name).toBe(false);
+      // Nothing written: not the main save, not .backup, not the pre-layout-9 copy.
+      expect(store.snapshot(), name).toEqual(before);
+      // Loaded, the same SaveSystem saves as usual.
+      expect(blind.save(blind.load()), name).toBe(true);
+    }
+
+    // Empty storage replaces nothing: a session may write its first market without a load.
+    const empty = storeWith(null);
+    expect(layout8(empty).save(createInitialState('ap4'))).toBe(true);
+
+    // The confirmed import and the backup restore keep their contract without a load:
+    // they replace the stored market and keep it as the recovery copy.
+    let store = storeWith(original);
+    const imported = layout8(store).importFrom({ read: () => ap2 });
+    expect(imported?.supply?.conversion).toBeTruthy();
+    expect(store.map.get(RECOVERY)).toBe(original);
+    expect(store.map.get(KEY)).toBe(JSON.stringify(imported));
+    store = storeWith(original);
+    const backup = layout8(storeWith(null)).export(createInitialState('ap4'));
+    expect(layout8(store).restore(backup)).toBe(true);
+    expect(store.map.get(RECOVERY)).toBe(original);
+    expect(store.map.get(KEY)).not.toBe(original);
+  });
+
+  it('a backup failure at the first layout-9 write blocks the session visibly, without retry', () => {
+    const original = holderMarket();
+    for (const failure of ['altered copy', 'copy write fails'] as const) {
+      const store = storeWith(original);
+      const saves = layout9(store);
+      const state = saves.load();
+      expect(saves.migration, failure).toMatchObject({ status: 'migrated', backup: 'written' });
+      if (failure === 'altered copy') store.setItem(COPY, `${original} `);
+      else {
+        store.removeItem(COPY);
+        store.failSet = (key) => key === COPY;
+      }
+      expect(saves.save(state), failure).toBe(false);
+      // The same signals as a migration blocked at load (docs §5).
+      expect(saves.lock, failure).toBe('migration');
+      expect(saves.writable, failure).toBe(false);
+      expect(saves.status, failure).toBe('unavailable');
+      expect(saves.lastError, failure).toBe(UNSAVED);
+      expect(saves.migration, failure).toMatchObject({
+        status: 'blocked',
+        annex: 'grant',
+        backup: 'failed',
+      });
+      expect(saves.migration?.problems.length, failure).toBe(1);
+      expect(saves.export(state), failure).toContain('KurdMart-backup');
+      // No hidden retry: storage working again changes nothing until the next load.
+      store.heal();
+      if (failure === 'altered copy') store.setItem(COPY, original);
+      expect(saves.save(state), failure).toBe(false);
+      expect(store.map.get(KEY), failure).toBe(original);
+      expect(store.map.has(`${KEY}.backup`), failure).toBe(false);
+      // The next start migrates and saves.
+      const next = layout9(store);
+      expect(next.save(next.load()), failure).toBe(true);
+      expect(next.migration?.status, failure).toBe('migrated');
+      expect(store.map.get(COPY), failure).toBe(original);
+    }
+  });
+});

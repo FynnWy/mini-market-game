@@ -33,7 +33,7 @@ Product decisions accepted by the coordinator:
 | `src/game/systems/Layout9Migration.ts` | Pure functions on validated states: `migrateToLayout9`, `rollbackToLayout8`, `layout9GrantEligible`, the equality checks `layout9MigrationProblems`, `layout8RollbackProblems` and `stateDifferences`, the backup metadata (`preLayout9Meta`, `readPreLayout9Meta`, `preLayout9Intact`, `textHash`) and `preLayout9Storage`.                                                  |
 | `src/game/systems/SaveSystem.ts`       | `SaveSystemOptions.layout`; `saveMatchesEconomy` / `validateSave` take the AP4 layout (default 8); the load-time migration with backup; the write guard with `lock` / `writable` (§6); `rollbackLayout9`, `preLayout9Backup`, `restorePreLayout9` with the results `Layout9RollbackResult` / `PreLayout9RestoreResult` (§7–§9); imports land on layout 9 in a layout-9 build. |
 | `src/game/types.ts`                    | `SaveRepository.readPreLayout9`, `writePreLayout9`, `readPreLayout9Meta`, `writePreLayout9Meta` (optional).                                                                                                                                                                                                                                                                   |
-| `tests/ap4gc-migration.test.ts`        | 27 checks with a Web Storage stand-in that can fail writes, corrupt reads after a write, or let a second session write in between (§12).                                                                                                                                                                                                                                      |
+| `tests/ap4gc-migration.test.ts`        | 29 checks with a Web Storage stand-in that can fail writes, corrupt reads after a write, or let a second session write in between (§12).                                                                                                                                                                                                                                      |
 
 ## 2. Storage
 
@@ -176,7 +176,8 @@ Before **every** AP4 write, `guardWrite` reads the stored text again. This cover
 2. If the stored text is not exactly the base, another tab or build changed it since. The session locks itself `stale` (`status` `unavailable`, `lastError` the notice of §5) and writes nothing.
 3. If the stored text is this session's own last write, the write goes ahead.
 4. Otherwise the checks of §6.2 run.
-5. An autosave never replaces a market of another layout; a session that never loaded locks `stale` the same way. The one exception is the layout-9 build's first write over a layout-8 market, which §6.2 secures first.
+5. A session that never loaded may write into empty storage, but its autosave replaces no stored market of any layout: it locks `stale` and writes nothing (AP4G-E). The confirmed import and the restore of a backup file keep their contract without a load: they replace the stored market and keep it in `.recovery`.
+6. A loaded session's autosave never replaces a market of another layout. The one exception is the layout-9 build's first write over a layout-8 market, which §6.2 secures first.
 
 The check also runs in the layout-8 build, so an open layout-8 session of the new code cannot write over a market that another session migrated, rolled back or restored.
 
@@ -190,7 +191,13 @@ In a layout-9 build, when the stored text is a layout-8 AP4 market (a first writ
 - **copy of an earlier original:** this text goes to `.recovery` and is read back;
 - **copy damaged and holding another text:** refused.
 
-Any failure refuses the write before anything is written, not even `.backup`. The session shows the notice and keeps the export. The next attempt checks again. After this session's first own write, the stored text is layout 9 and its own, so no layout-8 original is replaced any more.
+Any failure refuses the write before anything is written, not even `.backup`. It blocks the session exactly like a migration blocked at load (§5):
+
+- `lock` is `migration`, `writable` false;
+- `migration` is `{ status: 'blocked', backup: 'failed', problems }`;
+- the notice is shown and the export works.
+
+There is no retry in this session, not even when storage works again; the next start tries again (AP4G-E). After this session's first own write, the stored text is layout 9 and its own, so no layout-8 original is replaced any more.
 
 ### 6.3 Locks
 
@@ -199,7 +206,7 @@ Any failure refuses the write before anything is written, not even `.backup`. Th
 | `lock`       | Set when                                                                         | Still allowed                                                                                                   | Ends     |
 | ------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------- |
 | `unreadable` | `load()` could not open the stored market (other layout, damaged, storage error) | export; the explicit actions (import, `restore`, `reset`, `rollbackLayout9`, `restorePreLayout9`), each guarded | `load()` |
-| `migration`  | the 8 → 9 move was blocked (§5)                                                  | as `unreadable`                                                                                                 | `load()` |
+| `migration`  | the 8 → 9 move was blocked, at load (§5) or at the first layout-9 write (§6.2)   | as `unreadable`                                                                                                 | `load()` |
 | `stale`      | the stored market changed since this session read or wrote it                    | export only                                                                                                     | `load()` |
 | `replaced`   | this session rolled back or restored                                             | export only                                                                                                     | `load()` |
 | `uncertain`  | a rollback, a restore or its save of the open game could not be verified (§9)    | export only                                                                                                     | `load()` |
@@ -337,7 +344,8 @@ C3 provides the save side. The browser integration (ChatGPT, through the coordin
 
 - `main.ts` adds `preLayout9Storage(localStorage, AP4_SAVE_KEY)` to the AP4 repository.
 - It builds the SaveSystem with `{ layout: 9 }` together with the layout-9 engine.
-- It handles `migration.status === 'blocked'` as §5 says (fail-closed, exportable, no writable fallback).
+- It handles `migration.status === 'blocked'` as §5 says (fail-closed, exportable, no writable fallback), after `load()` and after every refused save: the first layout-9 write can block too (§6.2).
+- Every SaveSystem is loaded before its first `save()`; one that never loaded writes only into empty storage (§6.1).
 - It keeps one active runtime per origin (§6.5).
 
 **Texts still needed (D/E, none in C3):**
@@ -364,7 +372,7 @@ C3 provides the save side. The browser integration (ChatGPT, through the coordin
 
 ## 12. Verification
 
-`tests/ap4gc-migration.test.ts`, 27 checks, all passing (about 32 s). The markets are AP3C fixtures imported into AP4 and played on layout 8, so they are real engine states:
+`tests/ap4gc-migration.test.ts`, 29 checks, all passing (about 35 s). The markets are AP3C fixtures imported into AP4 and played on layout 8, so they are real engine states:
 
 - **holder market:**
   - piles, a bag of 999 on its way to the vault, a vault, a fleeing thief with 250;
@@ -379,25 +387,28 @@ The storage stand-in can:
 - after a write, make reads of that key throw or return an altered text;
 - let a second SaveSystem on the same storage write in between (a second tab).
 
-| Shown                                                                                                                                                              | Tests                                                                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Migration once, byte-exact copy and metadata, idempotent                                                                                                           | "validates, copies…", "is idempotent…"                                                                                             |
-| Equality, every holder, safe position repair                                                                                                                       | "keeps every holder…", "repairs positions safely…", "reports any change beyond the annex…" (11 kinds of change caught)             |
-| Annex grant and purchase                                                                                                                                           | "grants the annex free only to eligible markets…"                                                                                  |
-| Fail closed on validation or copy failure; damaged copy kept                                                                                                       | "blocks a migration that fails validation…", "blocks when the copy cannot be written or read back…", "keeps a damaged copy…"       |
-| Old build refuses layout 9; other editions untouched; AP2 only by import                                                                                           | "the layout-8 build refuses…", "leaves other editions alone…", "copies a never-opened layout-8 original…"                          |
-| **Write boundary:** copy removed, altered, metadata missing or invalid, copy write failing, recovery replaced or failing, all after the load                       | "checks the original copy again at the first layout-9 write", "keeps the replaced text as verified recovery…"                      |
-| **Stale sessions:** layout-8 session after a migration; older layout-9 session after a rollback or restore; two sessions of one build; a session that never loaded | "an open layout-8 session cannot overwrite…", "an older layout-9 session cannot undo…", "two sessions of the same build…"          |
-| **Failure before the write** (recovery write fails; main write throws, old text readable): `unchanged`, the session saves on                                       | "fails safely before the primary write…"                                                                                           |
-| **Write, then read-back throws or is altered:** `uncertain`, locked, export works, recovery kept; a new load finds one refund                                      | "a write followed by a failed or altered read-back…"                                                                               |
-| **Open game saved first** (`flushed`); refused save; unverifiable save; stale save                                                                                 | "flushes the open game first…", "refuses a rollback or restore whose stored market changed…"                                       |
-| **Repeated rollback:** same session `locked`, new session and re-migration refund nothing                                                                          | "refunds a purchased office once…", "a write followed by a failed or altered read-back…"                                           |
-| **Restore:** confirmation; a layout-9 text with recomputed hash, a wrong balance in the metadata, missing metadata refused; uncertain write locked; copy unchanged | "restores the byte-exact original only on confirmation…", "restores only a valid layout-8 original matching its metadata…"         |
-| Rollback writes only layout-8 fields; refuses an incomplete market                                                                                                 | "writes only layout-8 fields…", "refuses a rollback that would not keep the market whole", "refunds nothing for a granted office…" |
+| Shown                                                                                                                                                                                                                           | Tests                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Migration once, byte-exact copy and metadata, idempotent                                                                                                                                                                        | "validates, copies…", "is idempotent…"                                                                                             |
+| Equality, every holder, safe position repair                                                                                                                                                                                    | "keeps every holder…", "repairs positions safely…", "reports any change beyond the annex…" (11 kinds of change caught)             |
+| Annex grant and purchase                                                                                                                                                                                                        | "grants the annex free only to eligible markets…"                                                                                  |
+| Fail closed on validation or copy failure; damaged copy kept                                                                                                                                                                    | "blocks a migration that fails validation…", "blocks when the copy cannot be written or read back…", "keeps a damaged copy…"       |
+| Old build refuses layout 9; other editions untouched; AP2 only by import                                                                                                                                                        | "the layout-8 build refuses…", "leaves other editions alone…", "copies a never-opened layout-8 original…"                          |
+| **Write boundary:** copy removed, altered, metadata missing or invalid, copy write failing, recovery replaced or failing, all after the load                                                                                    | "checks the original copy again at the first layout-9 write", "keeps the replaced text as verified recovery…"                      |
+| **Stale sessions:** layout-8 session after a migration; older layout-9 session after a rollback or restore; two sessions of one build; a session that never loaded                                                              | "an open layout-8 session cannot overwrite…", "an older layout-9 session cannot undo…", "two sessions of the same build…"          |
+| **Failure before the write** (recovery write fails; main write throws, old text readable): `unchanged`, the session saves on                                                                                                    | "fails safely before the primary write…"                                                                                           |
+| **Write, then read-back throws or is altered:** `uncertain`, locked, export works, recovery kept; a new load finds one refund                                                                                                   | "a write followed by a failed or altered read-back…"                                                                               |
+| **Open game saved first** (`flushed`); refused save; unverifiable save; stale save                                                                                                                                              | "flushes the open game first…", "refuses a rollback or restore whose stored market changed…"                                       |
+| **Repeated rollback:** same session `locked`, new session and re-migration refund nothing                                                                                                                                       | "refunds a purchased office once…", "a write followed by a failed or altered read-back…"                                           |
+| **Restore:** confirmation; a layout-9 text with recomputed hash, a wrong balance in the metadata, missing metadata refused; uncertain write locked; copy unchanged                                                              | "restores the byte-exact original only on confirmation…", "restores only a valid layout-8 original matching its metadata…"         |
+| **AP4G-E:** an autosave without `load()` over a stored market of the same layout, of layout 9 over layout 9, or of layout 9 over layout 8 writes nothing; empty storage, the confirmed import and the backup restore still work | "an autosave of a session that never loaded replaces no stored market…"                                                            |
+| **AP4G-E:** a backup failure at the first layout-9 write (altered copy, copy write failing) gives `lock` `migration` and `migration.backup` `failed`; no retry after storage recovers; the next start migrates                  | "a backup failure at the first layout-9 write blocks the session visibly…"                                                         |
+| Rollback writes only layout-8 fields; refuses an incomplete market                                                                                                                                                              | "writes only layout-8 fields…", "refuses a rollback that would not keep the market whole", "refunds nothing for a granted office…" |
 
 **Do the tests depend on the guards?** Each of these was switched off once, and the tests failed:
 
 - the stale check: 2 tests;
+- the AP4G-E guards: run against the C3 code as merged, both AP4G-E tests fail;
 - the freeze before the write and the `uncertain` lock: 5 tests.
 
 Also: `tsc`, ESLint and `npm run build` pass. The full suite passes except the known Sorani presentation test (`tests/i18n.test.ts`, unchanged).
