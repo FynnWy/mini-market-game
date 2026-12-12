@@ -1,5 +1,7 @@
+import { ap4RecoveryCopy } from './ap4Recovery';
 // AP4-specific copy. Shared UI with no German entry falls back to English.
 export const german: Record<string, string> = {
+  ...Object.fromEntries(ap4RecoveryCopy.map((row) => [row[0], row[1]])),
   Office: 'Büro',
   'Office · level 1': 'Büro · Stufe 1',
   'Existing team': 'Bestandsteam',
@@ -25,6 +27,8 @@ export const german: Record<string, string> = {
   'Retired upgrade levels': 'Entfallene Upgrade-Stufen',
   'No upgrade levels were retired.': 'Es sind keine Upgrade-Stufen entfallen.',
   Cancel: 'Abbrechen',
+  Confirm: 'Bestätigen',
+  'Confirm your choice': 'Auswahl bestätigen',
   'Opening the market…': 'Markt wird geöffnet …',
   'Preparing offline play…': 'Offline-Modus wird vorbereitet …',
   'Ready for offline play': 'Offline spielbereit',

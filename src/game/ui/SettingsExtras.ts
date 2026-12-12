@@ -21,7 +21,14 @@ export function mountSettingsExtras(
   dialog: HTMLDialogElement,
   engine: GameEngine,
   save: SaveSystem,
-  actions: { persist(): void; pauseChanged(): void; restoreReady(): void },
+  actions: {
+    persist(): void;
+    pauseChanged(): void;
+    restoreReady(): void;
+    canWrite?(): boolean;
+    persistLanguage?(): boolean;
+    restoreBackup?(text: string): boolean;
+  },
 ): void {
   dialog.querySelector('.dialog-heading')!.insertAdjacentHTML(
     'afterend',
@@ -39,11 +46,16 @@ export function mountSettingsExtras(
   dialog.querySelector('.language-choices')!.addEventListener('click', (event) => {
     const selected = (event.target as Element).closest<HTMLButtonElement>('button')?.dataset
       .language;
-    if (!isLanguage(selected)) return;
+    if (!isLanguage(selected) || actions.canWrite?.() === false) return;
     const url = new URL(window.location.href);
     const switching = selected !== getLanguage();
     // Never reload over an unsaved market, including when browser storage is blocked.
-    if ((switching && !save.save(engine.snapshot())) || !storeLanguage(selected)) {
+    if (
+      (switching &&
+        !(actions.persistLanguage ? actions.persistLanguage() : save.save(engine.snapshot()))) ||
+      !storeLanguage(selected)
+    ) {
+      if (actions.canWrite?.() === false) return;
       const status = dialog.querySelector<HTMLElement>('#language-status')!;
       status.hidden = false;
       status.textContent = t('Could not save your language. Your market is unchanged.');
@@ -59,7 +71,7 @@ export function mountSettingsExtras(
     }
     actions.restoreReady();
   });
-  if (save.lastError || save.lastWarning) {
+  if ((!actions.canWrite || actions.canWrite()) && (save.lastError || save.lastWarning)) {
     const warning = document.createElement('p');
     warning.className = 'auth-notice';
     warning.setAttribute('role', 'status');
@@ -71,7 +83,7 @@ export function mountSettingsExtras(
   dialog.insertAdjacentHTML(
     'beforeend',
     html(`<section class="comfort-settings"><h3>Play comfortably</h3><label class="setting-row"><span>Low-power mode<small>30 FPS rendering, lower resolution. Game speed is unchanged.</small></span><input type="checkbox" id="low-power" ${engine.state.lowPower ? 'checked' : ''}></label><label class="setting-row"><span>Safe pause<small>Freeze the whole shop and all timers in Pause, Manage and Settings. Off by default; theft is always protected in menus.</small></span><input type="checkbox" id="safe-pause" ${engine.state.safePause ? 'checked' : ''}></label></section>
-    <section class="backup-settings"><h3>Protect your market</h3><p>Download a backup before changing devices. Import only replaces this device after you confirm. Your previous save is kept as a recovery copy.</p><div class="backup-actions"><button class="secondary-button" id="export-backup">Download backup</button><label class="secondary-button backup-picker">Choose backup<input id="import-backup" type="file" accept=".json,application/json"></label><button class="secondary-button" id="recover-backup" ${save.previousBackup() ? '' : 'disabled'}>Previous local save</button></div><div id="backup-preview" role="status"></div><details><summary>Playtest report (local only)</summary><p>Export milestones and shop totals for a playtest. Nothing is uploaded automatically.</p><button class="secondary-button" id="export-playtest">Download playtest report</button></details></section>`),
+    <section class="backup-settings"><h3>Protect your market</h3><p>Download a backup before changing devices. Import only replaces this device after you confirm. Your previous save is kept as a recovery copy.</p><div class="backup-actions"><button class="secondary-button" id="export-backup" ${actions.canWrite ? 'hidden' : ''}>Download backup</button><label class="secondary-button backup-picker">Choose backup<input id="import-backup" type="file" accept=".json,application/json"></label><button class="secondary-button" id="recover-backup" ${save.previousBackup() ? '' : 'disabled'}>Previous local save</button></div><div id="backup-preview" role="status"></div><details><summary>Playtest report (local only)</summary><p>Export milestones and shop totals for a playtest. Nothing is uploaded automatically.</p><button class="secondary-button" id="export-playtest">Download playtest report</button></details></section>`),
   );
   mountMovementSettings(dialog, engine, actions.persist);
   dialog.querySelector<HTMLInputElement>('#low-power')!.addEventListener('change', (event) => {
@@ -85,10 +97,13 @@ export function mountSettingsExtras(
   });
   dialog
     .querySelector('#export-backup')!
-    .addEventListener('click', () =>
-      downloadJson('kurdmart-backup.json', save.export(engine.snapshot())),
+    .addEventListener(
+      'click',
+      () =>
+        !actions.canWrite && downloadJson('kurdmart-backup.json', save.export(engine.snapshot())),
     );
   const preview = (text: string) => {
+    if (actions.canWrite?.() === false) return;
     const host = dialog.querySelector<HTMLElement>('#backup-preview')!;
     try {
       const state = save.previewImport(text);
@@ -100,8 +115,11 @@ export function mountSettingsExtras(
         host.replaceChildren();
       });
       host.querySelector('#confirm-import')!.addEventListener('click', () => {
-        if (save.restore(text)) actions.restoreReady();
-        else host.textContent = errorText(save.lastError ?? 'The backup could not be restored.');
+        if (actions.canWrite?.() === false) return;
+        if (actions.restoreBackup ? actions.restoreBackup(text) : save.restore(text))
+          actions.restoreReady();
+        else if (actions.canWrite?.() !== false)
+          host.textContent = errorText(save.lastError ?? 'The backup could not be restored.');
       });
     } catch (error) {
       host.textContent = errorText(
@@ -112,6 +130,7 @@ export function mountSettingsExtras(
   dialog
     .querySelector<HTMLInputElement>('#import-backup')!
     .addEventListener('change', async (event) => {
+      if (actions.canWrite?.() === false) return;
       const file = (event.target as HTMLInputElement).files?.[0];
       if (!file) return;
       if (file.size > 2_000_000) {
@@ -129,6 +148,7 @@ export function mountSettingsExtras(
       }
     });
   dialog.querySelector('#recover-backup')!.addEventListener('click', () => {
+    if (actions.canWrite?.() === false) return;
     const previous = save.previousBackup();
     if (previous) preview(previous);
   });

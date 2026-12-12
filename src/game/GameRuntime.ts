@@ -1,3 +1,4 @@
+import { marketSnapshot } from './Ap4Session';
 import { ap4UpgradeName } from './ui/Ap4Presentation';
 import type { PalletView } from './systems/SupplySystem';
 import type { Ap4LayoutView } from './data/ap4Layout';
@@ -33,7 +34,7 @@ import { FloatingText } from './ui/FloatingText';
 import type { Hud } from './ui/Hud';
 import { MobileControls } from './ui/MobileControls';
 import { guidanceTarget } from './systems/BusinessInsights';
-import type { GameEvent, ProductId, Vec2 } from './types';
+import type { GameEvent, GameState, ProductId, Vec2 } from './types';
 
 type LocalDepartment = { family: DepartmentView; stand: DepartmentStandView };
 
@@ -43,6 +44,7 @@ interface RuntimeServices {
   audio: AudioManager;
   hud: Hud;
   refreshMenus?(): void;
+  persistSnapshot?(snapshot: GameState): boolean;
   departmentDialog?: { opened(): boolean; closed(): void };
 }
 
@@ -313,9 +315,13 @@ export class GameRuntime {
         event.preventDefault();
         this.contextLost = true;
         services.audio.setPaused(true);
-        this.persist();
+        const saved = this.persist();
         this.clearInput();
-        services.hud.announce('Graphics were interrupted. Your game has been saved.');
+        services.hud.announce(
+          saved
+            ? 'Graphics were interrupted. Your game has been saved.'
+            : 'Storage is unavailable. Your current game is still open; download a backup before closing it.',
+        );
       },
       options,
     );
@@ -484,11 +490,13 @@ export class GameRuntime {
     this.frame = requestAnimationFrame((next) => this.tick(next));
   }
 
-  persist(): void {
+  persist(): boolean {
     this.saveTimer = 0;
-    const snapshot = this.services.engine.snapshot();
-    delete snapshot.features;
-    this.services.hud.setSaved(this.services.save.save(snapshot));
+    const { engine, save, hud, persistSnapshot } = this.services;
+    const snapshot = marketSnapshot(engine);
+    const saved = persistSnapshot ? persistSnapshot(snapshot) : save.save(snapshot);
+    hud.setSaved(saved);
+    return saved;
   }
 
   private showFloatingText(event: GameEvent): boolean {

@@ -1,7 +1,9 @@
+import { ap4RecoveryCopy } from './ap4Recovery';
 import { officeCopy, officePatterns } from './office';
 import { purchasePadCopy, purchasePadPatterns } from './purchasePads';
 /** Modern Standard Arabic. Keys are presentation copy, never game/save identifiers. */
 export const arabic: Record<string, string> = {
+  ...Object.fromEntries(ap4RecoveryCopy.map((row) => [row[0], row[3]])),
   ...Object.fromEntries(officeCopy.map((row) => [row[0], row[2]])),
   ...Object.fromEntries(purchasePadCopy.map((row) => [row[0], row[2]])),
   'Movement and controls': 'الحركة والتحكم',

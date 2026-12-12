@@ -1,3 +1,4 @@
+import { ap4RecoveryCopy } from './ap4Recovery';
 import { officeCopy } from './office';
 import { managementCopy } from './management';
 import { helpCopy } from './help';
@@ -6,6 +7,7 @@ import { purchasePadCopy } from './purchasePads';
 
 /** Central Kurdish (Sorani). Engine identifiers and user-entered names stay unchanged. */
 export const sorani: Record<string, string> = {
+  ...Object.fromEntries(ap4RecoveryCopy.map((row) => [row[0], row[2]])),
   ...Object.fromEntries(officeCopy.map((row) => [row[0], row[1]])),
   ...Object.fromEntries(purchasePadCopy.map((row) => [row[0], row[1]])),
   'Movement and controls': 'جووڵە و کۆنترۆڵ',
