@@ -22,6 +22,11 @@ export function startAp4Market(
   save: SaveSystem,
   fresh: GameState,
   readAp2: () => string | null,
+  verified?: {
+    writable: boolean;
+    persist(state: GameState): boolean;
+    restore(text: string): boolean;
+  },
 ): Promise<GameState> {
   const dialog = document.createElement('dialog');
   dialog.className = 'game-dialog';
@@ -71,7 +76,10 @@ export function startAp4Market(
         });
         const confirm = review.querySelector<HTMLButtonElement>('#ap4-confirm-copy')!;
         confirm.addEventListener('click', () => {
-          if (fromDevice) {
+          if (verified) {
+            if (verified.restore(text)) return finish(state);
+            if (!verified.writable) return finish(fresh);
+          } else if (fromDevice) {
             const market = save.importFrom({ read: () => text });
             if (market) return finish(market);
           } else if (save.restore(text)) {
@@ -90,8 +98,14 @@ export function startAp4Market(
       if (local) showCopy(local, true);
     });
     dialog.querySelector('#ap4-new')!.addEventListener('click', () => {
-      save.save(fresh);
-      finish(fresh);
+      if (!verified) {
+        save.save(fresh);
+        return finish(fresh);
+      }
+      if (verified.persist(fresh) || !verified.writable) return finish(fresh);
+      status.textContent = t(
+        'Storage is unavailable. Your current game is still open; download a backup before closing it.',
+      );
     });
     dialog
       .querySelector<HTMLInputElement>('#ap4-file')!

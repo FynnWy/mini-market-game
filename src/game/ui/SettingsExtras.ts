@@ -27,6 +27,7 @@ export function mountSettingsExtras(
     restoreReady(): void;
     canWrite?(): boolean;
     persistLanguage?(): boolean;
+    restoreBackup?(text: string): boolean;
   },
 ): void {
   dialog.querySelector('.dialog-heading')!.insertAdjacentHTML(
@@ -54,6 +55,7 @@ export function mountSettingsExtras(
         !(actions.persistLanguage ? actions.persistLanguage() : save.save(engine.snapshot()))) ||
       !storeLanguage(selected)
     ) {
+      if (actions.canWrite?.() === false) return;
       const status = dialog.querySelector<HTMLElement>('#language-status')!;
       status.hidden = false;
       status.textContent = t('Could not save your language. Your market is unchanged.');
@@ -69,7 +71,7 @@ export function mountSettingsExtras(
     }
     actions.restoreReady();
   });
-  if (save.lastError || save.lastWarning) {
+  if ((!actions.canWrite || actions.canWrite()) && (save.lastError || save.lastWarning)) {
     const warning = document.createElement('p');
     warning.className = 'auth-notice';
     warning.setAttribute('role', 'status');
@@ -95,8 +97,10 @@ export function mountSettingsExtras(
   });
   dialog
     .querySelector('#export-backup')!
-    .addEventListener('click', () =>
-      downloadJson('kurdmart-backup.json', save.export(engine.snapshot())),
+    .addEventListener(
+      'click',
+      () =>
+        !actions.canWrite && downloadJson('kurdmart-backup.json', save.export(engine.snapshot())),
     );
   const preview = (text: string) => {
     if (actions.canWrite?.() === false) return;
@@ -112,8 +116,10 @@ export function mountSettingsExtras(
       });
       host.querySelector('#confirm-import')!.addEventListener('click', () => {
         if (actions.canWrite?.() === false) return;
-        if (save.restore(text)) actions.restoreReady();
-        else host.textContent = errorText(save.lastError ?? 'The backup could not be restored.');
+        if (actions.restoreBackup ? actions.restoreBackup(text) : save.restore(text))
+          actions.restoreReady();
+        else if (actions.canWrite?.() !== false)
+          host.textContent = errorText(save.lastError ?? 'The backup could not be restored.');
       });
     } catch (error) {
       host.textContent = errorText(

@@ -7,6 +7,8 @@ import {
 import { preLayout9Storage } from './systems/Layout9Migration';
 import type { GameState, SaveRepository } from './types';
 
+type WriteResult = 'written' | 'unchanged' | 'uncertain';
+
 const UPGRADE_INTENT = `${AP4_SAVE_KEY}.upgrade-once`;
 
 export type Ap4RecoveryAction = 'upgrade' | 'rollback' | 'restore';
@@ -29,6 +31,8 @@ export function marketSnapshot(engine: { snapshot(): GameState }): GameState {
 export class Ap4Session {
   readonly save: SaveSystem;
   readonly initial: GameState;
+  readonly hasSessionMarket: boolean;
+  private bridgeNeedsLayout9 = false;
   private baseline?: string;
   private busy = false;
   private protectedResult?: Ap4RecoveryResult;
@@ -62,19 +66,21 @@ export class Ap4Session {
     try {
       const current = repo.read();
       this.expected = current;
-      if (layout9Build) {
-        if (current === null) layout = 9;
-        else {
-          try {
-            const raw: unknown = JSON.parse(current);
-            if (
-              saveMatchesEconomy(raw, 'ap4', 9) ||
-              (intent === current && saveMatchesEconomy(raw, 'ap4', 8))
-            )
-              layout = 9;
-          } catch {
-            // SaveSystem reports the invalid document and protects the key.
-          }
+      if (current === '') throw new SyntaxError('Empty AP4 save');
+      if (current === null) {
+        if (layout9Build) layout = 9;
+      } else {
+        try {
+          const raw: unknown = JSON.parse(current);
+          const storedLayout9 = saveMatchesEconomy(raw, 'ap4', 9);
+          this.bridgeNeedsLayout9 = !layout9Build && storedLayout9;
+          if (
+            layout9Build &&
+            (storedLayout9 || (intent === current && saveMatchesEconomy(raw, 'ap4', 8)))
+          )
+            layout = 9;
+        } catch {
+          // SaveSystem reports the invalid document and protects the key.
         }
       }
       // Mode selection and C3's load see the same primary, even when a different tab writes.
@@ -91,12 +97,13 @@ export class Ap4Session {
     this.initial = save.load();
     loading = false;
     this.save = save;
+    this.hasSessionMarket = save.lock !== 'unreadable';
     if (save.migration?.status === 'migrated') {
       // C3 rechecks the backup and the primary before the first Layout 9 write.
       const snapshot = { ...this.initial };
       delete snapshot.features;
       const written = this.commitVerified(snapshot);
-      if (written !== 'written')
+      if (written !== 'written' && save.lock === null)
         this.protectedResult =
           written === 'uncertain'
             ? { status: 'uncertain', reason: 'storage' }
@@ -123,11 +130,20 @@ export class Ap4Session {
   }
 
   get reason(): string | undefined {
+    if (this.save.lock === 'unreadable' && this.bridgeNeedsLayout9) return 'layout9-required';
     return this.protectedResult?.status === 'uncertain'
       ? 'uncertain'
       : this.protectedResult && 'reason' in this.protectedResult
         ? this.protectedResult.reason
         : (this.save.lock ?? undefined);
+  }
+
+  storedText(): string | null {
+    try {
+      return this.repository.read();
+    } catch {
+      return null;
+    }
   }
 
   /** Used for immediate UI feedback. C3 still checks the primary at every write boundary. */
@@ -148,22 +164,44 @@ export class Ap4Session {
   }
 
   persist(snapshot: GameState): boolean {
-    if (!this.writable || !this.save.save(snapshot)) return false;
+    if (!this.writable || !this.finishWrite(this.commitVerified(snapshot))) return false;
     this.remember(snapshot);
     return true;
   }
 
-  private commitVerified(snapshot: GameState): 'written' | 'unchanged' | 'uncertain' {
+  restore(text: string, current?: GameState): boolean {
+    if (!this.writable) return false;
+    // The existing restore keeps the primary it replaces as the last recovery copy.
+    if (current && !this.persist(current)) return false;
+    return this.finishWrite(this.checkedWrite(() => this.save.restore(text)));
+  }
+
+  reset(): boolean {
+    return this.writable && this.finishWrite(this.checkedWrite(() => this.save.reset()));
+  }
+
+  private finishWrite(result: WriteResult): boolean {
+    if (result === 'uncertain' && this.save.lock === null)
+      this.protectedResult = { status: 'uncertain', reason: 'storage' };
+    return result === 'written';
+  }
+
+  private commitVerified(snapshot: GameState): WriteResult {
+    return this.checkedWrite(() => this.save.save(snapshot));
+  }
+
+  /** Detect a write that threw after changing the primary, or could not be read back. */
+  private checkedWrite(write: () => boolean): WriteResult {
     let before: string | null;
     try {
       before = this.repository.read();
     } catch {
       return 'unchanged';
     }
-    const saved = this.save.save(snapshot);
+    const saved = write();
     try {
       const current = this.repository.read();
-      if (saved && current === JSON.stringify(snapshot)) return 'written';
+      if (saved && current === this.expected) return 'written';
       if (!saved && current === before) return 'unchanged';
     } catch {
       // The write result cannot be established.

@@ -72,9 +72,9 @@ const ap1Test = import.meta.env.MODE === 'ap1-test';
 const ap2Test = import.meta.env.MODE === 'ap2-test';
 const layout9Build = import.meta.env.MODE === 'ap4-layout9';
 const ap4Build = layout9Build
-  ? 'AP4GE-Layout9-1'
+  ? 'AP4GE-Layout9-2'
   : import.meta.env.MODE === 'ap4-bridge'
-    ? 'AP4GE-Bridge-1'
+    ? 'AP4GE-Bridge-2'
     : null;
 const ap4Test = import.meta.env.MODE === 'ap4-test' || ap4Build !== null;
 const localOnly = ap2Test || ap4Test;
@@ -116,8 +116,12 @@ const save =
 let initialMarket = ap4Session?.initial ?? save.load();
 if (ap4Build) app.dataset.ap4Build = ap4Build;
 if (ap4Test && save.status === 'idle')
-  initialMarket = await startAp4Market(app, save, initialMarket, () =>
-    localStorage.getItem(ap2SaveKey),
+  initialMarket = await startAp4Market(
+    app,
+    save,
+    initialMarket,
+    () => localStorage.getItem(ap2SaveKey),
+    ap4Session,
   );
 app.textContent = t('Opening the market…');
 await Promise.all([loadMarketArt(), loadPlayerArt()]);
@@ -139,6 +143,7 @@ let ready = false;
 let resetting = false;
 let recoveryReview = false;
 let refreshRecovery: (() => void) | undefined;
+let protectionScheduled = false;
 let dialogWasPaused = false;
 let managementWasPaused = false;
 let departmentWasPaused = false;
@@ -170,7 +175,14 @@ try {
     hud,
     refreshMenus: refreshManagement,
     ...(ap4Session
-      ? { persistSnapshot: (snapshot) => canWrite() && ap4Session.persist(snapshot) }
+      ? {
+          persistSnapshot: (snapshot) => {
+            if (!canWrite()) return false;
+            const saved = ap4Session.persist(snapshot);
+            if (!saved) reflectSaveProtection();
+            return saved;
+          },
+        }
       : {}),
     departmentDialog:
       ap1Test || localOnly
@@ -249,7 +261,7 @@ function setPaused(value: boolean): void {
 }
 
 function toggleSound(): void {
-  if (!ready) return;
+  if (!ready || (ap4Session && !canWrite())) return;
   audio.unlock();
   engine.state.soundEnabled = !engine.state.soundEnabled;
   audio.setEnabled(engine.state.soundEnabled);
@@ -277,7 +289,7 @@ function showDialog(kind: 'settings' | 'help'): void {
         : '') +
       (kind === 'help'
         ? helpContent(ap4Test)
-        : `${localOnly ? '' : '<div class="setting-row phone-only"><span>Player account<small>Sign in for cloud backups</small></span><button id="dialog-account" class="secondary-button">Open account</button></div>'}<div class="setting-row"><span>Market sounds<small>Original melodies & little rewards</small></span><button id="dialog-sound" class="secondary-button">${engine.state.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="setting-row audio-setting"><label for="effects-volume">Sound effects<small>Pickups, stocking and register chimes</small></label><input id="effects-volume" type="range" min="0" max="100" value="${Math.round(engine.state.effectsVolume * 100)}" aria-label="Sound effects volume"></div><div class="setting-row audio-setting"><label for="music-volume">Background music<small>Cheerful original tune · set to 0 to mute</small></label><input id="music-volume" type="range" min="0" max="100" value="${Math.round(engine.state.musicVolume * 100)}" aria-label="Background music volume"></div><div class="setting-row"><span>Your little business<small>${engine.state.totalServed} customers · $${engine.state.totalEarned} lifetime earned</small></span>${icon('leaf')}</div><div class="setting-row"><span>A fresh beginning<small>Erase this device’s market progress</small></span><button id="reset-button" class="danger-button">Reset game</button></div><p>Your market is saved automatically in this browser. Clearing browser data also clears your save.</p>`),
+        : `${localOnly ? '' : '<div class="setting-row phone-only"><span>Player account<small>Sign in for cloud backups</small></span><button id="dialog-account" class="secondary-button">Open account</button></div>'}<div class="setting-row"><span>Market sounds<small>Original melodies & little rewards</small></span><button id="dialog-sound" class="secondary-button">${engine.state.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="setting-row audio-setting"><label for="effects-volume">Sound effects<small>Pickups, stocking and register chimes</small></label><input id="effects-volume" type="range" min="0" max="100" value="${Math.round(engine.state.effectsVolume * 100)}" aria-label="Sound effects volume"></div><div class="setting-row audio-setting"><label for="music-volume">Background music<small>Cheerful original tune · set to 0 to mute</small></label><input id="music-volume" type="range" min="0" max="100" value="${Math.round(engine.state.musicVolume * 100)}" aria-label="Background music volume"></div><div class="setting-row"><span>Your little business<small>${engine.state.totalServed} customers · $${engine.state.totalEarned} lifetime earned</small></span>${icon('leaf')}</div><div class="setting-row"><span>A fresh beginning<small>Erase this device’s market progress</small></span><button id="reset-button" class="danger-button">Reset game</button></div><p id="market-save-note">Your market is saved automatically in this browser. Clearing browser data also clears your save.</p>`),
   );
   dialog.querySelector('#dialog-close')!.addEventListener('click', () => dialog.close());
   if (kind === 'settings')
@@ -291,7 +303,17 @@ function showDialog(kind: 'settings' | 'help'): void {
         runtime.setPaused(true);
         location.reload();
       },
-      ...(ap4Session ? { canWrite, persistLanguage: () => runtime.persist() } : {}),
+      ...(ap4Session
+        ? {
+            canWrite,
+            persistLanguage: () => runtime.persist(),
+            restoreBackup: (text) => {
+              const restored = ap4Session.restore(text, marketSnapshot(engine));
+              if (!restored) reflectSaveProtection();
+              return restored;
+            },
+          }
+        : {}),
     });
   if (kind === 'settings' && ap4Build && ap4Session) {
     refreshRecovery = mountAp4RecoveryPanel(
@@ -299,7 +321,9 @@ function showDialog(kind: 'settings' | 'help'): void {
       { layout: engine.state.layoutVersion, build: ap4Build, session: ap4Session },
       {
         exportCurrent: () =>
-          downloadJson('mini-market-ap4-backup.json', save.export(marketSnapshot(engine))),
+          downloadJson('mini-market-ap4-session.json', save.export(marketSnapshot(engine))),
+        exportStored: (text) => downloadJson('mini-market-ap4-stored.json', text),
+        exportRecovery: (text) => downloadJson('mini-market-ap4-recovery.json', text),
         reviewChanged: (open) => {
           recoveryReview = open;
         },
@@ -348,11 +372,15 @@ function showDialog(kind: 'settings' | 'help'): void {
     );
     dialog.querySelector('#cancel-reset')!.addEventListener('click', () => dialog.close());
     dialog.querySelector('#confirm-reset')!.addEventListener('click', () => {
-      if ((!ap4Session || canWrite()) && save.reset()) {
+      if (ap4Session && !canWrite()) return;
+      const cleared = ap4Session ? ap4Session.reset() : save.reset();
+      if (cleared) {
         resetting = true;
         // Stop background autosaves during navigation so they cannot recreate the deleted save.
         runtime.setPaused(true);
         location.reload();
+      } else if (ap4Session && !ap4Session.writable) {
+        reflectSaveProtection();
       } else
         dialog.innerHTML = html(
           '<h2>Reset unavailable</h2><p>Your browser blocked access to storage. Please check site storage permissions and reload.</p><form method="dialog"><button class="secondary-button">Close</button></form>',
@@ -856,6 +884,7 @@ function closeManagement(): void {
 }
 managementDialog.addEventListener('click', async (event) => {
   const target = event.target as Element;
+  if (ap4Session && !canWrite() && !target.closest('#management-close')) return;
   const pinButton = target.closest<HTMLButtonElement>('[data-pin-goal]');
   if (pinButton && engine.career.togglePin(pinButton.dataset.pinGoal!)) {
     runtime.persist();
@@ -919,13 +948,16 @@ managementDialog.addEventListener('click', async (event) => {
         'Abandon this optional contract? Progress on it will be cleared; no money is lost.',
       )
     ) {
+      if (ap4Session && !canWrite()) return;
       engine.career.cancelContract();
       changed = true;
     }
     if (changed) {
-      runtime.persist();
+      const saved = runtime.persist();
       hud.update(engine.state);
-      managementMessage = 'Saved. Your next goal is ready when you are.';
+      managementMessage = saved
+        ? 'Saved. Your next goal is ready when you are.'
+        : 'Saving is unavailable. Download a backup in Settings.';
     }
     renderManagement();
     return;
@@ -954,6 +986,7 @@ managementDialog.addEventListener('click', async (event) => {
   renderManagement();
 });
 managementDialog.addEventListener('change', (event) => {
+  if (ap4Session && !canWrite()) return;
   const control = event.target as HTMLInputElement | HTMLSelectElement;
   if (control.name === 'rush-tier') {
     if (RUSH_TIERS.some((t) => t.id === control.value))
@@ -1002,9 +1035,10 @@ managementDialog.addEventListener('change', (event) => {
             : Number(control.value) >= engine.state.shelfCapacities[id];
       });
   } else return;
-  runtime.persist();
-  managementMessage =
-    'Plan saved. Helpers finish their current delivery before following the new priority.';
+  const saved = runtime.persist();
+  managementMessage = saved
+    ? 'Plan saved. Helpers finish their current delivery before following the new priority.'
+    : 'Saving is unavailable. Download a backup in Settings.';
   const status = managementDialog.querySelector('#management-status');
   if (status) status.textContent = t(managementMessage);
 });
@@ -1037,7 +1071,8 @@ managementDialog.addEventListener('cancel', (event) => {
 managementDialog.addEventListener('close', restoreManagementPause);
 
 function syncProtectedSettings(): void {
-  if (!ap4Session || canWrite()) return;
+  if (!ap4Session || ap4Session.writable) return;
+  document.querySelector<HTMLElement>('#market-save-note')?.setAttribute('hidden', '');
   document
     .querySelectorAll<HTMLButtonElement | HTMLInputElement>(
       '#reset-button, #confirm-reset, #import-backup, #recover-backup, #confirm-import, [data-language]',
@@ -1047,22 +1082,40 @@ function syncProtectedSettings(): void {
     });
 }
 
-document.querySelector<HTMLDialogElement>('#settings-dialog')!.addEventListener('close', () => {
+function reflectSaveProtection(): void {
+  if (!ap4Session || ap4Session.writable || !ready) return;
+  runtime.setPaused(true);
+  runtime.setControlsBlocked(true);
+  hud.setSaved(false);
+  syncProtectedSettings();
+  const settings = document.querySelector<HTMLDialogElement>('#settings-dialog')!;
+  if (settings.open && refreshRecovery) {
+    refreshRecovery();
+    return;
+  }
+  if (protectionScheduled) return;
+  protectionScheduled = true;
+  queueMicrotask(() => {
+    protectionScheduled = false;
+    document
+      .querySelectorAll<HTMLDialogElement>('dialog[open]')
+      .forEach((dialog) => dialog.close());
+    showDialog('settings');
+    document.querySelector('#ap4-recovery')?.scrollIntoView({ block: 'center' });
+  });
+}
+
+const settingsDialog = document.querySelector<HTMLDialogElement>('#settings-dialog')!;
+settingsDialog.addEventListener('close', () => {
+  if (settingsDialog.open) return;
   refreshRecovery = undefined;
   if (ap4Session || !dialogWasPaused) setPaused(dialogWasPaused);
 });
 if (ap4Session) {
   window.addEventListener('storage', (event) => {
-    if (!ap4Session.onStorage(event)) return;
-    runtime?.setPaused(true);
-    hud.setSaved(false);
-    syncProtectedSettings();
-    refreshRecovery?.();
+    if (ap4Session.onStorage(event)) reflectSaveProtection();
   });
-  if (ready && !ap4Session.writable) {
-    showDialog('settings');
-    document.querySelector('#ap4-recovery')?.scrollIntoView({ block: 'center' });
-  }
+  reflectSaveProtection();
 }
 window.addEventListener('pagehide', () => {
   if (ready && canWrite()) runtime.persist();

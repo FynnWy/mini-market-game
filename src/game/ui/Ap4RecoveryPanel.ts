@@ -26,8 +26,14 @@ function failure(reason: string | undefined): string {
       return t('The original backup could not be verified.');
     case 'flush':
       return t('Your current progress could not be saved and verified. The change was stopped.');
+    case 'layout9-required':
+      return t(
+        'This market uses Layout 9. Reopen it with the Layout 9 build, where you can return to Layout 8 or restore the original.',
+      );
     case 'unreadable':
-      return t('The stored market could not be opened. Saving is disabled.');
+      return t(
+        'The stored market could not be opened. If its file is available, download it before checking storage or restoring a known backup in a compatible build.',
+      );
     default:
       return t('The change could not be completed. You can download your current market.');
   }
@@ -38,6 +44,8 @@ export function mountAp4RecoveryPanel(
   view: { layout: number; build: string; session: Ap4Session },
   actions: {
     exportCurrent(): void;
+    exportStored(text: string): void;
+    exportRecovery(text: string): void;
     reviewChanged(open: boolean): void;
     perform(action: Ap4RecoveryAction): Ap4RecoveryResult;
   },
@@ -50,7 +58,9 @@ export function mountAp4RecoveryPanel(
   const heading = document.createElement('h3');
   heading.textContent = t('Market layout and backup');
   const summary = document.createElement('p');
-  summary.textContent = `${t('Current layout')} ${view.layout} · ${view.build}`;
+  summary.textContent = session.hasSessionMarket
+    ? `${t('Current layout')} ${view.layout} · ${view.build}`
+    : view.build;
   const message = document.createElement('p');
   message.id = 'ap4-recovery-status';
   message.setAttribute('role', 'status');
@@ -70,13 +80,30 @@ export function mountAp4RecoveryPanel(
     buttons.append(element);
     return element;
   };
-  button('ap4-export', 'Download current market', actions.exportCurrent);
+  if (session.hasSessionMarket)
+    button('ap4-export', 'Download market from this session', actions.exportCurrent);
+  const stored = button('ap4-export-stored', 'Download stored market file', () => {
+    const current = session.storedText();
+    if (current !== null) actions.exportStored(current);
+    else {
+      stored.hidden = true;
+      message.textContent = t('The browser could not read the stored market file.');
+    }
+  });
+
+  const recovery = button('ap4-export-recovery', 'Download local recovery file', () => {
+    const previous = session.save.previousBackup();
+    if (previous !== null) actions.exportRecovery(previous);
+    else recovery.hidden = true;
+  });
 
   const reopen = () => {
     if (!buttons.querySelector('#ap4-reopen'))
       button('ap4-reopen', 'Reopen market', () => location.reload(), true).focus();
   };
   const show = (result?: Ap4RecoveryResult) => {
+    stored.hidden = session.writable || session.storedText() === null;
+    recovery.hidden = session.writable || session.save.previousBackup() === null;
     if (!session.writable)
       controls.forEach((element) => {
         element.disabled = true;

@@ -547,7 +547,7 @@ test('Bridge stays on Layout 8 offline and worker activates Layout 9 only after 
   await holdFrames(page);
   await page.goto(url);
   await ready(page, 8);
-  await expect(page.locator('#app')).toHaveAttribute('data-ap4-build', 'AP4GE-Bridge-1');
+  await expect(page.locator('#app')).toHaveAttribute('data-ap4-build', 'AP4GE-Bridge-2');
   await expect(page.locator('#offline-status')).toHaveAttribute('data-offline', 'ready', {
     timeout: 35000,
   });
@@ -568,7 +568,7 @@ test('Bridge stays on Layout 8 offline and worker activates Layout 9 only after 
       { timeout: 35000 },
     )
     .toBe(true);
-  await expect(page.locator('#app')).toHaveAttribute('data-ap4-build', 'AP4GE-Bridge-1');
+  await expect(page.locator('#app')).toHaveAttribute('data-ap4-build', 'AP4GE-Bridge-2');
   await page.close();
   const inspect = await context.newPage();
   await inspect.goto(new URL('/seed', url).href);
@@ -586,10 +586,13 @@ test('Bridge stays on Layout 8 offline and worker activates Layout 9 only after 
   release.disconnect();
   await inspect.goto(url);
   await ready(inspect, 8);
-  await expect(inspect.locator('#app')).toHaveAttribute('data-ap4-build', 'AP4GE-Layout9-1');
+  await expect(inspect.locator('#app')).toHaveAttribute('data-ap4-build', 'AP4GE-Layout9-2');
   expect(await value(inspect, ORIGINAL)).toBeNull();
   await upgrade(inspect);
   expect(JSON.parse((await value(inspect))!).layoutVersion).toBe(9);
+  await action(inspect, 'rollback');
+  await reopen(inspect, 8);
+  expect(JSON.parse((await value(inspect))!).layoutVersion).toBe(8);
 });
 
 test('Bridge itself starts offline as Layout 8', async ({ context, page, release }) => {
@@ -606,7 +609,7 @@ test('Bridge itself starts offline as Layout 8', async ({ context, page, release
   const offline = await context.newPage();
   await offline.goto(url);
   await ready(offline, 8);
-  await expect(offline.locator('#app')).toHaveAttribute('data-ap4-build', 'AP4GE-Bridge-1');
+  await expect(offline.locator('#app')).toHaveAttribute('data-ap4-build', 'AP4GE-Bridge-2');
   expect(await value(offline, ORIGINAL)).toBeNull();
 });
 
@@ -1094,4 +1097,288 @@ test('buying the first building expansion through Manage opens the engine-select
   expect(expanded.open).not.toContain('bakery');
   expect(expanded.open).not.toContain('dairy');
   expect(JSON.parse((await value(page))!).upgrades.expansion).toBe(1);
+});
+
+async function downloadedText(page: Page, selector: string) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator(selector).tap(),
+  ]);
+  return {
+    name: download.suggestedFilename(),
+    text: await readFile((await download.path())!, 'utf8'),
+  };
+}
+
+async function fireLifecycleSaves(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(document, 'hidden');
+    window.dispatchEvent(new PageTransitionEvent('pagehide'));
+  });
+}
+
+test('first write locks after the migration verified the original, even after storage heals', async ({
+  page,
+  release,
+}) => {
+  const url = release.url('ap4-layout9');
+  await seed(page, url, { [KEY]: JSON.stringify(holderMarket(), null, 2) });
+  await page.addInitScript(
+    ({ primary, metadata }) => {
+      const get = Storage.prototype.getItem;
+      const set = Storage.prototype.setItem;
+      let metadataReads = 0;
+      let primaryWrites = 0;
+      let healed = false;
+      Storage.prototype.getItem = function (key) {
+        const result = get.call(this, key);
+        if (key === metadata && result !== null && ++metadataReads === 2 && !healed)
+          throw new DOMException('First write cannot verify migration backup', 'SecurityError');
+        return result;
+      };
+      Storage.prototype.setItem = function (key, text) {
+        if (key === primary && metadataReads > 0) primaryWrites++;
+        return set.call(this, key, text);
+      };
+      Object.assign(window, {
+        migrationWrites: () => ({ metadataReads, primaryWrites }),
+        healMigration: () => {
+          healed = true;
+        },
+      });
+    },
+    { primary: KEY, metadata: META },
+  );
+  await page.goto(url);
+  await ready(page, 8);
+  await upgrade(page);
+  await expect(page.locator('#ap4-recovery-status')).toContainText('layout update was blocked');
+  expect(await page.evaluate(() => window.__MARKET__.save.migration)).toMatchObject({
+    status: 'blocked',
+    backup: 'failed',
+  });
+  expect(await page.evaluate(() => window.__MARKET__.save.lock)).toBe('migration');
+  const raw = await value(page, ORIGINAL);
+  expect(JSON.parse(raw!).layoutVersion).toBe(8);
+  expect(await value(page)).toBe(raw);
+  expect((await downloadedText(page, '#ap4-export-stored')).text).toBe(raw);
+  expect(JSON.parse((await downloadedText(page, '#ap4-export')).text).game.layoutVersion).toBe(9);
+
+  await page.evaluate(() => (window as Window & { healMigration(): void }).healMigration());
+  await page.locator('#dialog-close').tap();
+  const elapsed = await page.evaluate(() => window.__MARKET__.engine.state.elapsed);
+  await fireLifecycleSaves(page);
+  // Real frames continue rendering; a resumed simulation would advance elapsed here.
+  await page.evaluate(
+    () =>
+      new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+  expect(await page.evaluate(() => window.__MARKET__.engine.state.elapsed)).toBe(elapsed);
+  expect(
+    await page.evaluate(() =>
+      (
+        window as Window & { migrationWrites(): { metadataReads: number; primaryWrites: number } }
+      ).migrationWrites(),
+    ),
+  ).toMatchObject({ metadataReads: expect.any(Number), primaryWrites: 0 });
+  expect(await value(page)).toBe(raw);
+});
+
+for (const kind of ['Layout 9', 'malformed', 'access denied', 'empty primary'] as const) {
+  test(`Bridge protects ${kind} and only offers real saved files`, async ({ page, release }) => {
+    const url = release.url('ap4-bridge');
+    const original =
+      kind === 'Layout 9'
+        ? JSON.stringify(migrateToLayout9(holderMarket()), null, 2) + '\n'
+        : kind === 'empty primary'
+          ? ''
+          : ' {unreadable market 🛒\n';
+    const recovery = JSON.stringify(holderMarket());
+    await seed(page, url, { [KEY]: original, [RECOVERY]: recovery });
+    if (kind === 'access denied') {
+      await page.addInitScript((primary) => {
+        const get = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (key) {
+          if (key === primary) throw new DOMException('Simulated read denial', 'SecurityError');
+          return get.call(this, key);
+        };
+        Object.assign(window, { rawPrimary: () => get.call(localStorage, primary) });
+      }, KEY);
+    }
+    await page.goto(url);
+    await ready(page, 8);
+    await expect(page.locator('#ap4-recovery-status')).toContainText(
+      kind === 'Layout 9'
+        ? 'Reopen it with the Layout 9 build'
+        : 'stored market could not be opened',
+    );
+    await expect(page.locator('#ap4-new')).toHaveCount(0);
+    await expect(page.locator('#ap4-export')).toHaveCount(0);
+    await expect(page.locator('#reset-button')).toBeDisabled();
+    await expect(page.locator('#import-backup')).toBeDisabled();
+    await expect(page.locator('#recover-backup')).toBeDisabled();
+    if (kind === 'access denied') await expect(page.locator('#ap4-export-stored')).toBeHidden();
+    else {
+      const data = await downloadedText(page, '#ap4-export-stored');
+      expect(data).toEqual({ name: 'mini-market-ap4-stored.json', text: original });
+    }
+    expect(await downloadedText(page, '#ap4-export-recovery')).toEqual({
+      name: 'mini-market-ap4-recovery.json',
+      text: recovery,
+    });
+    await fireLifecycleSaves(page);
+    const actual =
+      kind === 'access denied'
+        ? await page.evaluate(() => (window as Window & { rawPrimary(): string }).rawPrimary())
+        : await value(page);
+    expect(actual).toBe(original);
+    expect(await value(page, RECOVERY)).toBe(recovery);
+    expect(await value(page, ORIGINAL)).toBeNull();
+  });
+}
+
+for (const trigger of ['autosave', 'pagehide', 'language'] as const) {
+  test(`failed ${trigger} surfaces the actual stale lock without a storage event`, async ({
+    page,
+    release,
+  }) => {
+    const url = release.url('ap4-bridge');
+    const state = holderMarket();
+    const newer = JSON.stringify({ ...state, money: state.money + 7000 });
+    await seed(page, url, { [KEY]: JSON.stringify(state) });
+    await page.goto(url);
+    await ready(page, 8);
+    if (trigger === 'language') await settings(page);
+    const panel = page.locator('#ap4-recovery-status');
+    await page.evaluate(({ key, text }) => localStorage.setItem(key, text), {
+      key: KEY,
+      text: newer,
+    });
+    if (trigger === 'pagehide')
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+    if (trigger === 'language') await page.locator('#language-de').tap();
+    await expect(panel).toContainText('Another session changed this market', { timeout: 20000 });
+    expect(await page.evaluate(() => window.__MARKET__.save.lock)).toBe('stale');
+    await expect(page.locator('#language-de')).toBeDisabled();
+    await expect(page.locator('#confirm-import')).toHaveCount(0);
+    await fireLifecycleSaves(page);
+    expect(await value(page)).toBe(newer);
+    expect((await downloadedText(page, '#ap4-export-stored')).text).toBe(newer);
+    expect(JSON.parse((await downloadedText(page, '#ap4-export')).text).game.money).toBe(
+      state.money,
+    );
+  });
+}
+
+test('visibilitychange, language, file restore, recovery and reset preserve the AP4 write boundary', async ({
+  page,
+  release,
+}) => {
+  const url = release.url('ap4-layout9');
+  await holdFrames(page);
+  const initial = migrateToLayout9(holderMarket());
+  const imported = { ...initial, money: initial.money + 8000, features: { ap1: true } };
+  await seed(page, url, { [KEY]: JSON.stringify(initial) });
+  await page.goto(url);
+  await ready(page, 9);
+  await page.evaluate(() => {
+    window.__MARKET__.engine.state.money += 800;
+    window.__MARKET__.engine.state.features = { ap1: true };
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(document, 'hidden');
+  });
+  expect(JSON.parse((await value(page))!)).toMatchObject({ money: initial.money + 800 });
+  expect(JSON.parse((await value(page))!).features).toBeUndefined();
+
+  await settings(page);
+  await page.evaluate(() => {
+    window.__MARKET__.engine.state.money += 200;
+  });
+  await page.locator('#language-de').tap();
+  // Language selection may replace the URL before the new document loads.
+  await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  await ready(page, 9);
+  expect(JSON.parse((await value(page))!).money).toBe(initial.money + 1000);
+
+  await settings(page);
+  await page.evaluate(() => {
+    window.__MARKET__.engine.state.money += 20;
+    window.__MARKET__.engine.state.features = { ap1: true };
+  });
+  await page.locator('#import-backup').setInputFiles({
+    name: 'market.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(imported)),
+  });
+  await expect(page.locator('#confirm-import')).toBeEnabled();
+  expect(JSON.parse((await value(page))!).money).toBe(initial.money + 1000);
+  await Promise.all([page.waitForNavigation(), page.locator('#confirm-import').tap()]);
+  await ready(page, 9);
+  expect(JSON.parse((await value(page))!).money).toBe(imported.money);
+  expect(JSON.parse((await value(page))!).features).toBeUndefined();
+  const beforeImport = JSON.parse((await value(page, RECOVERY))!);
+  expect(beforeImport.money).toBe(initial.money + 1020);
+  expect(beforeImport.features).toBeUndefined();
+
+  await settings(page);
+  await page.locator('#recover-backup').tap();
+  await Promise.all([page.waitForNavigation(), page.locator('#confirm-import').tap()]);
+  await ready(page, 9);
+  expect(JSON.parse((await value(page))!).money).toBe(beforeImport.money);
+  expect(JSON.parse((await value(page, RECOVERY))!).money).toBe(imported.money);
+  await settings(page);
+  await page.locator('#reset-button').tap();
+  await expect(page.locator('#confirm-reset')).toBeEnabled();
+  await Promise.all([page.waitForNavigation(), page.locator('#confirm-reset').tap()]);
+  await expect(page.locator('#ap4-new')).toBeVisible();
+  expect(await value(page)).toBeNull();
+  expect(JSON.parse((await value(page, RECOVERY))!).money).toBe(imported.money);
+});
+
+test('confirmed import with an uncertain acknowledgement cannot be overwritten by pagehide', async ({
+  page,
+  release,
+}) => {
+  const url = release.url('ap4-layout9');
+  const state = migrateToLayout9(holderMarket());
+  const imported = { ...state, money: state.money + 9000 };
+  await seed(page, url, { [KEY]: JSON.stringify(state) });
+  await page.goto(url);
+  await ready(page, 9);
+  await settings(page);
+  await page.evaluate(
+    ({ key, money }) => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (name, value) {
+        set.call(this, name, value);
+        if (name === key && JSON.parse(value).money === money)
+          throw new DOMException('Write happened but acknowledgement was lost', 'UnknownError');
+      };
+      Object.assign(window, {
+        healImport: () => {
+          Storage.prototype.setItem = set;
+        },
+      });
+    },
+    { key: KEY, money: imported.money },
+  );
+  await page.locator('#import-backup').setInputFiles({
+    name: 'market.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(imported)),
+  });
+  await page.locator('#confirm-import').tap();
+  await expect(page.locator('#ap4-recovery-status')).toContainText(
+    'saved market could not be verified',
+  );
+  await expect(page.locator('#confirm-import')).toBeDisabled();
+  await expect(page.locator('#reset-button')).toBeDisabled();
+  expect(JSON.parse((await value(page, RECOVERY))!).money).toBe(state.money);
+  await page.evaluate(() => (window as Window & { healImport(): void }).healImport());
+  await fireLifecycleSaves(page);
+  expect(JSON.parse((await value(page))!).money).toBe(imported.money);
+  expect(JSON.parse((await downloadedText(page, '#ap4-export')).text).game.money).toBe(state.money);
 });
