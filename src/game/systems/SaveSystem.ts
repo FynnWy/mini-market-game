@@ -830,7 +830,8 @@ export interface Layout9MigrationReport {
  *
  * - `unreadable`: the stored market could not be loaded (another layout, damaged, storage
  *   error). It is kept as it is; only an explicit import or restore may replace it.
- * - `migration`: the 8 → 9 move was blocked (`migration` says why). The original is untouched.
+ * - `migration`: the 8 → 9 move was blocked (`migration` says why), at load or because the
+ *   original's copy failed its check at the first layout-9 write. The original is untouched.
  * - `stale`: the stored market changed since this session read or wrote it (another tab, or
  *   another build migrated, rolled back or restored it). Load again before saving.
  * - `replaced`: this session rolled back or restored the stored market. Load again.
@@ -1114,9 +1115,12 @@ export class SaveSystem {
    * - A session locked as stale, replaced or uncertain writes nothing.
    * - Storage must still hold the text this session last read or wrote (`base`); otherwise
    *   another session or build changed it, and this session becomes `stale`.
+   * - An autosave (`explicit` false) of a session that never loaded replaces no stored market;
+   *   only an explicit import or restore may (AP4G-E). Empty storage may be written.
    * - A layout-9 build replacing a layout-8 market verifies the original copy again
    *   (secureOriginal): the copy is intact and is that text, or that text is the verified
-   *   recovery copy.
+   *   recovery copy. If not, the session is blocked like a migration blocked at load
+   *   (`lock` 'migration', `migration.backup` 'failed') until the next load: no hidden retry.
    * - An autosave (`explicit` false) never writes over a market of another layout.
    *
    * Throws WriteRefused before anything is written. Flight, AP1 and AP2 saves are not checked.
@@ -1133,12 +1137,23 @@ export class SaveSystem {
       throw new WriteRefused('stale', 'The stored market changed since this session read it.');
     }
     if (current === null || (this.base?.own && current === this.base.text)) return;
+    if (this.base === undefined && !explicit) {
+      this.lockStale();
+      throw new WriteRefused('stale', 'This session has not loaded the stored market.');
+    }
     const raw = parse(current);
     if (this.layout9 && saveMatchesEconomy(raw, 'ap4', AP4_LAYOUT)) {
       try {
         this.secureOriginal(current, validateSave(raw, 'ap4', AP4_LAYOUT) ?? this.fresh());
       } catch (error) {
-        throw new WriteRefused('copy', error instanceof Error ? error.message : 'copy failed');
+        const problem = error instanceof Error ? error.message : 'copy failed';
+        this.blockMigration({
+          status: 'blocked',
+          annex: this.migration?.annex ?? 'none',
+          backup: 'failed',
+          problems: [problem],
+        });
+        throw new WriteRefused('copy', problem);
       }
       return;
     }
